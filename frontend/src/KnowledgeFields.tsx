@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CommaList } from './KnowledgeInputs';
-import { knowledgeApi, knowledgeMethodLabel, type KnowledgeConfig, type KnowledgeSummary, type KnowledgeVersion } from './knowledgeTypes';
+import { api as knowledgeApi } from './api';
+import { knowledgeMethodLabel, type KnowledgeConfig, type KnowledgeSummary, type KnowledgeVersion } from './knowledgeTypes';
 
 export function KnowledgeFields({ value, onChange, indexId, documentNames, disabled = false, compact = false }: {
   value: KnowledgeConfig; onChange: (key: string, value: unknown) => void; indexId: string; documentNames: string[]; disabled?: boolean; compact?: boolean;

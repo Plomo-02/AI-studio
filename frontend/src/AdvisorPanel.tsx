@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, Bot, Check, LoaderCircle, Play, Square } from 'lucide-react';
 import { Controls, MarkerType, Position, ReactFlow, ReactFlowProvider } from '@xyflow/react';
-import { integrationApi as api } from './MCPConnections';
+import { api } from './api';
 import { objectives } from './MetricsGuide';
 import { arranged, type Graph } from './graphTypes';
 import { userStorage } from './userStorage';

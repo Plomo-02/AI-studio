@@ -12,13 +12,4 @@ export type KnowledgeJob = { job_id: string; status: string; phase: string; proc
 export type AgentDecision = { proposal?: unknown; raw_output?: string; status: string; reason?: string; error?: string; knowledge_graph_id: string; configuration?: KnowledgeConfig; changed_parameters?: Record<string, { before: unknown; after: unknown }>; catalog?: KnowledgeConfig; capabilities?: KnowledgeConfig; diagnostics?: KnowledgeConfig };
 export type KnowledgeCatalog = { agent_defaults: KnowledgeConfig; build_defaults: KnowledgeConfig; query_defaults: KnowledgeConfig; methods: { id: string; label: string; description: string; paid: boolean }[] };
 export type KnowledgeVectorPlan = { ready: boolean; calls: number; items: number; cached_texts: number; unique_texts: number; within_budget: boolean; token_upper_bound_estimate: number; cost_upper_bound_estimate_usd: number };
-export async function knowledgeApi<T>(path: string, body?: unknown): Promise<T> {
-  let response: Response;
-  try { response = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
-  catch { throw new Error('Server locale non raggiungibile. Avvia scripts\\start-ui.cmd e ricalcola il piano.'); }
-  const data = await response.json().catch(() => null);
-  if (!data) throw new Error(`Risposta del server non valida (${response.status}). Ricalcola il piano.`);
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : Array.isArray(data.detail) ? data.detail.map((e: { loc: string[]; msg: string }) => `${e.loc.slice(1).join('.')}: ${e.msg}`).join(' · ') : 'Controlla i parametri GraphRAG.');
-  return data;
-}
 export const knowledgeMethodLabel = (method: string) => ({ structure: 'Struttura', cooccurrence: 'Co-occorrenze', llm_open: 'LLM libero', llm_schema: 'LLM con schema' }[method] ?? method);

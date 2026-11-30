@@ -1,14 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Code2, LoaderCircle, Pencil, Play, Plus, Save, Trash2, X } from 'lucide-react';
+import { api } from './api';
 
 type Tool = { id: string; name: string; description: string; url: string; input_schema: Record<string, unknown>; timeout_seconds: number; has_token: boolean };
 const sampleSchema = { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } }, required: ['a', 'b'], additionalProperties: false };
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : Array.isArray(data.detail) ? data.detail.map((e: { msg: string }) => e.msg).join('; ') : 'Impossibile completare l’operazione.');
-  return data;
-}
 
 function ToolProbe({ tool, disabled }: { tool: Tool; disabled: boolean }) {
   const [argumentsText, setArgumentsText] = useState('{}');

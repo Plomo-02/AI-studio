@@ -10,7 +10,8 @@ import { KnowledgeCanvas } from './KnowledgeCanvas';
 import { CommaList } from './KnowledgeInputs';
 import { KnowledgeFields } from './KnowledgeFields';
 import { arranged, type Graph } from './graphTypes';
-import { knowledgeApi as api, knowledgeMethodLabel, type KnowledgeCatalog, type KnowledgeConfig, type KnowledgeEdge, type KnowledgeEvidence, type KnowledgeJob, type KnowledgeNode, type KnowledgePlan, type KnowledgeSummary, type KnowledgeVectorPlan, type KnowledgeVersion, type KnowledgeView } from './knowledgeTypes';
+import { api } from './api';
+import { knowledgeMethodLabel, type KnowledgeCatalog, type KnowledgeConfig, type KnowledgeEdge, type KnowledgeEvidence, type KnowledgeJob, type KnowledgeNode, type KnowledgePlan, type KnowledgeSummary, type KnowledgeVectorPlan, type KnowledgeVersion, type KnowledgeView } from './knowledgeTypes';
 import type { Run, Status } from './types';
 import './knowledge.css';
 

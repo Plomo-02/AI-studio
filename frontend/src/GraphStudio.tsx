@@ -1,3 +1,4 @@
+import { api } from './api';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConnectionFields } from './ConnectionFields';
 import { NodePalette } from './NodePalette';
@@ -29,12 +30,6 @@ const nodeTypes = { studio: StudioNode };
 const draftKey = 'ragstudio.query-graph.v1';
 const emptyGraph: Graph = { schema_version: 1, kind: 'query', nodes: [], edges: [], layout: {} };
 const fmtCost = (value: number | null | undefined) => value == null ? 'non riportato' : `$${value.toFixed(6)}`;
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Controlla struttura e parametri del Flowgraph.');
-  return data;
-}
 const edgeId = (e: GraphEdge) => `${e.source}.${e.source_port}-${e.target}.${e.target_port}`;
 type ArtifactView = { input: unknown; output: unknown; event: { error?: string }; calls: unknown[] };
 
@@ -77,12 +72,17 @@ export function GraphStudio({ status, examples, locked, lastRun, conversation, o
     if (!identifier) { setLiveEvents([]); setExecutionId(''); return; }
     if (identifier === executionId) return;
     let cancelled = false;
-    fetch(`/api/executions/${identifier}/logs`).then(async response => {
-      if (!response.ok) throw new Error('Registro della run non disponibile.');
-      const events = (await response.text()).trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as LiveEvent);
+    const controller = new AbortController();
+    api.text(`/api/executions/${identifier}/logs`, {
+      signal: controller.signal,
+      fallbackMessage: 'Registro della run non disponibile.',
+    }).then(raw => {
+      const events = raw.trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as LiveEvent);
       if (!cancelled) { setExecutionId(identifier); setLiveEvents(events); }
-    }).catch(e => { if (!cancelled) setError(e.message); });
-    return () => { cancelled = true; };
+    }).catch(e => {
+      if (!cancelled && !(e instanceof Error && e.name === 'AbortError')) setError((e as Error).message);
+    });
+    return () => { cancelled = true; controller.abort(); };
   }, [lastRun?.run_id]);
   const [saving, setSaving] = useState(false);
   const [artifacts, setArtifacts] = useState<ArtifactView | null>(null);

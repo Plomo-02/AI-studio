@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, FileText, LoaderCircle, Printer, X } from 'lucide-react';
-import { integrationApi as api } from './MCPConnections';
+import { api } from './api';
 import type { Graph } from './graphTypes';
 
 export function TechnicalExport({ graph, indexId, name, conversationId, generate, maxCalls, maxTokens, disabled }: { graph: Graph; indexId: string; name: string; conversationId?: string | null; generate: boolean; maxCalls: number; maxTokens: number; disabled: boolean }) {

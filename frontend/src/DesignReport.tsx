@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { integrationApi as api } from './MCPConnections';
+import { api } from './api';
 import type { Graph } from './graphTypes';
 import { ArrowDownToLine } from 'lucide-react';
 

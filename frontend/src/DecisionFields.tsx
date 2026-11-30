@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { integrationApi as api } from './MCPConnections';
+import { api } from './api';
 import { StringListInput } from './StringListInput';
 
 type Props = { kind: string; value: Record<string, unknown>; onChange: (key: string, value: unknown) => void; disabled: boolean; model: string; onRegistryChange?: () => void };
