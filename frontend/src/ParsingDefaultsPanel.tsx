@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
-import { setupApi as api, type Account } from './AccountGate';
+import { api } from './api';
+import type { Account } from './AccountGate';
 import { ParsingFields } from './ParsingFields';
 
 export type ParsingDefaults = { config: Record<string, unknown>; max_calls: number; max_tokens: number };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { integrationApi as api } from './MCPConnections';
+import { api } from './api';
 
 export function DatasetEditor({ indexId, documentNames, disabled, onSaved, importDraft }: { indexId: string; documentNames: string[]; disabled: boolean; onSaved: (id: string) => Promise<void> | void; importDraft?: { name: string; content: string; revision: number } | null }) {
   const [datasetName, setDatasetName] = useState('Il mio dataset'), [format, setFormat] = useState('json'), [content, setContent] = useState('');

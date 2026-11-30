@@ -2,7 +2,8 @@ import { userStorage } from './userStorage';
 import { useEffect, useState } from 'react';
 import { History, MessageSquare, Plus, Save, Settings2 } from 'lucide-react';
 import { MemoryFields } from './MemoryFields';
-import { knowledgeApi as api, type KnowledgeConfig } from './knowledgeTypes';
+import { api } from './api';
+import type { KnowledgeConfig } from './knowledgeTypes';
 import { memoryLabels, type Conversation } from './memoryTypes';
 import './memory.css';
 

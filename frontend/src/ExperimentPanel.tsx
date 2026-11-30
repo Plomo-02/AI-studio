@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownToLine, Check, FlaskConical, LoaderCircle, Plus, Square, Trash2 } from 'lucide-react';
-import { integrationApi as api } from './MCPConnections';
+import { api } from './api';
 import { MetricsGuide, objectives } from './MetricsGuide';
 import { userStorage } from './userStorage';
 import { DatasetEditor } from './DatasetEditor';

@@ -1,16 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Check, ExternalLink, LoaderCircle, Plus, RefreshCw } from 'lucide-react';
+import { api as integrationApi } from './api';
 import { StringListInput } from './StringListInput';
 
 type Connection = { id: string; name: string; url: string; protocol: string; auth?: string; authorized?: boolean };
 type Provider = { id: string; name: string; url: string; description: string; docs: string; auth: string; needs_client: boolean; scope: string };
 type Tool = { name: string; description?: string; annotations?: { readOnlyHint?: boolean } };
-export async function integrationApi<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Controlla i dati della connessione.');
-  return data;
-}
 export function MCPConnections({ value, onChange, disabled, onRegistryChange }: { value: Record<string, unknown>; onChange: (key: string, value: unknown) => void; disabled: boolean; onRegistryChange?: () => void }) {
   const [connections, setConnections] = useState<Connection[]>([]), [catalog, setCatalog] = useState<Provider[]>([]);
   const [tools, setTools] = useState<Tool[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');

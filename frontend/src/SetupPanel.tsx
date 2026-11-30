@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, FileUp, LoaderCircle, LogOut, Save } from 'lucide-react';
-import { setupApi as api, type Account } from './AccountGate';
+import { api } from './api';
+import type { Account } from './AccountGate';
 import { ParsingFields } from './ParsingFields';
 import { ParsingDefaultsPanel, type ParsingDefaults } from './ParsingDefaultsPanel';
 

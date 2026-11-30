@@ -19,15 +19,10 @@ import type { Graph } from './graphTypes';
 
 import './workspace.css';
 
+import { api } from './api';
 import type { Citation, SearchMode, Run, Status, Example, Recent, SourceView, Judgment } from './types';
 const searchLabels = { bm25: "Lessicale BM25", dense: "Semantica densa", hybrid: "Ibrida RRF", graph: "GraphRAG" };
 
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Impossibile completare la richiesta. Controlla i parametri.');
-  return data as T;
-}
 const number = (n: number | null | undefined, digits = 0) => n == null ? '—' : n.toLocaleString('it-IT', { maximumFractionDigits: digits });
 const time = (ms: number | null | undefined) => ms == null ? '—' : ms < 1000 ? `${number(ms, 1)} ms` : `${number(ms / 1000, 2)} s`;
 const money = (n: number | null | undefined) => n == null ? '—' : `$${n.toFixed(6)}`;

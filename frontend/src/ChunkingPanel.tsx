@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, Clock3, Layers3, LoaderCircle, Scissors, Sparkles } from 'lucide-react';
 import './chunking.css';
+import { api as request } from './api';
 import { ChunkPreview, type PreviewChunk, type PreviewParent } from './ChunkPreview';
 
 export type ChunkConfig = {
@@ -15,18 +16,6 @@ type Version = { id: string; created_at: string; documents: number; chunks: numb
 type Preview = { config: ChunkConfig; source_index_id: string; document_name: string; chunks_count: number; total_tokens: number; calls: number; cost_reported_usd: number | null; duration_ms: number;
   semantic_evidence: { boundaries: { offset: number; distance: number; split: boolean; forced_by_budget: boolean }[] }[];
   parents: PreviewParent[]; chunks: PreviewChunk[] };
-async function request<T>(path: string, body?: unknown): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } catch {
-    throw new Error('Server locale non raggiungibile. Avvia scripts\\start-ui.cmd, poi aggiorna lo stato e riprova.');
-  }
-  const data = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : Array.isArray(data?.detail) ? data.detail.map((e: { msg: string }) => e.msg).join(' · ') : `Il server non ha completato l’operazione (${response.status}).`);
-  if (!data) throw new Error('Risposta del server non valida. Aggiorna lo stato e riprova.');
-  return data;
-}
 const usd = (value: number | null | undefined) => value == null ? 'non riportato' : `$${value.toFixed(6)}`;
 const label = (key: string) => ({ tokens: 'Token', characters: 'Caratteri', sentences: 'Frasi', paragraphs: 'Paragrafi', recursive: 'Ricorsivo', structure: 'Structure-aware', code: 'Code-aware', semantic: 'Semantico', parent_child: 'Parent–child', sentence_window: 'Sentence window' }[key] ?? key);
 export { label as chunkingLabel };
@@ -97,7 +86,7 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
   async function refreshState() {
     setAction('refresh'); setError('');
     try { await onChange(); setPlanRevision(previous => previous + 1); }
-    catch { setError('Server locale ancora non raggiungibile. Avvia scripts\\start-ui.cmd e lascia il server in esecuzione.'); }
+    catch { setError('Server locale ancora non raggiungibile. Verifica che il backend sia avviato e riprova.'); }
     finally { setAction(''); }
   }
   async function activate(id: string) {

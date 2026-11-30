@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, ClipboardCheck, Copy, LoaderCircle } from 'lucide-react';
 import { DatasetEditor } from './DatasetEditor';
-import { integrationApi as api } from './MCPConnections';
+import { api } from './api';
 import { datasetKey, selectDataset } from './datasetSelection';
 import { userStorage } from './userStorage';
 import type { Status } from './types';
