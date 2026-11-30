@@ -1,0 +1,190 @@
+{
+  "schema_sent": {
+    "$defs": {
+      "DesignCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion": {
+            "enum": [
+              "goal_fit",
+              "end_to_end",
+              "evidence_policy",
+              "complexity",
+              "testability",
+              "assumptions"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "issue",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "explanation": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/$defs/ReviewReference"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "criterion",
+          "status",
+          "explanation",
+          "references"
+        ],
+        "type": "object"
+      },
+      "ReviewReference": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "enum": [
+              "goal",
+              "pipeline_design",
+              "corpus_profile"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 300,
+            "minLength": 2,
+            "pattern": "^/",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "schema_version": {
+        "const": 2,
+        "type": "integer"
+      },
+      "verdict": {
+        "enum": [
+          "coherent",
+          "revise",
+          "insufficient_information"
+        ],
+        "type": "string"
+      },
+      "summary": {
+        "maxLength": 2500,
+        "minLength": 1,
+        "type": "string"
+      },
+      "checks": {
+        "items": {
+          "$ref": "#/$defs/DesignCheck"
+        },
+        "maxItems": 6,
+        "minItems": 6,
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+      }
+    },
+    "required": [
+      "verdict",
+      "summary",
+      "checks"
+    ],
+    "type": "object"
+  },
+  "example": {
+    "schema_version": 2,
+    "verdict": "insufficient_information",
+    "summary": "Revisione teorica da completare",
+    "checks": [
+      {
+        "criterion": "goal_fit",
+        "status": "unknown",
+        "explanation": "Da verificare",
+        "references": [
+          {
+            "source": "pipeline_design",
+            "path": "/components"
+          }
+        ]
+      },
+      {
+        "criterion": "end_to_end",
+        "status": "unknown",
+        "explanation": "Da verificare",
+        "references": [
+          {
+            "source": "pipeline_design",
+            "path": "/components"
+          }
+        ]
+      },
+      {
+        "criterion": "evidence_policy",
+        "status": "unknown",
+        "explanation": "Da verificare",
+        "references": [
+          {
+            "source": "pipeline_design",
+            "path": "/components"
+          }
+        ]
+      },
+      {
+        "criterion": "complexity",
+        "status": "unknown",
+        "explanation": "Da verificare",
+        "references": [
+          {
+            "source": "pipeline_design",
+            "path": "/components"
+          }
+        ]
+      },
+      {
+        "criterion": "testability",
+        "status": "unknown",
+        "explanation": "Da verificare",
+        "references": [
+          {
+            "source": "pipeline_design",
+            "path": "/components"
+          }
+        ]
+      },
+      {
+        "criterion": "assumptions",
+        "status": "unknown",
+        "explanation": "Da verificare",
+        "references": [
+          {
+            "source": "pipeline_design",
+            "path": "/components"
+          }
+        ]
+      }
+    ],
+    "issues": []
+  },
+  "example_schema_valid": true
+}

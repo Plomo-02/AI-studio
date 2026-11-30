@@ -1,0 +1,276 @@
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from raglab.chunking import chunk_document
+from raglab.embeddings import OpenRouterEmbedder
+from raglab.engine import execute_graph
+from raglab.graphs import default_graphs
+from raglab.models import IndexSnapshot, RetrievalConfig, digest
+from raglab.semantic_chunking import prepare_semantics, semantic_plan
+from raglab.storage import write_json
+
+CATALOG = [
+    (
+        "tokens",
+        "Finestre a token",
+        "Finestre di dimensione fissa con overlap esatto in token. Baseline riproducibile.",
+    ),
+    (
+        "characters",
+        "Finestre a caratteri",
+        "Finestre di caratteri Unicode, con limite aggiuntivo a token e overlap a token.",
+    ),
+    ("sentences", "Frasi", "Raggruppa frasi intere entro il budget; separazione euristica multilingue."),
+    (
+        "paragraphs",
+        "Paragrafi",
+        "Raggruppa paragrafi separati da righe vuote. Token di fallback per paragrafi lunghi.",
+    ),
+    ("recursive", "Ricorsivo", "Divide prima per paragrafi, poi righe, frasi, parole e infine token."),
+    (
+        "structure",
+        "Structure-aware",
+        "Rispetta la gerarchia dei titoli Markdown e i blocchi: prosa, liste, tabelle e fence.",
+    ),
+    (
+        "code",
+        "Code-aware",
+        "Separa blocchi Markdown e funzioni/classi Python tramite AST statico. "
+        "Fallback ricorsivo per altri linguaggi.",
+    ),
+    (
+        "semantic",
+        "Semantico",
+        "Confini dalle distanze coseno tra gruppi di frasi: embedding Qwen via OpenRouter, con cache.",
+    ),
+    (
+        "parent_child",
+        "Parent–child",
+        "Indicizza child piccoli e recupera il parent più ampio come contesto. Parent condivisi deduplicati.",
+    ),
+    (
+        "sentence_window",
+        "Sentence window",
+        "Indicizza ogni frase e aggiunge le frasi vicine al contesto, entro un budget separato.",
+    ),
+]
+
+
+def catalog():
+    return [
+        {"id": key, "label": label, "description": description, "paid": key == "semantic"}
+        for key, label, description in CATALOG
+    ]
+
+
+def preflight(index, config, counter, store, embedder, budget):
+    if (
+        counter.file_hash != index.tokenizer_hash
+        or config.tokenizer_revision != index.chunk_config.tokenizer_revision
+    ):
+        raise ValueError("Tokenizer diverso dall'indice di partenza")
+    if config.strategy != "semantic":
+        return {
+            "calls": 0,
+            "units": 0,
+            "cached_units": 0,
+            "token_upper_bound_estimate": 0,
+            "cost_upper_bound_estimate_usd": 0.0,
+            "within_budget": True,
+        }
+    plan = semantic_plan(index.documents, config, counter, store, embedder.config, budget)
+    return {k: v for k, v in plan.items() if k != "batches"}
+
+
+def make_snapshot(documents, chunks, config, counter, store, graph, audit, embedder=None, *, persist=True):
+    if not chunks:
+        raise ValueError("Nessun chunk indicizzabile")
+    collection_id = digest([d.id for d in documents])
+    identity = {
+        "collection": collection_id,
+        "graph": graph.semantic_hash(),
+        "tokenizer": counter.file_hash,
+        "implementation": "bm25-okapi-v1",
+    }
+    provenance = None
+    if config.strategy != "tokens":
+        provenance = store.put_json(
+            {
+                "algorithm": "source-splitters-v1",
+                "config": config.effective_parameters(),
+                "embedding_config": embedder.config.model_dump() if embedder else None,
+                "evidence": audit.get("evidence", []),
+            }
+        )
+        identity.update(chunks=[c.id for c in chunks], chunking_artifact=provenance)
+    result = IndexSnapshot(
+        id=digest(identity),
+        collection_id=collection_id,
+        documents=tuple(documents),
+        chunks=tuple(chunks),
+        chunk_config=config,
+        tokenizer_hash=counter.file_hash,
+        chunking_artifact=provenance,
+    )
+    if persist:
+        try:
+            previous = store.load_index(result.id)
+        except ValueError:
+            store.save_index(result)
+        else:
+            if previous.chunks != result.chunks or previous.documents != result.documents:
+                raise ValueError("Collisione tra versioni dell'indice")
+            result = previous
+    return result
+
+
+def chunk_job(
+    index, config, counter, store, *, embedder=None, budget=None, document_name=None, preview=False
+):
+    if (
+        counter.file_hash != index.tokenizer_hash
+        or config.tokenizer_revision != index.chunk_config.tokenizer_revision
+    ):
+        raise ValueError("Tokenizer diverso dall'indice di partenza")
+    documents = list(index.documents)
+    if preview:
+        documents = [d for d in documents if d.name == document_name]
+        if not documents:
+            raise ValueError("Scegli un documento presente nell'indice per l'anteprima")
+    actual_embedder = (embedder or OpenRouterEmbedder()) if config.strategy == "semantic" else None
+    job_id = uuid4().hex
+    audit = {
+        "job_id": job_id,
+        "source_index_id": index.id,
+        "preview": preview,
+        "started_at": datetime.now(UTC).isoformat(),
+        "config": config.effective_parameters(),
+        "budget": budget,
+        "calls": [],
+        "evidence": [],
+        "status": "running",
+    }
+    path = store.root / "chunking-preparations" / f"{job_id}.json"
+    started = time.perf_counter()
+    trace = []
+    try:
+        if config.strategy == "semantic":
+            # Budget verificato sull'intero corpus PRIMA della prima richiesta a pagamento.
+            prepare_semantics(documents, config, counter, store, actual_embedder, audit=audit, budget=budget)
+
+        def chunk_handler(inputs, params):
+            return {
+                "chunks": [
+                    c
+                    for doc in inputs["text"]
+                    for c in chunk_document(
+                        doc,
+                        config,
+                        counter,
+                        store=store,
+                        embedder=actual_embedder,
+                        audit=audit,
+                        budget=budget,
+                    )
+                ]
+            }
+
+        graph = default_graphs(config, RetrievalConfig())[0]
+
+        def index_handler(inputs, params):
+            return {
+                "index": make_snapshot(
+                    documents,
+                    inputs["chunks"],
+                    config,
+                    counter,
+                    store,
+                    graph,
+                    audit,
+                    actual_embedder,
+                    persist=not preview,
+                )
+            }
+
+        outputs = execute_graph(
+            graph,
+            {
+                "documents": lambda inputs, params: {"documents": documents},
+                "parse": lambda inputs, params: {"text": inputs["documents"]},
+                "chunk": chunk_handler,
+                "index": index_handler,
+            },
+            store,
+            trace,
+        )
+        terminal = next(n.id for n in graph.nodes if n.type == "index")
+        result = outputs[terminal]["index"]
+        audit.update(status="completed", index_id=result.id, chunks=len(result.chunks))
+        if not preview:
+            report = {
+                "ingestion_graph": graph.model_dump(mode="json"),
+                "trace": trace,
+                "index_id": result.id,
+                "source_index_id": index.id,
+                "parse_mode": "reuse_canonical_documents",
+                "chunking_job_id": job_id,
+            }
+            write_json(store.root / "ingestions" / f"{result.id}.json", report)
+        return result, audit
+    except Exception as error:
+        audit.update(status="failed", error=str(error))
+        raise
+    finally:
+        audit["trace"] = trace
+        audit["duration_ms"] = (time.perf_counter() - started) * 1000
+        audit["cost_reported_usd"] = (
+            sum(c["cost"] for c in audit["calls"])
+            if all(c.get("cost") is not None for c in audit["calls"])
+            else None
+        )
+        write_json(path, audit)
+
+
+def preview_payload(index, audit, counter=None):
+    docs = {d.id: d for d in index.documents}
+    parents = {}
+    for chunk in index.chunks:
+        if chunk.parent_id and chunk.context_source:
+            if chunk.parent_id not in parents:
+                source = chunk.context_source
+                value = docs[source.document_id].text[source.start : source.end]
+                parents[chunk.parent_id] = {
+                    "id": chunk.parent_id,
+                    "source": source.model_dump(),
+                    "text": value,
+                    "token_count": counter.count(value) if counter else None,
+                    "page": chunk.page,
+                    "section": chunk.section,
+                    "child_ids": [],
+                }
+            parents[chunk.parent_id]["child_ids"].append(chunk.id)
+    return {
+        "job_id": audit["job_id"],
+        "source_index_id": audit["source_index_id"],
+        "document_name": index.documents[0].name if len(index.documents) == 1 else None,
+        "config": index.chunk_config.model_dump(mode="json"),
+        "chunks_count": len(index.chunks),
+        "total_tokens": sum(c.token_count for c in index.chunks),
+        "calls": len(audit["calls"]),
+        "cost_reported_usd": audit["cost_reported_usd"],
+        "duration_ms": audit["duration_ms"],
+        "semantic_evidence": audit["evidence"],
+        "parents": list(parents.values()),
+        "chunks": [
+            {
+                **c.model_dump(mode="json"),
+                "context_text": docs[c.source.document_id].text[c.context_source.start : c.context_source.end]
+                if c.context_source
+                else None,
+            }
+            for c in index.chunks
+        ],
+    }

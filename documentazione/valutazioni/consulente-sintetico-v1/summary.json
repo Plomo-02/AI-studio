@@ -1,0 +1,99 @@
+{
+  "holdout_leaks": [],
+  "human_reviewed_dataset": false,
+  "judge_note": "Independent calls and reference rubric, using the same model family; potential shared bias.",
+  "model": "qwen/qwen3.7-flash",
+  "provider_calls": 95,
+  "reported_cost_usd": 0.03500384,
+  "scenarios": [
+    {
+      "audit": {
+        "critic_accepted": false,
+        "holdout_private": true,
+        "messages": 0,
+        "ready": false,
+        "reports": [
+          "architecture",
+          "chunking",
+          "classic_rag",
+          "documents",
+          "graph_rag",
+          "prompt",
+          "rag_supervisor"
+        ],
+        "rounds": 2,
+        "shared_chunking": true,
+        "structural": false,
+        "tool_scope": true,
+        "verifier_accepted": false
+      },
+      "error": null,
+      "job_id": "64e5062a4d154b5e9c975c2766ac8f93",
+      "recovery": {
+        "interrupted_at_calls": 8,
+        "provider_calls_before_resume": 8
+      },
+      "scenario": "create",
+      "status": "incomplete"
+    },
+    {
+      "audit": {
+        "critic_accepted": false,
+        "holdout_private": true,
+        "messages": 6,
+        "ready": false,
+        "reports": [
+          "architecture",
+          "chunking",
+          "classic_rag",
+          "context",
+          "documents",
+          "graph_rag",
+          "rag_supervisor"
+        ],
+        "rounds": 2,
+        "shared_chunking": true,
+        "structural": false,
+        "tool_scope": true,
+        "verifier_accepted": false
+      },
+      "error": null,
+      "job_id": "f27b2e3e80744e0bb97c86da2d95e148",
+      "recovery": null,
+      "scenario": "improve",
+      "status": "incomplete"
+    },
+    {
+      "audit": {
+        "critic_accepted": false,
+        "holdout_private": true,
+        "messages": 0,
+        "ready": false,
+        "reports": [
+          "architecture",
+          "chunking",
+          "classic_rag",
+          "context",
+          "documents",
+          "graph_rag",
+          "memory",
+          "prompt",
+          "query",
+          "rag_supervisor",
+          "tools"
+        ],
+        "rounds": 2,
+        "shared_chunking": true,
+        "structural": false,
+        "tool_scope": true,
+        "verifier_accepted": false
+      },
+      "error": null,
+      "job_id": "e2e57cb7ed874cf0979d664e45c0ffca",
+      "recovery": null,
+      "scenario": "memory",
+      "status": "incomplete"
+    }
+  ],
+  "synthetic": true
+}

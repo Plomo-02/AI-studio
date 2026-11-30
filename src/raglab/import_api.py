@@ -1,0 +1,369 @@
+"""Upload, piano gratuito, parsing esplicito e indicizzazione di documenti personali."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import File, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from raglab.chunking import chunk_document
+from raglab.chunking_service import make_snapshot
+from raglab.document_parsing import parse_document, parsing_plan
+from raglab.embeddings import OpenRouterEmbedder
+from raglab.generation import GenerationError
+from raglab.graphs import default_graphs
+from raglab.models import ChunkConfig, Document, RetrievalConfig, digest
+from raglab.parsing import MAX_FILE_BYTES
+from raglab.pdf_models import ParseConfig, current_parsing_defaults
+from raglab.pipeline import Ledger
+from raglab.semantic_chunking import prepare_semantics
+from raglab.storage import write_json
+
+Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+HashId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class ParseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    config: ParseConfig | None = None
+    max_calls: int | None = Field(default=None, ge=0, le=500)
+    max_tokens: int | None = Field(default=None, ge=1000, le=5000000)
+
+
+class IndexRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chunking: ChunkConfig = Field(default_factory=ChunkConfig)
+    collection_mode: str = Field(default="replace", pattern="^(replace|append)$")
+    max_embedding_calls: int = Field(default=50, ge=1, le=100)
+    max_embedding_tokens: int = Field(default=500000, ge=1000, le=5000000)
+
+
+class ReparseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    index_id: HashId | None = None
+    document_names: list[str] = Field(default_factory=list, max_length=30)
+
+
+def install(app, store, active, counter, parser=None):
+    directory = store.root / "imports"
+
+    def path(identifier):
+        return directory / (identifier + ".json")
+
+    def load(identifier):
+        try:
+            return json.loads(path(identifier).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise HTTPException(404, "Importazione non presente nel tuo workspace") from None
+
+    def plan(job, body):
+        body = resolve(job, body)
+        attachments = {
+            f["name"].casefold(): f["raw_hash"]
+            for f in job["files"]
+            if f["name"].lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+        }
+        rows = [
+            parsing_plan(f["name"], store.read_bytes(f["raw_hash"]), body.config, store, attachments)
+            for f in job["files"]
+            if f["name"].lower().endswith((".md", ".pdf"))
+        ]
+        total = sum(r["max_api_calls"] for r in rows)
+        tokens = total * (18000 + body.config.image_context_chars + body.config.max_output_tokens)
+        return {
+            "files": rows,
+            "max_api_calls": total,
+            "max_tokens": body.max_tokens,
+            "estimated_tokens": tokens,
+            "within_budget": total <= body.max_calls and tokens <= body.max_tokens,
+            "config": body.config.model_dump(),
+        }
+
+    def resolve(job, body):
+        default = current_parsing_defaults()
+        budget = job.get("parsing_budget", {})
+        return ParseRequest(
+            config=body.config
+            or ParseConfig.model_validate(job.get("parsing_config", default.config.model_dump())),
+            max_calls=body.max_calls
+            if body.max_calls is not None
+            else budget.get("max_calls", default.max_calls),
+            max_tokens=body.max_tokens
+            if body.max_tokens is not None
+            else budget.get("max_tokens", default.max_tokens),
+        )
+
+    @app.post("/api/documents/reparse")
+    def reparse(body: ReparseRequest):
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'operazione è già in corso")
+        try:
+            index = store.load_index(body.index_id)
+            names = set(body.document_names)
+            if names - {d.name for d in index.documents}:
+                raise ValueError("Documento non presente nel tuo indice")
+            documents = [d for d in index.documents if not names or d.name in names]
+            if not 1 <= len(documents) <= 30:
+                raise ValueError("Selezionare da 1 a 30 documenti")
+            files = [
+                {"name": d.name, "raw_hash": d.raw_hash, "bytes": len(store.read_bytes(d.raw_hash))}
+                for d in documents
+            ]
+            for document in documents:
+                for name, artifact in document.parse_report.get("attachments", {}).items():
+                    if not any(f["name"].casefold() == name.casefold() for f in files):
+                        files.append(
+                            {"name": name, "raw_hash": artifact, "bytes": len(store.read_bytes(artifact))}
+                        )
+            values = documents[0].parse_report.get("config", {}) if len(documents) == 1 else {}
+            config = ParseConfig.model_validate(
+                {k: v for k, v in values.items() if k in ParseConfig.model_fields}
+            )
+            if values.get("tables_enabled") is False:
+                config = config.model_copy(update={"markdown_tables": False})
+            identifier = uuid4().hex
+            job = {
+                "id": identifier,
+                "files": files,
+                "status": "uploaded",
+                "created_at": time.time(),
+                "source_index_id": index.id,
+                "parsing_config": config.model_dump(),
+            }
+            write_json(path(identifier), job)
+            return job
+        except (OSError, ValueError) as error:
+            raise HTTPException(422, str(error)) from None
+        finally:
+            active.release()
+
+    @app.post("/api/documents/upload")
+    async def upload(files: Annotated[list[UploadFile], File()]):
+        if not 1 <= len(files) <= 30:
+            raise HTTPException(422, "Caricare da 1 a 30 file")
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'operazione è già in corso")
+        try:
+            entries, names, total = [], set(), 0
+            for file in files:
+                name = (file.filename or "").replace("\\", "/").split("/")[-1]
+                if not name or len(name) > 180 or not re.search(r"\.(md|pdf|png|jpe?g|webp)$", name, re.I):
+                    raise HTTPException(422, "Supportati .md e .pdf con immagini PNG/JPEG/WebP allegate")
+                if name.casefold() in names:
+                    raise HTTPException(422, "Nomi di file duplicati nell'upload")
+                names.add(name.casefold())
+                raw = await file.read(MAX_FILE_BYTES + 1)
+                total += len(raw)
+                if not raw or len(raw) > MAX_FILE_BYTES or total > 100 * 1024 * 1024:
+                    raise HTTPException(422, "File vuoto o limiti superati: 20 MiB per file, 100 MiB totali")
+                if name.lower().endswith(".pdf") and b"%PDF-" not in raw[:1024]:
+                    raise HTTPException(422, "Il contenuto non è un PDF")
+                if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    from raglab.markdown_parsing import normalize_image
+
+                    try:
+                        normalize_image(raw)
+                    except (ValueError, OSError) as error:
+                        raise HTTPException(422, "Immagine allegata non valida: " + name) from error
+                entries.append({"name": name, "raw_hash": store.put_bytes(raw), "bytes": len(raw)})
+            if not any(f["name"].lower().endswith((".md", ".pdf")) for f in entries):
+                raise HTTPException(422, "Caricare almeno un documento .md o .pdf; le immagini sono allegati")
+            identifier = uuid4().hex
+            default = current_parsing_defaults()
+            job = {
+                "id": identifier,
+                "files": entries,
+                "status": "uploaded",
+                "created_at": time.time(),
+                "parsing_config": default.config.model_dump(),
+                "parsing_budget": {"max_calls": default.max_calls, "max_tokens": default.max_tokens},
+                "config_source": "account_defaults",
+            }
+            write_json(path(identifier), job)
+            return job
+        finally:
+            for file in files:
+                await file.close()
+            active.release()
+
+    @app.get("/api/imports")
+    def list_imports():
+        if not directory.exists():
+            return []
+        return [
+            json.loads(p.read_text(encoding="utf-8"))
+            for p in sorted(directory.glob("*.json"), reverse=True)[:100]
+        ]
+
+    @app.get("/api/imports/{identifier}")
+    def get_import(identifier: Identifier):
+        job = load(identifier)
+        return {**job, "documents": [store.get_json(h) for h in job.get("document_artifacts", [])]}
+
+    @app.post("/api/imports/{identifier}/plan")
+    def get_plan(identifier: Identifier, body: ParseRequest):
+        try:
+            return plan(load(identifier), body)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.post("/api/imports/{identifier}/parse")
+    def execute_parse(identifier: Identifier, body: ParseRequest):
+        job = load(identifier)
+        body = resolve(job, body)
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'operazione è già in corso")
+        if "parsing_runs" not in job:
+            job["parsing_runs"] = (
+                [{"operation_id": identifier, "pipeline": job["pipeline"], "status": job["status"]}]
+                if job.get("pipeline")
+                else []
+            )
+        ledger = Ledger(store, uuid4().hex, body.max_calls, body.max_tokens)
+        try:
+            planned = plan(job, body)
+            if not planned["within_budget"]:
+                raise ValueError(
+                    "Piano oltre il limite di chiamate; aumentare il cap o ridurre l'uso dei modelli"
+                )
+            documents = []
+            attachments = {
+                f["name"].casefold(): f["raw_hash"]
+                for f in job["files"]
+                if f["name"].lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+            }
+            for file in job["files"]:
+                if not file["name"].lower().endswith((".md", ".pdf")):
+                    continue
+                doc = parse_document(
+                    file["name"],
+                    store.read_bytes(file["raw_hash"]),
+                    body.config,
+                    store,
+                    ledger,
+                    parser,
+                    attachments=attachments,
+                )
+                documents.append(doc)
+            job.update(
+                status="parsed",
+                document_artifacts=[store.put_json(d.model_dump()) for d in documents],
+                parsing_config=body.config.model_dump(),
+                parsing_budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
+                parsing_hash=digest(body.model_dump()),
+                error=None,
+            )
+            return {**job, "documents": [d.model_dump() for d in documents]}
+        except (ValueError, GenerationError) as error:
+            job.update(status="failed", error=str(error))
+            raise HTTPException(422, str(error)) from None
+        finally:
+            job["pipeline"] = ledger.summary()
+            job["parsing_runs"].append(
+                {
+                    "operation_id": ledger.run_id,
+                    "pipeline": job["pipeline"],
+                    "status": job["status"],
+                    "config": body.config.model_dump(),
+                    "created_at": time.time(),
+                }
+            )
+            try:
+                write_json(path(identifier), job)
+            finally:
+                active.release()
+
+    @app.post("/api/imports/{identifier}/index")
+    def execute_index(identifier: Identifier, body: IndexRequest):
+        job = load(identifier)
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'operazione è già in corso")
+        try:
+            if job["status"] not in {"parsed", "indexed"}:
+                raise ValueError("Eseguire e controllare il parsing prima dell'indicizzazione")
+            documents = [Document.model_validate(store.get_json(h)) for h in job["document_artifacts"]]
+            actual_counter = counter()
+            if body.collection_mode == "append":
+                try:
+                    previous = store.load_index()
+                except ValueError:
+                    previous = None
+                if previous:
+                    names = {d.name for d in documents}
+                    documents = [d for d in previous.documents if d.name not in names] + documents
+            actual_embedder = OpenRouterEmbedder() if body.chunking.strategy == "semantic" else None
+            budget = {"max_calls": body.max_embedding_calls, "max_tokens": body.max_embedding_tokens}
+            audit = {"calls": [], "evidence": [], "import_id": identifier}
+            if actual_embedder:
+                prepare_semantics(
+                    documents,
+                    body.chunking,
+                    actual_counter,
+                    store,
+                    actual_embedder,
+                    audit=audit,
+                    budget=budget,
+                )
+            chunks = [
+                c
+                for doc in documents
+                for c in chunk_document(
+                    doc,
+                    body.chunking,
+                    actual_counter,
+                    store=store,
+                    embedder=actual_embedder,
+                    audit=audit,
+                    budget=budget,
+                )
+            ]
+            graph = default_graphs(body.chunking, RetrievalConfig())[0]
+            index = make_snapshot(
+                documents, chunks, body.chunking, actual_counter, store, graph, audit, actual_embedder
+            )
+            store.activate_index(index.id)
+            job.update(
+                status="indexed",
+                index_id=index.id,
+                chunking_config=body.chunking.model_dump(),
+                indexing_audit=audit,
+            )
+            write_json(path(identifier), job)
+            return {"index_id": index.id, "documents": len(documents), "chunks": len(chunks)}
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        finally:
+            active.release()
+
+    @app.get("/api/assets/{artifact}")
+    def asset(artifact: HashId):
+        try:
+            raw = store.read_bytes(artifact)
+        except (OSError, ValueError):
+            raise HTTPException(404, "Risorsa non presente nel tuo workspace") from None
+        if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise HTTPException(415, "La risorsa non è un'immagine PNG")
+        return Response(raw, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+    @app.get("/api/documents/{index_id}/{document_id}/original")
+    def original(index_id: HashId, document_id: HashId):
+        try:
+            index = store.load_index(index_id)
+            document = next(d for d in index.documents if d.id == document_id)
+            raw = store.read_bytes(document.raw_hash)
+        except (ValueError, OSError, StopIteration):
+            raise HTTPException(404, "Documento non presente nel tuo workspace") from None
+        return Response(
+            raw,
+            media_type="application/pdf" if document.format == "pdf" else "text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": "attachment; filename=document"
+                + (".pdf" if document.format == "pdf" else ".md")
+            },
+        )

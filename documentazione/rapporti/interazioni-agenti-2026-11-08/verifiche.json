@@ -1,0 +1,14 @@
+{
+  "provider_attempts_verified": 58,
+  "completed_responses": 57,
+  "finding_evidence_hashes": "passed",
+  "executed_harness_sha256": "passed",
+  "frozen_product_sources": "passed",
+  "holdout_input_scan": "passed",
+  "credential_pattern_scan": "passed",
+  "markdown_links_checked": 75,
+  "json_files_validated": 102,
+  "html_heading_anchors": "passed",
+  "extra_model_calls_for_verification": 0,
+  "browser_visual_check": "not performed; file protocol blocked"
+}

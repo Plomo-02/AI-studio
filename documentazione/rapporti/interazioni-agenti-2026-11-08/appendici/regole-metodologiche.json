@@ -1,0 +1,9 @@
+{
+  "requirements_origin": "I requisiti derivano dalla richiesta e dai vincoli originali. Statistiche del corpus, nodi correnti e convenzioni del prodotto non sono requisiti dell'utente.",
+  "model_gateway": "Tutte le inferenze dei modelli, inclusi embedding e reranking, passano da OpenRouter. Parsing, ricerca BM25, calcolo e orchestrazione possono essere locali; non descrivere l'inferenza LLM via API come inferenza locale. Anche le alternative rispettano i vincoli.",
+  "metrics": {
+    "precision_at_k": "Misura quanti chunk recuperati intersecano evidenze annotate; non misura precisione o correttezza delle citazioni.",
+    "citation_validity": "Verifica i riferimenti e gli intervalli citati; non dimostra il supporto delle affermazioni.",
+    "faithfulness": "Valuta se le affermazioni sono supportate dal contesto; un giudizio del modello non e una garanzia."
+  }
+}

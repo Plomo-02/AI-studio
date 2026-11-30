@@ -1,0 +1,3 @@
+# Synthetic manifest hashes refer to exact source bytes; preserve LF on Windows.
+# The responsibility registry deliberately ends with a paragraph separator.
+data/synthetic-advisor-v1/** -text whitespace=-blank-at-eof

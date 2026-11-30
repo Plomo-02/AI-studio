@@ -1,0 +1,34 @@
+import { useState } from 'react';
+import { BrainCircuit, ChevronDown, Database, Layers3, Network, Plus, Search, WandSparkles, Wrench, X } from 'lucide-react';
+import type { NodeDefinition } from './graphTypes';
+import type { StudioFlowNode } from './GraphNode';
+
+const order = ['rag', 'query', 'results', 'agents', 'decisions', 'tools', 'pipeline'];
+const icons = { rag: Network, query: WandSparkles, results: Layers3, agents: BrainCircuit, decisions: BrainCircuit, tools: Wrench, pipeline: Database };
+const costs: Record<string, string> = { local: 'Locale', llm: 'Modello', rerank: 'Modello reranker', retrieval: 'Ricerca' };
+export function NodePalette({ definitions, nodes, disabled, onAdd }: { definitions: NodeDefinition[]; nodes: StudioFlowNode[]; disabled: boolean; onAdd: (kind: string) => void }) {
+  const [search, setSearch] = useState('');
+  const [expanded, setExpanded] = useState<string | null>('rag');
+  const term = search.trim().toLocaleLowerCase('it');
+  const filtered = definitions.filter(d => `${d.label} ${d.description} ${d.category_label ?? ''}`.toLocaleLowerCase('it').includes(term));
+  const groups = [...new Set([...order, ...definitions.map(d => d.category ?? 'pipeline')])];
+  return <aside className="studio-palette" aria-label="Libreria nodi per categoria">
+    <span className="eyebrow">LIBRERIA NODI</span><h2>Scegli un passaggio</h2><p>Esplora le categorie o cerca il nodo che ti serve.</p>
+    <div className="node-library-search"><Search size={14}/><input aria-label="Cerca nella libreria nodi" placeholder="Cerca nodo…" value={search} onChange={e => setSearch(e.target.value)}/>{search && <button aria-label="Svuota ricerca nodi" onClick={() => setSearch('')}><X size={13}/></button>}</div>
+    <div className="node-library-groups">{groups.map(category => {
+      const items = filtered.filter(d => (d.category ?? 'pipeline') === category);
+      if (!items.length) return null;
+      const label = items[0].category_label ?? 'Altri nodi';
+      const Icon = icons[category as keyof typeof icons] ?? Layers3;
+      const open = !!term || expanded === category;
+      return <section className="node-library-group" key={category} data-category={category}>
+        <button className="node-category-toggle" aria-expanded={open} aria-controls={`node-category-${category}`} onClick={() => setExpanded(open ? null : category)}><Icon size={16}/><strong>{label}</strong><span>{items.length}</span><ChevronDown size={14}/></button>
+        <div id={`node-category-${category}`} className="node-library-items" hidden={!open}>{items.map(d => {
+          const count = nodes.filter(n => n.data.kind === d.type).length;
+          return <button className={`node-library-item ${count ? 'present' : ''}`} key={d.type} data-node-type={d.type} aria-label={`Aggiungi ${d.label}`} disabled={disabled} onClick={() => onAdd(d.type)}><div><strong>{d.label}</strong><Plus size={14}/></div><small>{d.description}</small><footer><span>{costs[d.cost] ?? d.cost}</span>{count > 0 && <span>{count} nel Flowgraph</span>}</footer></button>;
+        })}</div>
+      </section>;
+    })}</div>{!filtered.length && <p role="status">Nessun nodo trovato. Prova un altro termine.</p>}
+    <small className="node-library-help">Aggiungi il nodo, poi trascina tra le porte dello stesso tipo per collegarlo.</small>
+  </aside>;
+}

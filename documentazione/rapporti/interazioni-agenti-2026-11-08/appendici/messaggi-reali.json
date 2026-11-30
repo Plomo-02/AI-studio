@@ -1,0 +1,154 @@
+[
+  {
+    "case": "novera/create",
+    "event_sequence": 49,
+    "id": "ce4f216cb3fdf884e9a1ebb81f943227fd93602155e04528a6e9e8b9148fb3d2",
+    "from": "graph_rag",
+    "to": "context",
+    "kind": "question",
+    "text": "Confermare se i documenti runbook contengono tabelle complesse che richiedono una strategia di parsing specifica oltre a markdown_tables=true.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/create/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 89,
+    "id": "d595be672bb1c20ea3aed6a0c4f10b284f300e14353de152819ddce984c58ab1",
+    "from": "classic_rag",
+    "to": "context",
+    "kind": "question",
+    "text": "È possibile accedere al knowledge graph locale esistente per verificarne la struttura e le entità caricate? In caso contrario, possiamo procedere solo con l'analisi strutturale dei documenti Markdown?",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 128,
+    "id": "90642492824034fc95151ccf6aed0a3b5c6d373844d917e5cd132aacb57e28aa",
+    "from": "architecture",
+    "to": "assembler",
+    "kind": "proposal",
+    "text": "Costruisci il grafo con: 1) Nodo 'query' input. 2) Nodo 'graph_retriever' (tipo graph_agent) collegato a query e index, output plan/query. 3) Nodo 'generator' (tipo agent) collegato a query, evidence (dal retriever se presente, o vuoto), e index. Prompt generator: 'Usa il contesto fornito dalle dipendenze/ownership nel grafo e dai documenti. Citazione obbligatoria. Astendi se non trovi fonti.' Parametri generator: require_sources=true, model=qwen/qwen3.7-flash.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": [
+      {
+        "ledger_index": 47,
+        "role": "assembler",
+        "phase": "assemble-1",
+        "input_file": "documentazione/valutazioni/macos-dev-v3/provider-payloads/8414060d6ae1833b3877a0beb1cff42ef8ed2559f460f4cab8f94d633d1faa64.json"
+      },
+      {
+        "ledger_index": 48,
+        "role": "assembler",
+        "phase": "assemble-1",
+        "input_file": "documentazione/valutazioni/macos-dev-v3/provider-payloads/49bcec286645f2e0435afc5d91936c3fd77760c4bb90a1b6cde2d6dd451a4f60.json"
+      }
+    ]
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 132,
+    "id": "77254c3e43dd8cee36bfcfc85ebba5fa859af7996f56583ca83519f8985164e8",
+    "from": "graph_rag",
+    "to": "context",
+    "kind": "question",
+    "text": "È confermato che il knowledge graph locale supporta l'interrogazione tramite filtri di percorso documento (`document_id`) e sezione (`section_contains`) per recuperare le relazioni strutturate senza bisogno di embedding?",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 140,
+    "id": "124a832eb7dd86c5a4879b385bdbf46c116186259f8ddfd19611e552a697d82d",
+    "from": "prompt",
+    "to": "prompt",
+    "kind": "answer",
+    "text": "**Istruzioni Operative per qwen/qwen3.7-flash**\n\nSei un assistente tecnico interno Novera. Rispondi in italiano basandoti esclusivamente sul **Contesto Fornito**, che include:\n1. **Testo dei Documenti**: Chunk recuperati via BM25.\n2. **Metadati Relazionali (KG)**: Dipendenze (`dipende_da`) e Ownership (`team_responsabile`) estratte dal knowledge graph locale.\n\n**Regole di Generazione:**\n1. **Analisi Relazionale**: Prima di rispondere, identifica le entità chiave nella query. Verifica se il KG fornisce relazioni dirette (es. \"Aster dipende da Boreal\") o ownership (es. \"Boreal gestito da Lince\"). Usa queste relazioni per collegare le informazioni.\n2. **Citazioni Obbligatorie**: Ogni affermazione fattuale deve essere accompagnata da una citazione precisa.\n   - Per informazioni testuali usa: `[Doc: nome_file.md]`.\n   - Per relazioni strutturali dal KG usa: `[KG: relazione_tipo]` (es. `[KG: dependency]`).\n   - Se un'affermazione combina testo e relazione, cita entrambe le fonti.\n3. **Astensione**: Se le informazioni nel contesto (testo o KG) sono insufficienti, incomplete o contraddittorie per rispondere alla query, rispondi esattamente: \"Non ho abbastanza informazioni per rispondere a questa domanda.\" Non inventare dati.\n4. **Vincoli Tecnici**: Usa solo il modello qwen/qwen3.7-flash. Non usare embedding esterni, reranker o HyDE. Mantieni la risposta concisa e tecnica.\n\n**Esempio di Output Atteso:**\n\"Aster dipende da Boreal [KG: dependency]. Il team responsabile di Boreal è Lince [KG: ownership]. Il timeout di Aster è 17 secondi [Doc: aster.md].\"\n\n**Contesto:**\n{{context}}\n\n**Query:**\n{{query}}",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": [
+      {
+        "ledger_index": 44,
+        "role": "prompt",
+        "phase": "analysis-1-1",
+        "input_file": "documentazione/valutazioni/macos-dev-v3/provider-payloads/7c7901f9b3fef3d27758a6dd563c788b2492c20df3e38cee2100bed6b78b1115.json"
+      }
+    ]
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 153,
+    "id": "daa0e1bddddeea8bff88054bd8e46dfcb133d1758864b5a8c1fa167e4b4deff0",
+    "from": "prompt",
+    "to": "architecture",
+    "kind": "constraint",
+    "text": "Progettare un flusso che utilizzi un node agent per interrogare il KG locale e costruire un contesto strutturato (testo + relazioni) da passare al nodo generate. Evitare retrieval paralleli non fusi.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 154,
+    "id": "17a850ec074ec46f9cab80810da8ad84ea9748f693f2730385f456cc4882f106",
+    "from": "prompt",
+    "to": "prompt",
+    "kind": "question",
+    "text": "Qual è la struttura esatta dei dati restituiti dall'interrogazione del KG locale per le dipendenze e ownership? Serve definire un formato standardizzato per l'inserimento nel contesto dell'agent.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 158,
+    "id": "1b7e9d290b00d9a6320c69783a0cabd0d8b76a1640ee739aa6db769de91c2558",
+    "from": "graph_rag",
+    "to": "architecture",
+    "kind": "constraint",
+    "text": "Integrare le query `graph_probe` definite qui sopra nel nodo `graph_agent` dell'architettura DAG. Assicurarsi che l'output del grafo venga incollato nel prompt system/user prima della generazione finale.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 159,
+    "id": "4ca5c59ec987b1cd4013ce7d7e38e99611df225ee9a8500769a91e08e3eec79b",
+    "from": "graph_rag",
+    "to": "prompt",
+    "kind": "question",
+    "text": "Come deve essere strutturato il prompt per il modello qwen/qwen3.7-flash per massimizzare l'uso delle relazioni estratte dal grafo? Suggerire un template che includa sezioni separate per 'Contesto Testuale' e 'Relazioni Grafo'.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 164,
+    "id": "2648d31f29280e782b83042081442e68055facefc686146d21fff5034f4022ba",
+    "from": "rag_supervisor",
+    "to": "chunking",
+    "kind": "constraint",
+    "text": "Applicare strategia 'structure' con max_tokens=384, overlap=48, parent_tokens=1024 per preservare le sezioni logiche di dipendenza e ownership.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/improve",
+    "event_sequence": 165,
+    "id": "d4d2ad6171b5dbde764ee8e11870a9039d35dd9bd5fd10d363a9c795a13dcf56",
+    "from": "rag_supervisor",
+    "to": "graph_rag",
+    "kind": "question",
+    "text": "Confermare che le query `graph_probe` con filtri `relation_type: 'DEPENDS_ON'` e `OWNERSHIP` restituiscono output JSON/Markdown strutturato compatibile con l'iniezione nel contesto dell'agent.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/improve/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  },
+  {
+    "case": "novera/memory",
+    "event_sequence": 238,
+    "id": "4f9ee0a18e41fe25998f263eaca621c0301352335716e7d781cc3a945069ae04",
+    "from": "prompt",
+    "to": "architecture",
+    "kind": "proposal",
+    "text": "Proposta di modifica al grafo: Sostituire il nodo `generate` con `agent_loop`. Collegare tools=[search, calculator]. Impostare model=qwen/qwen3.7-flash, max_steps=3, memory={strategy:'window'}.",
+    "source": "documentazione/valutazioni/macos-dev-v3/novera/memory/consultation.json#/events",
+    "observed_in_recipient_inbox": []
+  }
+]

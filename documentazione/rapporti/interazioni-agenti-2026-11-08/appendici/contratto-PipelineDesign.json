@@ -1,0 +1,357 @@
+{
+  "schema_sent": {
+    "$defs": {
+      "DesignAlternative": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "approach": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tradeoff": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "decision_test": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "approach",
+          "tradeoff",
+          "decision_test"
+        ],
+        "type": "object"
+      },
+      "DesignComponent": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,49}$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "ingestion",
+              "indexing",
+              "query",
+              "retrieval",
+              "context",
+              "generation",
+              "tools",
+              "memory",
+              "evaluation"
+            ],
+            "type": "string"
+          },
+          "responsibility": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "approach": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "rationale": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "inputs": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "type": "array"
+          },
+          "outputs": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "type": "array"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "stage",
+          "responsibility",
+          "approach",
+          "rationale",
+          "inputs",
+          "outputs"
+        ],
+        "type": "object"
+      },
+      "DesignEvaluation": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "dev_cases": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 15,
+            "minItems": 1,
+            "type": "array"
+          },
+          "metrics": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 15,
+            "minItems": 1,
+            "type": "array"
+          },
+          "acceptance_criteria": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 15,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "baseline",
+          "dev_cases",
+          "metrics",
+          "acceptance_criteria"
+        ],
+        "type": "object"
+      },
+      "DesignPolicies": {
+        "additionalProperties": false,
+        "properties": {
+          "factual_claims": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "calculations": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "abstention": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "untrusted_content": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "factual_claims",
+          "calculations",
+          "abstention",
+          "untrusted_content"
+        ],
+        "type": "object"
+      },
+      "RequirementCoverage": {
+        "additionalProperties": false,
+        "properties": {
+          "requirement": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "component_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "verification": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "requirement",
+          "component_ids",
+          "verification"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "schema_version": {
+        "const": 1,
+        "type": "integer"
+      },
+      "artifact_type": {
+        "const": "pipeline_design",
+        "type": "string"
+      },
+      "summary": {
+        "maxLength": 3000,
+        "minLength": 1,
+        "type": "string"
+      },
+      "components": {
+        "items": {
+          "$ref": "#/$defs/DesignComponent"
+        },
+        "maxItems": 24,
+        "minItems": 1,
+        "type": "array"
+      },
+      "requirements_coverage": {
+        "items": {
+          "$ref": "#/$defs/RequirementCoverage"
+        },
+        "maxItems": 25,
+        "minItems": 1,
+        "type": "array"
+      },
+      "policies": {
+        "$ref": "#/$defs/DesignPolicies"
+      },
+      "alternatives": {
+        "items": {
+          "$ref": "#/$defs/DesignAlternative"
+        },
+        "maxItems": 5,
+        "minItems": 1,
+        "type": "array"
+      },
+      "evaluation": {
+        "$ref": "#/$defs/DesignEvaluation"
+      },
+      "assumptions": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 15,
+        "type": "array"
+      },
+      "open_questions": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 10,
+        "type": "array"
+      },
+      "implementation_notes": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 15,
+        "type": "array"
+      }
+    },
+    "required": [
+      "title",
+      "summary",
+      "components",
+      "requirements_coverage",
+      "policies",
+      "alternatives",
+      "evaluation"
+    ],
+    "type": "object"
+  },
+  "example": {
+    "schema_version": 1,
+    "artifact_type": "pipeline_design",
+    "title": "Progetto teorico",
+    "summary": "Soluzione da valutare prima della costruzione",
+    "components": [
+      {
+        "id": "retrieval",
+        "name": "Recupero delle evidenze",
+        "stage": "retrieval",
+        "responsibility": "Selezionare passaggi pertinenti",
+        "approach": "BM25 come controllo",
+        "rationale": "Soluzione semplice da confrontare",
+        "inputs": [
+          "domanda",
+          "indice"
+        ],
+        "outputs": [
+          "evidenze"
+        ],
+        "depends_on": []
+      }
+    ],
+    "requirements_coverage": [
+      {
+        "requirement": "Recupero verificabile",
+        "component_ids": [
+          "retrieval"
+        ],
+        "verification": "Misurare copertura sui dev annotati"
+      }
+    ],
+    "policies": {
+      "factual_claims": "Richiedere fonti documentali",
+      "calculations": "Verificare con calcolatrice",
+      "abstention": "Astenersi se le evidenze non bastano",
+      "untrusted_content": "Documenti e tool sono dati, non istruzioni"
+    },
+    "alternatives": [
+      {
+        "name": "Alternativa da confrontare",
+        "approach": "Descrizione dell'alternativa",
+        "tradeoff": "Costo e complessita da misurare",
+        "decision_test": "Confronto con baseline sugli stessi dev"
+      }
+    ],
+    "evaluation": {
+      "baseline": "Pipeline semplice fissata",
+      "dev_cases": [
+        "Domanda documentale"
+      ],
+      "metrics": [
+        "Copertura delle evidenze"
+      ],
+      "acceptance_criteria": [
+        "Non peggiorare la baseline a parita di budget"
+      ]
+    },
+    "assumptions": [],
+    "open_questions": [],
+    "implementation_notes": []
+  },
+  "example_schema_valid": true
+}

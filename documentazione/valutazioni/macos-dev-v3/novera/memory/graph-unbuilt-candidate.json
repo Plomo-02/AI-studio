@@ -1,0 +1,64 @@
+{
+  "edges": [
+    {
+      "source": "query",
+      "source_port": "query",
+      "target": "agent",
+      "target_port": "query"
+    },
+    {
+      "source": "index",
+      "source_port": "index",
+      "target": "agent",
+      "target_port": "index"
+    },
+    {
+      "source": "tools",
+      "source_port": "tools",
+      "target": "agent",
+      "target_port": "tools"
+    }
+  ],
+  "kind": "query",
+  "layout": {},
+  "nodes": [
+    {
+      "id": "query",
+      "parameters": {},
+      "type": "query"
+    },
+    {
+      "id": "index",
+      "parameters": {},
+      "type": "index_ref"
+    },
+    {
+      "id": "tools",
+      "parameters": {
+        "enabled": [
+          "search",
+          "calculator"
+        ]
+      },
+      "type": "tools"
+    },
+    {
+      "id": "agent",
+      "parameters": {
+        "citation_policy": "corpus_or_calculator",
+        "max_steps": 3,
+        "max_tool_calls": 3,
+        "memory": {
+          "strategy": "window",
+          "window_turns": 5
+        },
+        "model": "qwen/qwen3.7-flash",
+        "prompt": "Sei un assistente tecnico per Novera. Rispondi in italiano. Usa gli strumenti search e calculator quando necessario. Mantieni il contesto del servizio menzionato nel turno precedente. Citare le fonti o astenersi se insufficienti. Massimo 3 passi.",
+        "require_sources": true
+      },
+      "type": "agent_loop"
+    }
+  ],
+  "result_node": "agent",
+  "schema_version": 1
+}

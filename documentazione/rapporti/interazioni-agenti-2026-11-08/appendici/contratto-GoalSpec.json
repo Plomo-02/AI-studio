@@ -1,0 +1,76 @@
+{
+  "schema_sent": {
+    "additionalProperties": false,
+    "properties": {
+      "purpose": {
+        "maxLength": 2500,
+        "minLength": 1,
+        "type": "string"
+      },
+      "tasks": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+      },
+      "requirements": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 25,
+        "type": "array"
+      },
+      "must_preserve": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 25,
+        "type": "array"
+      },
+      "assumptions": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+      },
+      "success_criteria": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+      },
+      "needs_memory": {
+        "type": "boolean"
+      },
+      "needs_tools": {
+        "type": "boolean"
+      },
+      "clarification_questions": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 3,
+        "type": "array"
+      }
+    },
+    "required": [
+      "purpose"
+    ],
+    "type": "object"
+  },
+  "example": {
+    "purpose": "scopo",
+    "tasks": [],
+    "requirements": [],
+    "must_preserve": [],
+    "assumptions": [],
+    "success_criteria": [],
+    "needs_memory": false,
+    "needs_tools": false,
+    "clarification_questions": []
+  },
+  "example_schema_valid": true
+}

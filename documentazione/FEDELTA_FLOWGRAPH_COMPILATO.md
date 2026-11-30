@@ -1,0 +1,17 @@
+# Fedeltà del Flowgraph compilato — 13 novembre 2026
+
+La run GLM Novera del 10 novembre ha prodotto un progetto teorico con multi-query (`count=2`, `include_original=true`, italiano) e chunking strutturale (`max_tokens=256`, `overlap=0`). La vecchia compilazione li perdeva: aveva soltanto query → retrieval, riusava l'indice `tokens` 256/32 e dichiarava ugualmente `preservation=passed`. La run e i suoi artefatti rimangono invariati.
+
+La ricetta `flowgraph_recipe` v2 rende espliciti:
+
+- `index_selection.mode`: `reuse` oppure `rebuild`. In `rebuild`, `chunking_candidate` e/o `parsing_candidate` sono indici ordinali da zero nei report degli specialisti chunking/documenti, verificati tramite hash e profilo. Il nuovo indice è una risorsa da preparare, non una modifica automatica dell'indice attivo.
+- `query_spec`: ID di una `query_candidates` dello specialista query, con `operation=multi_query` e tutti i campi di `MultiQueryConfig`. Il mapping `multi_query` corrisponde a un vero nodo. L'ingresso `query` non può più sostituirlo.
+- `component_mapping`: `index_build` indica i componenti che preparano un nuovo indice; `base_index` indica il riuso. Per GraphRAG il KG nuovo dipende dall'indice selezionato.
+
+Il backend verifica che ogni componente teorico sia mappato, che la selezione e il mapping siano compatibili, che gli specialisti abbiano effettivamente emesso le configurazioni scelte, e che grafo, parametri, archi, risorse e binding finali coincidano con la ricetta. Dopo la preparazione ricontrolla l'indice prodotto. `preservation=passed` ora ha lo scope dichiarato `typed_execution_recipe_v2`: prova la conservazione delle scelte tipizzate, non la correttezza semantica di ogni frase del progetto o la qualità RAG.
+
+La vecchia ricetta v1 è leggibile negli export storici ma la compilazione attuale la rifiuta con un errore esplicito. Non è sicuro aggiungere automaticamente v2 alla proposta GLM: la versione compilabile va generata e revisionata nuovamente. Rewrite, HyDE, memoria, agenti generici e altre operazioni non coperte dai tre template restano teorici. Un KG esistente non può essere accoppiato implicitamente a un nuovo indice. L'eseguibilità è sospesa finché le risorse richieste non sono pronte.
+
+In AI Studio, `structure` divide il Markdown per sezioni riconosciute dal parser e per blocchi come paragrafi, liste, tabelle e codice. Se un blocco supera `max_tokens`, applica un'ulteriore divisione; `overlap` controlla la ripetizione tra chunk adiacenti. Per PDF usa i confini delle unità/pagine estratte e i blocchi riconoscibili nel testo canonico. La qualità dei confini dipende dal parsing: non è una comprensione semantica garantita dei capitoli. Nel caso Novera, 256/0 significa massimo 256 token per chunk e nessuna sovrapposizione richiesta.
+
+Verifiche locali: `.venv/bin/pytest tests/test_advisor_faithful_compilation.py -q` (20 superati); `.venv/bin/pytest tests/test_advisor_specifications.py -q` (28 superati); `.venv/bin/ruff check` sui file modificati (superato). Il test esecutivo crea un indice sintetico separato e interroga il Flowgraph con un generatore **simulato**, senza OpenRouter; controlla varianti, lingua, indice usato e indice attivo. Non è un benchmark Novera. La suite completa con `PYTHONPATH=. .venv/bin/pytest -q` ha prodotto **486 superati, uno saltato** in 47,16 secondi: senza `PYTHONPATH=.` due test storici non riescono a importare `scripts` durante la raccolta.

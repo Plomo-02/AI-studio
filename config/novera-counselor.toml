@@ -1,0 +1,14 @@
+# Configurazione della prossima run Novera dev. Nessuna credenziale in questo file.
+[campaign]
+max_usd = 0.50
+# Costi e riserve già maturati al 13 novembre 2026, prima delle run di questa directory.
+prior_reported_usd = 0.181813546
+prior_unknown_reserves_usd = 0.04870625
+
+[run]
+budget_usd = 0.08
+workspace_root = ".cache/novera-counselor-runs"
+output_root = "documentazione/valutazioni/novera-counselor-runs"
+
+[trace]
+langfuse_local = true

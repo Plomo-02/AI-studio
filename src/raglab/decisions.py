@@ -1,0 +1,175 @@
+"""Typed System One decisions: TypeSafe Jev and a self-hosted Laya server."""
+
+import json
+import math
+from uuid import uuid4
+
+import httpx
+from cryptography.fernet import Fernet
+from fastapi import HTTPException
+from pydantic import Field
+
+from raglab.agent_models import DecisionConfig
+from raglab.agent_tools import Connection
+from raglab.generation import GenerationError
+from raglab.storage import write_json
+
+
+class DecisionConnection(Connection):
+    provider: str = Field(pattern=r"^(jev|laya)$")
+
+
+def directory(store):
+    path = store.root / ".decision-connections"
+    path.mkdir(exist_ok=True)
+    return path
+
+
+def connection(store, identifier, private=False):
+    if not identifier or len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
+        raise ValueError("Scegli una connessione Jev o Laya nelle impostazioni del nodo")
+    path = directory(store) / f"{identifier}.json"
+    if not path.is_file():
+        raise ValueError("Connessione decision model assente in questo account")
+    value = json.loads(path.read_text(encoding="utf-8"))
+    secret = value.pop("secret")
+    if private:
+        value["token"] = (
+            Fernet((directory(store) / "master.key").read_bytes()).decrypt(secret.encode()).decode()
+        )
+    return value
+
+
+def save(store, config):
+    path = directory(store)
+    key = path / "master.key"
+    try:
+        with key.open("xb") as output:
+            output.write(Fernet.generate_key())
+    except FileExistsError:
+        pass
+    identifier = uuid4().hex
+    value = config.model_dump(include={"name", "url", "provider"})
+    value.update(
+        id=identifier,
+        secret=Fernet(key.read_bytes()).encrypt(config.token.get_secret_value().encode()).decode(),
+    )
+    write_json(path / f"{identifier}.json", value)
+    return connection(store, identifier)
+
+
+def decide(inputs, params, store, ledger, *, transport=None):
+    config = DecisionConfig.model_validate(params)
+    remote = connection(store, config.connection_id, private=True)
+    if remote["provider"] != config.mode:
+        raise ValueError("La connessione selezionata appartiene a un altro decision model")
+    question = {"type": config.question_type, "instructions": config.prompt}
+    if config.question_type == "choice":
+        question["criteria"] = {"a": config.route_a, "b": config.route_b}
+    elif config.question_type == "noul":
+        question["criteria"] = {"true": config.route_a, "false": config.route_b}
+    else:
+        question["criteria"] = [config.route_b, config.route_a]
+    state = {"question": inputs["query"].effective}
+    if inputs.get("previous"):
+        state["previous_answer"] = inputs["previous"].text
+    payload = {"model": config.decision_model, "state": state, "questions": {"route": question}}
+
+    def perform():
+        try:
+            headers = {"Authorization": "Bearer " + remote["token"]} if remote["token"] else {}
+            with httpx.Client(timeout=30, follow_redirects=False, transport=transport) as client:
+                with client.stream("POST", remote["url"], json=payload, headers=headers) as response:
+                    response.raise_for_status()
+                    data = bytearray()
+                    for chunk in response.iter_bytes():
+                        data.extend(chunk)
+                        if len(data) > 1024 * 1024:
+                            raise ValueError("Risposta decision model oltre 1 MiB")
+            value = json.loads(data)
+            answer = value["answers"]["route"]
+            if answer.get("type", config.question_type) != config.question_type:
+                raise ValueError("Tipo di decisione diverso dalla domanda")
+            if config.question_type == "choice":
+                route = answer["choice"]
+                confidence = answer["confidence"]
+                if route not in {"a", "b"}:
+                    raise ValueError("Scelta fuori dalle opzioni A/B")
+            else:
+                probability = answer["noul" if config.question_type == "noul" else "score"]
+                if (
+                    type(probability) not in {int, float}
+                    or not math.isfinite(probability)
+                    or not 0 <= probability <= 1
+                ):
+                    raise ValueError("Punteggio della decisione non valido")
+                route = "a" if probability >= config.threshold else "b"
+                confidence = (
+                    max(probability, 1 - probability)
+                    if config.question_type == "noul"
+                    else answer["confidence"]
+                )
+            if (
+                type(confidence) not in {int, float}
+                or not math.isfinite(confidence)
+                or not 0 <= confidence <= 1
+            ):
+                raise ValueError("Confidenza non valida")
+            fallback = confidence < config.confidence_threshold
+            result = {
+                "provider": config.mode,
+                "model": value.get("model", config.decision_model),
+                "answer": answer,
+                "route": config.fallback if fallback else route,
+                "confidence": confidence,
+                "fallback_used": fallback,
+            }
+            return result, {
+                "model": result["model"],
+                "usage": value.get("usage"),
+                "requests_attempted": 1,
+                "cost": None,
+                "configuration": {
+                    "provider": config.mode,
+                    "connection_id": config.connection_id,
+                    "question": question,
+                },
+            }
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+            message = (
+                f"{config.mode.title()}: endpoint non raggiungibile o accesso rifiutato"
+                if isinstance(error, httpx.HTTPError)
+                else f"Decisione non valida: {error}"
+            )
+            raise GenerationError(message, {"requests_attempted": 1, "cost": None}) from None
+
+    result, _ = ledger.call(config.mode + "_decision", len(json.dumps(payload).encode()), perform)
+    from raglab.progress import emit
+
+    emit("decision", node_id=ledger.node_id, **result)
+    route = result["route"]
+    return {
+        "route_a": inputs["query"] if route == "a" else None,
+        "route_b": inputs["query"] if route == "b" else None,
+        "decision": result,
+        "diagnostics": {**result, "label": config.route_a if route == "a" else config.route_b},
+    }
+
+
+def install(app, store):
+    @app.get("/api/decisions/connections")
+    def connections():
+        return [connection(store, p.stem) for p in directory(store).glob("*.json")]
+
+    @app.post("/api/decisions/connections")
+    def create(config: DecisionConnection):
+        return save(store, config)
+
+    @app.delete("/api/decisions/connections/{identifier}")
+    def remove(identifier: str):
+        try:
+            connection(store, identifier)
+            (directory(store) / f"{identifier}.json").unlink()
+            return {"deleted": True}
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None

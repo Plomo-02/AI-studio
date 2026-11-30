@@ -1,0 +1,12 @@
+{
+  "error": "create_app() got an unexpected keyword argument 'parser'",
+  "estimated_tokens_reserved": 0,
+  "holdout_executed": false,
+  "holdout_leaks": [],
+  "known_cost_subtotal_usd": 0,
+  "maximum_budget_usd": 0.3,
+  "provider_calls": 0,
+  "reported_cost_usd": 0,
+  "status": "campaign_failed",
+  "unknown_cost_calls": 0
+}

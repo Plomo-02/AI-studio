@@ -1,0 +1,72 @@
+{
+  "edges": [
+    {
+      "source": "query",
+      "source_port": "query",
+      "target": "retrieve",
+      "target_port": "query"
+    },
+    {
+      "source": "index",
+      "source_port": "index",
+      "target": "retrieve",
+      "target_port": "index"
+    },
+    {
+      "source": "retrieve",
+      "source_port": "evidence",
+      "target": "context",
+      "target_port": "evidence"
+    },
+    {
+      "source": "context",
+      "source_port": "context",
+      "target": "generate",
+      "target_port": "context"
+    },
+    {
+      "source": "query",
+      "source_port": "query",
+      "target": "generate",
+      "target_port": "query"
+    }
+  ],
+  "kind": "query",
+  "layout": {},
+  "nodes": [
+    {
+      "id": "query",
+      "parameters": {},
+      "type": "query"
+    },
+    {
+      "id": "index",
+      "parameters": {},
+      "type": "index_ref"
+    },
+    {
+      "id": "retrieve",
+      "parameters": {
+        "context_tokens": 2400,
+        "filters": {},
+        "top_k": 5
+      },
+      "type": "retrieve"
+    },
+    {
+      "id": "context",
+      "parameters": {
+        "context_tokens": 2400,
+        "filters": {},
+        "top_k": 5
+      },
+      "type": "context"
+    },
+    {
+      "id": "generate",
+      "parameters": {},
+      "type": "generate"
+    }
+  ],
+  "schema_version": 1
+}

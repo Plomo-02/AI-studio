@@ -1,0 +1,21 @@
+question_id,question,answerable,category,language,evidence_recall_at_5,complete_evidence,retrieval_ms
+dev-01,How do I make a query parameter optional with a default of None?,True,direct,en,0.0,False,4.330200026743114
+dev-02,How do I declare a required query parameter without a default value?,True,direct,en,1.0,True,4.591400036588311
+dev-03,What happens when the boolean query parameter short is empty or has the unrecognized value maybe?,True,direct,en,1.0,True,4.454200039617717
+dev-04,"Should I raise or return HTTPException in a utility function, and will the path operation continue?",True,procedure,en,1.0,True,7.96059996355325
+dev-05,How can I disable Header automatic conversion of underscores to hyphens?,True,direct,en,1.0,True,4.600099986419082
+dev-06,Are HTTP headers case-sensitive when declared as FastAPI parameters?,True,direct,en,1.0,True,4.645700100809336
+dev-07,When are FastAPI background tasks run relative to returning a response?,True,direct,en,1.0,True,3.758300095796585
+dev-08,What arguments does BackgroundTasks.add_task receive to schedule a notification function?,True,procedure,en,1.0,True,3.1962000066414475
+dev-09,Can a background task function be async def as well as a normal def function?,True,direct,en,1.0,True,2.8747000033035874
+dev-10,How do I disable the cached value of a dependency so Depends calls it at every step in a request?,True,procedure,en,1.0,True,5.611300002783537
+dev-11,What does jsonable_encoder return when given a Pydantic model?,True,direct,en,1.0,True,5.404599942266941
+dev-12,How do I declare a request body in FastAPI?,True,direct,en,1.0,True,5.428200005553663
+dev-13,Is status_code configured on the path operation decorator or on the path operation function parameters?,True,direct,en,0.0,False,8.077200036495924
+dev-14,How can I disable response model generation while retaining return type annotations for editors and type checkers?,True,procedure,en,1.0,True,6.162700010463595
+dev-15,How can I require a query parameter and also disable underscores-to-hyphens conversion for a Header parameter?,True,multi_evidence,en,0.5,False,5.049299914389849
+dev-16,Quando è opportuno usare Celery per elaborazioni pesanti in background anziché BackgroundTasks?,True,direct,it,1.0,True,4.915200057439506
+dev-17,Come posso dichiarare facoltativo un parametro nella stringa di interrogazione?,True,direct,it,0.0,False,3.468099981546402
+dev-18,What is the production API key assigned to the RAG Agent Lab project?,False,unanswerable,en,,,5.547700100578368
+dev-19,Qual è il fatturato esatto di Azienda Esempio Srl nel 2025?,False,unanswerable,it,,,3.0264999950304627
+dev-20,What is the serial number of the GPU installed on my computer?,False,unanswerable,en,,,4.907599999569356

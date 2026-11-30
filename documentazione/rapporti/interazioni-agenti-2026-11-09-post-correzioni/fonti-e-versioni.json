@@ -1,0 +1,37 @@
+{
+  "snapshot_date": "2026-11-09",
+  "timezone": "Europe/Rome",
+  "model_calls_for_this_report": 0,
+  "roles": 16,
+  "tools": 16,
+  "prompt_variants": 19,
+  "source_sha256": {
+    "frontend/src/AdvisorPanel.tsx": "1d741ad5df5f1e87c9f74d7d343c0543bda6c383e3713ceac95781af71877982",
+    "src/raglab/advisor/__init__.py": "5c0e66b8145cc7b4745933a1b3d27b4f0c6bd426f3430f2d667cada8e8dde0a8",
+    "src/raglab/advisor/api.py": "91c45ef7bac92125e9b08f8fca356608280099d70a0c0cddcedead32121dc7f7",
+    "src/raglab/advisor/benchmarks.py": "70c37e5eab2339a59ef3d87d2cff27d7531d9731c7b85b0e63d53a90b1ec0f3b",
+    "src/raglab/advisor/compiler.py": "8b01f5ad055c2362fac88bfa6a2ba169de81033aa238a628601b45d40e449068",
+    "src/raglab/advisor/design.py": "19ff22f5d9ea5fa68021b26e0155e45dd2dcbc37af46b42b67737a5f77d21abe",
+    "src/raglab/advisor/error_analysis.py": "8b1eca2353aea0411b6ed9b805c2cfdacafd8167690649c577c86a556265134d",
+    "src/raglab/advisor/models.py": "e1fb52e1711527b2e8dc1b0f5cafdf33a36830b3dcd16943baa1d4b14bf19ed1",
+    "src/raglab/advisor/profiling.py": "8183eca1215ca3e50af181b165cdd798bbfe117b98696eb63c6c34b5e8c39e42",
+    "src/raglab/advisor/runtime.py": "adf821f9c345aaf9d8230e2d105f1330c870f165f381247a6be2f8f2f45e0449",
+    "src/raglab/advisor/storage.py": "6f8e27a1a02703c177cc87d535a7ff9787f2a3b1cc6420d1c3f7147e01c5dc01",
+    "src/raglab/advisor/tools.py": "5bfe48df1f8ac93cb42df89c1ac66e0cc6a81d75bf5af5cd094b44d6ce8ca7ca",
+    "src/raglab/advisor/workflow.py": "b039d889fd00844c226075b3b869732048b19a4b4ec6ec6802bd5028df2a6583",
+    "src/raglab/agent_models.py": "ec27083121c779f54d06708cdf02ea268a7c17e077913cafe5ba90509ffd573f",
+    "src/raglab/agent_runtime.py": "fbf0f35ef266707a4c2e9996440839e07ad0cd3709098d3ef1a3ef61065007f0",
+    "src/raglab/generation.py": "c0e21a08044f3d70e1c04c980f7c4c74fe9c0bd0581a0f05c5f27a6e41c10a5d",
+    "src/raglab/observability.py": "e6b6d2884384504750ca572adbbaed2f4b510ee889971eb02c21dbd25f6ef053",
+    "src/raglab/pipeline.py": "4ac15f4e4b7f6084e3e661c3ae9a47bffc767d61298973694acc43657d959404"
+  },
+  "packages": {
+    "langgraph": "1.2.19",
+    "langgraph-checkpoint-sqlite": "3.1.3",
+    "pydantic": "2.14.1",
+    "fastapi": "0.162.0",
+    "httpx": "0.28.1"
+  },
+  "observations": "Read-only source audit plus archived dev evidence; no runtime execution of agents or tools.",
+  "limitations": "Only application prompts are exported. No credentials, environment files, private reasoning or holdout questions."
+}

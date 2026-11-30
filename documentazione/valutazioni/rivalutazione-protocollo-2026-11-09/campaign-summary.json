@@ -1,0 +1,50 @@
+{
+  "active_index_preserved": true,
+  "estimated_tokens_reserved": 1997101,
+  "holdout_executed": false,
+  "holdout_leaks": [],
+  "known_cost_subtotal_usd": 0.020839782,
+  "maximum_budget_usd": 0.3,
+  "provider_calls": 58,
+  "reported_cost_usd": null,
+  "results": [
+    {
+      "error": null,
+      "scenario": "theoretical-simple",
+      "status": "completed",
+      "verdict": "coherent"
+    },
+    {
+      "build_error": null,
+      "error": "Provider HTTP 429; nessun retry automatico",
+      "measurement_scope": null,
+      "scenario": "create",
+      "selected": null,
+      "status": "failed"
+    },
+    {
+      "build_error": null,
+      "error": null,
+      "measurement_scope": null,
+      "scenario": "improve",
+      "selected": null,
+      "status": "incomplete"
+    },
+    {
+      "build_error": null,
+      "error": "Limite globale della valutazione raggiunto",
+      "measurement_scope": null,
+      "scenario": "memory",
+      "selected": null,
+      "status": "failed"
+    }
+  ],
+  "trace_id": "d95bc755ccfe7020e8396d24335a4942",
+  "unknown_cost_calls": 1,
+  "first_harness_attempt": {
+    "model_calls": 0,
+    "reported_cost_usd": 0,
+    "error": "unexpected parser argument; preserved before correction"
+  },
+  "active_attempt": "attempt-2"
+}

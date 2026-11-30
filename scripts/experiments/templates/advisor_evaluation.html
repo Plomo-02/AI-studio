@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="it">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Valutazione del consulente — Novera sintetico</title>
+<style>
+*{box-sizing:border-box}
+body{font:16px/1.65 system-ui,Segoe UI,sans-serif;color:#19253c;background:#f5f6fc;margin:0}
+main{max-width:1040px;margin:auto;padding:48px 24px}
+h1{font-size:clamp(28px,5vw,46px);line-height:1.15;letter-spacing:-.04em}
+h2{font-size:24px;line-height:1.3}
+.label{color:#6e36d9;font-size:13px;letter-spacing:.12em;font-weight:700}
+.intro{max-width:800px;color:#54627a}
+article,.metrics{background:white;padding:24px 28px;border:1px solid #dce0ef;border-radius:18px;margin:20px 0}
+.metrics{border-top:4px solid #7b42ef}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}
+th,td{padding:14px 12px;border-bottom:1px solid #e3e6f0}
+.scroll{overflow-x:auto}a{color:#6631cc}small{color:#59667b}li{margin:8px 0}
+footer{font-size:14px;color:#59667b;margin-top:32px}
+@media(max-width:600px){main{padding:25px 16px}article,.metrics{padding:20px 16px}table{min-width:550px}}
+@media print{body{background:white}main{padding:0}article{break-inside:avoid}}
+</style>
+<main>
+<span class="label">AI STUDIO · VALUTAZIONE REALE · 7 NOVEMBRE 2026</span>
+<h1>Due grafi costruiti.<br>Tre proposte alla prova.</h1>
+<p class="intro">16 documenti fittizi, 64 domande con riferimenti, split 32 dev / 32 test. Due serie esplorative di tre scenari.
+Le correzioni riguardano contratti e ripresa; nessuna ottimizzazione automatica sulle domande test.</p>
+<div class="metrics">
+<strong>365 test automatici superati</strong> · browser desktop/mobile verificato
+<div class="scroll"><table><thead><tr><th>Scenario</th><th>Baseline: risposte concluse</th><th>Proposta: risposte concluse</th><th>Giudizio</th></tr></thead>
+<tbody>__TABLE_ROWS__</tbody></table></div>
+<small>Ultima misurazione: 8 domande per configurazione. Gli errori sono inclusi nel denominatore.
+La correttezza LLM è una stima su riferimenti noti e va letta insieme alla copertura del giudice.</small>
+</div>
+__CARDS__
+<footer>
+<p>__CALLS__ richieste reali complessive; __COST__ USD riportati, incluse prove iniziali e riprese.
+I progettisti non hanno ricevuto le domande test. Le due serie includono correzioni e non sono repliche statistiche indipendenti.</p>
+<p>Dataset senza revisione umana, documenti condivisi fra split, dominio artificiale e campione di risposte piccolo.
+Questa prova non misura OCR, scansioni, immagini, endpoint personalizzati o MCP operativi.
+Generatore e giudice usano la stessa famiglia di modello: possibile bias condiviso.</p>
+<p><a href="assessment.json">Valutazione in JSON</a> · <a href="../../VALUTAZIONE_CONSULENTE_SINTETICA.md">Rapporto tecnico</a>
+· <a href="../../../data/synthetic-advisor-v1/README.md">Dataset e riproduzione</a></p>
+</footer>
+</main>
+</html>

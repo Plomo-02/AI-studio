@@ -1,0 +1,58 @@
+{
+  "profiles": [
+    {
+      "case": "novera/create",
+      "documents": 16,
+      "sample_passages": 16,
+      "full_profile_utf8_bytes": 29782
+    },
+    {
+      "case": "novera/improve",
+      "documents": 16,
+      "sample_passages": 16,
+      "full_profile_utf8_bytes": 29782
+    },
+    {
+      "case": "novera/memory",
+      "documents": 16,
+      "sample_passages": 16,
+      "full_profile_utf8_bytes": 29782
+    },
+    {
+      "case": "multihop",
+      "documents": 609,
+      "sample_passages": 24,
+      "full_profile_utf8_bytes": 437665
+    }
+  ],
+  "verifier_inputs": [
+    {
+      "ledger_index": 35,
+      "phase": "verify-0",
+      "has_current_critic_in_revision_feedback": false,
+      "input_file": "documentazione/valutazioni/macos-dev-v3/provider-payloads/c95dbc1e36bbeb6280be5171663aafe25a7c02c45ea8d53e7e6fe61b49c50e7a.json"
+    },
+    {
+      "ledger_index": 50,
+      "phase": "verify-1",
+      "has_current_critic_in_revision_feedback": true,
+      "input_file": "documentazione/valutazioni/macos-dev-v3/provider-payloads/d3b32b4924f81f4fd06032bb39ba441285eebc58fb3a0ee34b3292664ca5b0dd.json"
+    },
+    {
+      "ledger_index": 73,
+      "phase": "verify-0",
+      "has_current_critic_in_revision_feedback": false,
+      "input_file": "documentazione/valutazioni/macos-dev-v3/provider-payloads/7ebe36ea875cac238ae1d1e3bbc0b479a254d473b73259b89c33b601ebd60969.json"
+    },
+    {
+      "ledger_index": 142,
+      "phase": "verify-0",
+      "has_current_critic_in_revision_feedback": false,
+      "input_file": "documentazione/valutazioni/macos-dev-v3/provider-payloads/ad4533a0a93139d90afa64aeb3bfcf9206d77693dfb2581a27029d97da6cc053.json"
+    }
+  ],
+  "message_count": 12,
+  "messages_observed_in_inbox": 2,
+  "direct_deliveries": 3,
+  "note": "Inbox delivery only; full reports may carry message text to other roles. No reply-to field exists."
+}

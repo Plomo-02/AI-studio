@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "status": "prepared_awaiting_budget",
+  "date": "2026-11-09",
+  "scope": "One frozen dev-only reevaluation: one theoretical Novera proposal plus create/improve/memory legacy scenarios; no fixes during collection",
+  "model": "qwen/qwen3.7-flash",
+  "maximum_budget_usd": 0.3,
+  "estimated_cost_range_usd": [
+    0.02,
+    0.1
+  ],
+  "max_calls": 160,
+  "max_estimated_tokens": 2000000,
+  "conservative_usd_per_million_tokens": 0.15,
+  "price_checked": "2026-11-09",
+  "pricing_source": "https://openrouter.ai/qwen/qwen3.7-flash",
+  "pricing_usd_per_million": {
+    "input": 0.03,
+    "output": 0.13,
+    "highest_listed_output": 0.1495
+  },
+  "data": "Novera original 16 synthetic documents; dev only. No MultiHop or holdout in this slice.",
+  "scenarios": [
+    "theoretical-simple",
+    "create",
+    "improve",
+    "memory"
+  ],
+  "baselines": [
+    "BM25 top_k=5/context=1800",
+    "BM25 top_k=10/context=2400",
+    "valid cooccurrence GraphRAG top_k=10/context=2400 (retrieval control, not semantic gold)"
+  ],
+  "comparison": "Each legacy proposal compared to the same frozen controls and its original starting Flowgraph; quality scores only for valid executable candidates.",
+  "answer_sample": "Three fixed category-balanced dev questions per pipeline; same sample baseline/candidate. Memory conversations and arithmetic recorded separately.",
+  "evidence": [
+    "source and contract hashes",
+    "redacted provider inputs and outputs",
+    "events and inbox message IDs",
+    "structural rejections",
+    "functional build results",
+    "query run IDs",
+    "Langfuse trace IDs where available",
+    "known and unknown costs separately"
+  ],
+  "safety": [
+    "No product edits while collecting",
+    "No external endpoints or MCP",
+    "No embeddings: refusing embedder in every pipeline path",
+    "All model inference through one guarded OpenRouter provider",
+    "Global limit shared across scenarios; no resetting ledger on retry",
+    "No automatic extra retry campaigns"
+  ],
+  "prior_budgets": "Earlier authorizations belonged to completed campaigns and are not reused.",
+  "limitations": [
+    "Single replica per scenario; exploratory diagnostics, not proof of superiority",
+    "A model reviewer is not experimental validation",
+    "Any incomplete or unbuilt pipeline is counted as failure, not silently excluded"
+  ],
+  "source_sha256": {
+    "src/raglab/advisor/runtime.py": "adf821f9c345aaf9d8230e2d105f1330c870f165f381247a6be2f8f2f45e0449",
+    "src/raglab/advisor/workflow.py": "b039d889fd00844c226075b3b869732048b19a4b4ec6ec6802bd5028df2a6583",
+    "src/raglab/advisor/tools.py": "5bfe48df1f8ac93cb42df89c1ac66e0cc6a81d75bf5af5cd094b44d6ce8ca7ca",
+    "src/raglab/advisor/storage.py": "6f8e27a1a02703c177cc87d535a7ff9787f2a3b1cc6420d1c3f7147e01c5dc01",
+    "scripts/evaluate_advisor.py": "0bf0e38574c2d745aff5df2a0f7385042328b89202ecf5e34c266c5baf3f65c8"
+  },
+  "sha256": "aec8cebf04612c36ffba2ced4181ca93058e8d19d30aa62a02ddb4433dc0db5f"
+}

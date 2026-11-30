@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+
+from pydantic import BaseModel
+
+from raglab.graphs import INGESTION, QUERY, Graph
+from raglab.observability import traced
+from raglab.storage import Store
+
+
+def serializable(value: Any) -> Any:
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if isinstance(value, dict):
+        return {key: serializable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [serializable(item) for item in value]
+    return value
+
+
+@traced("nodo", fields=("node_id", "node_type", "params"), result_fields=("diagnostics", "answer"))
+def invoke_node(handler, node_id, node_type, inputs, params):
+    return handler(inputs, params)
+
+
+def execute_graph(
+    graph: Graph,
+    handlers: dict[str, Callable],
+    store: Store,
+    trace: list[dict],
+    on_node: Callable | None = None,
+) -> dict[str, dict]:
+    """Esegue gli archi validati; lo stesso contratto potrà essere fornito dal canvas."""
+    graph = graph.normalized()
+    order = graph.validate_graph()
+    nodes = {node.id: node for node in graph.nodes}
+    outputs, events = {}, {}
+    for node_id in order:
+        from raglab.progress import checkpoint, emit
+
+        checkpoint()
+        node = nodes[node_id]
+        emit("node_started", node_id=node_id, node_type=node.type)
+        inputs = {
+            edge.target_port: outputs[edge.source][edge.source_port]
+            for edge in graph.edges
+            if edge.target == node_id
+        }
+        event = {
+            "sequence": len(trace) + 1,
+            "node_id": node_id,
+            "node_type": node.type,
+            "input_artifact": store.put_json(serializable(inputs)),
+            "input_bindings": [
+                {
+                    **edge.model_dump(),
+                    "available": inputs[edge.target_port] is not None,
+                    "source_output_artifact": events[edge.source].get("output_artifact"),
+                }
+                for edge in graph.edges
+                if edge.target == node_id
+            ],
+        }
+        started = time.perf_counter()
+        try:
+            if on_node:
+                on_node(node.id)
+            inactive = [key for key, value in inputs.items() if value is None]
+            merge = node.type in {"evidence_merge", "answer_merge", "tools_merge"}
+            ports = (QUERY if graph.kind == "query" else INGESTION)[node.type][1]
+            bypassed_parent = any(
+                events[e.source]["status"] == "bypassed" for e in graph.edges if e.target == node_id
+            )
+            if (
+                graph.kind == "query"
+                and inactive
+                and (not merge or (len(inactive) == len(inputs) and not bypassed_parent))
+            ):
+                outputs[node_id] = {
+                    **dict.fromkeys(ports),
+                    "diagnostics": {"skipped": True, "reason": "Input non attivo: " + ", ".join(inactive)},
+                }
+            else:
+                outputs[node_id] = invoke_node(
+                    handlers[node.type], node.id, node.type, inputs, node.parameters
+                )
+            if not isinstance(outputs[node_id], dict) or any(p not in outputs[node_id] for p in ports):
+                raise ValueError(f"Il nodo {node_id} non ha prodotto tutte le uscite dichiarate")
+            if "diagnostics" in outputs[node_id]:
+                event["diagnostics"] = serializable(outputs[node_id]["diagnostics"])
+            details = event.get("diagnostics", {})
+            status = (
+                "skipped"
+                if details.get("skipped")
+                else "bypassed"
+                if details.get("bypassed")
+                else "completed"
+            )
+            event.update(status=status, output_artifact=store.put_json(serializable(outputs[node_id])))
+        except Exception as error:
+            event.update(status="failed", error=str(error), error_type=type(error).__name__)
+            raise
+        finally:
+            event["duration_ms"] = (time.perf_counter() - started) * 1000
+            trace.append(event)
+            events[node_id] = event
+            emit(
+                "node_finished",
+                node_id=node_id,
+                node_type=node.type,
+                status=event["status"],
+                duration_ms=event["duration_ms"],
+                error=event.get("error"),
+            )
+    return outputs
+
+
+def flow_summary(graph: Graph, trace: list[dict]) -> dict:
+    """Vista del flusso derivata dalle connessioni ricevute realmente dal motore."""
+    graph = graph.normalized()
+    from raglab.agent_models import output_node
+
+    planned = graph.validate_graph()
+    events = {event["node_id"]: event for event in trace}
+    states = {
+        n.id: events[n.id]["status"] if n.id in events else "not_reached" if n.id in planned else "excluded"
+        for n in graph.nodes
+    }
+    edges = []
+    for edge in graph.edges:
+        event = events.get(edge.target, {})
+        binding = next(
+            (b for b in event.get("input_bindings", []) if b["target_port"] == edge.target_port), None
+        )
+        status = states[edge.target]
+        if status in {"completed", "failed", "bypassed", "skipped"}:
+            status = (
+                "inactive" if status == "skipped" or not binding or not binding["available"] else "passed"
+            )
+            selected = event.get("diagnostics", {}).get("selected_input")
+            if selected and selected != edge.target_port and status == "passed":
+                status = "not_selected"
+        edges.append(
+            {
+                **edge.model_dump(),
+                "status": status,
+                "source_output_artifact": (binding or {}).get("source_output_artifact"),
+                "target_input_artifact": event.get("input_artifact"),
+            }
+        )
+    return {
+        "implementation": "edge-flow-v1",
+        "result_node": output_node(graph).id,
+        "planned_order": planned,
+        "executed_order": [e["node_id"] for e in trace if e["status"] in {"completed", "failed", "bypassed"}],
+        "node_states": states,
+        "index_refs": {
+            n.id: events[n.id].get("diagnostics", {}).get("index_id")
+            for n in graph.nodes
+            if n.type == "index_ref" and n.id in events
+        },
+        "edges": edges,
+    }

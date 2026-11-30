@@ -1,0 +1,46 @@
+{
+  "answer_sample_ids": [
+    "aster-retry",
+    "aster-timeout",
+    "aster-dependency-owner"
+  ],
+  "baseline_hash": "be2f0ac4dec9e7eb5e6a2b1910e1c5c10884f294bece0a16513d71285e34cb64",
+  "dataset_id": "ae8fad06d1a78218fe5e9355c38f8b7ed09a002f214619522d222b7426a2c0c4",
+  "dev_questions": 32,
+  "harness_sha256": "a52761d96ebf24d3ac9fca98e5f78a349352af62375eae309945cf8ce9204c9c",
+  "index_id": "e7ca7c447652bc697152212a8d674892230e85f1339e93ebb269df1883e10195",
+  "maximum_budget_usd": 0.3,
+  "protocol_sha256": "aec8cebf04612c36ffba2ced4181ca93058e8d19d30aa62a02ddb4433dc0db5f",
+  "strong_control_hash": "86cd683a82e7707107ecdd74ae3796a685fd85322caa973315a63483f70c4356",
+  "test_questions": 0,
+  "theory_request": {
+    "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita.",
+    "dataset_id": null,
+    "discussion_rounds": 0,
+    "evaluate": false,
+    "goal": "Risposte documentali senza memoria\nRispondere citando le prove documentali.\nUsare solo modelli OpenRouter e calcolo locale; nessun tool operativo esterno.",
+    "graph": null,
+    "index_id": "e7ca7c447652bc697152212a8d674892230e85f1339e93ebb269df1883e10195",
+    "latency_limit_ms": null,
+    "max_api_calls": 8,
+    "max_candidates": 2,
+    "max_dev_questions": 10,
+    "max_estimated_tokens": 200000,
+    "max_query_calls": 8,
+    "max_query_tokens": 100000,
+    "max_rounds": 1,
+    "max_tool_calls": 0,
+    "minimum_improvement": 0.0,
+    "mode": "design",
+    "models": {
+      "analyst": "qwen/qwen3.7-flash",
+      "architecture": "qwen/qwen3.7-flash",
+      "critic": "qwen/qwen3.7-flash"
+    },
+    "name": "Pilota teorico Novera dev",
+    "objective": "evidence_recall_at_5",
+    "prepare_resources": false,
+    "query_cost_limit_usd": null
+  },
+  "trace_id": "ae7738bf5c234d7cf40fecd91288a108"
+}

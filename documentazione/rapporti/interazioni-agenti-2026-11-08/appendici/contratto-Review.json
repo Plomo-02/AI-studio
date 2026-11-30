@@ -1,0 +1,59 @@
+{
+  "schema_sent": {
+    "additionalProperties": false,
+    "properties": {
+      "accepted": {
+        "type": "boolean"
+      },
+      "summary": {
+        "maxLength": 3000,
+        "minLength": 1,
+        "type": "string"
+      },
+      "issues": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+      },
+      "revise_roles": {
+        "items": {
+          "enum": [
+            "analyst",
+            "coordinator",
+            "documents",
+            "chunking",
+            "graph_rag",
+            "classic_rag",
+            "rag_supervisor",
+            "query",
+            "context",
+            "architecture",
+            "prompt",
+            "tools",
+            "memory",
+            "assembler",
+            "critic",
+            "verifier"
+          ],
+          "type": "string"
+        },
+        "maxItems": 10,
+        "type": "array"
+      }
+    },
+    "required": [
+      "accepted",
+      "summary"
+    ],
+    "type": "object"
+  },
+  "example": {
+    "accepted": false,
+    "summary": "esito motivato",
+    "issues": [],
+    "revise_roles": []
+  },
+  "example_schema_valid": true
+}

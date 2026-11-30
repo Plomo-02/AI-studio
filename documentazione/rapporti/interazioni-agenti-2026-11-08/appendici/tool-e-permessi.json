@@ -1,0 +1,3216 @@
+[
+  {
+    "name": "project_summary",
+    "description": "Obiettivi richiesti e riepilogo della pipeline",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "schema_bytes": 85,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "analyst",
+      "coordinator"
+    ]
+  },
+  {
+    "name": "profile_corpus",
+    "description": "Profilo documentale osservato e campione con intervalli fonte",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "schema_bytes": 85,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "documents",
+      "chunking",
+      "graph_rag",
+      "classic_rag"
+    ]
+  },
+  {
+    "name": "read_passage",
+    "description": "Leggi un passaggio del corpus selezionato, massimo 4000 caratteri",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "start": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "length": {
+          "default": 1500,
+          "maximum": 4000,
+          "minimum": 1,
+          "title": "Length",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "title": "Passage",
+      "type": "object"
+    },
+    "schema_bytes": 347,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "start": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "length": {
+          "default": 1500,
+          "maximum": 4000,
+          "minimum": 1,
+          "title": "Length",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "title": "Passage",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "documents",
+      "chunking",
+      "graph_rag",
+      "classic_rag"
+    ]
+  },
+  {
+    "name": "describe_node",
+    "description": "Contratto reale di un tipo di nodo disponibile",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "maxLength": 80,
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "NodeInfo",
+      "type": "object"
+    },
+    "schema_bytes": 170,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "maxLength": 80,
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "NodeInfo",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "query",
+      "context",
+      "architecture",
+      "prompt",
+      "assembler",
+      "critic",
+      "verifier"
+    ]
+  },
+  {
+    "name": "inspect_graph",
+    "description": "Grafo corrente e regole effettive del motore",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "schema_bytes": 85,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "query",
+      "context",
+      "architecture",
+      "prompt",
+      "tools",
+      "memory",
+      "assembler",
+      "critic",
+      "verifier"
+    ]
+  },
+  {
+    "name": "list_resources",
+    "description": "Indici, vettori e knowledge graph effettivamente presenti",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "schema_bytes": 85,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "coordinator",
+      "classic_rag",
+      "rag_supervisor",
+      "assembler",
+      "critic",
+      "verifier"
+    ]
+  },
+  {
+    "name": "chunking_report",
+    "description": "Report chunking della stessa versione del profilo",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "schema_bytes": 85,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "graph_rag",
+      "classic_rag",
+      "rag_supervisor"
+    ]
+  },
+  {
+    "name": "preview_chunking",
+    "description": "Anteprima reale su un documento, senza attivare un indice",
+    "argument_schema": {
+      "$defs": {
+        "ChunkConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "strategy": {
+              "default": "tokens",
+              "enum": [
+                "tokens",
+                "characters",
+                "sentences",
+                "paragraphs",
+                "recursive",
+                "structure",
+                "code",
+                "semantic",
+                "parent_child",
+                "sentence_window"
+              ],
+              "title": "Strategy",
+              "type": "string"
+            },
+            "max_tokens": {
+              "default": 384,
+              "maximum": 480,
+              "minimum": 8,
+              "title": "Max Tokens",
+              "type": "integer"
+            },
+            "overlap": {
+              "default": 48,
+              "minimum": 0,
+              "title": "Overlap",
+              "type": "integer"
+            },
+            "tokenizer_revision": {
+              "default": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+              "title": "Tokenizer Revision",
+              "type": "string"
+            },
+            "character_size": {
+              "default": 1200,
+              "maximum": 16000,
+              "minimum": 32,
+              "title": "Character Size",
+              "type": "integer"
+            },
+            "parent_tokens": {
+              "default": 1536,
+              "maximum": 4096,
+              "minimum": 64,
+              "title": "Parent Tokens",
+              "type": "integer"
+            },
+            "window_sentences": {
+              "default": 1,
+              "maximum": 5,
+              "minimum": 0,
+              "title": "Window Sentences",
+              "type": "integer"
+            },
+            "semantic_threshold": {
+              "default": 0.25,
+              "maximum": 2,
+              "minimum": 0,
+              "title": "Semantic Threshold",
+              "type": "number"
+            },
+            "semantic_min_tokens": {
+              "default": 64,
+              "maximum": 480,
+              "minimum": 8,
+              "title": "Semantic Min Tokens",
+              "type": "integer"
+            },
+            "semantic_buffer": {
+              "default": 0,
+              "maximum": 2,
+              "minimum": 0,
+              "title": "Semantic Buffer",
+              "type": "integer"
+            }
+          },
+          "title": "ChunkConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/ChunkConfig"
+        }
+      },
+      "required": [
+        "document_id",
+        "config"
+      ],
+      "title": "Preview",
+      "type": "object"
+    },
+    "schema_bytes": 1562,
+    "schema_sent_to_model": {
+      "$defs": {
+        "ChunkConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "strategy": {
+              "default": "tokens",
+              "enum": [
+                "tokens",
+                "characters",
+                "sentences",
+                "paragraphs",
+                "recursive",
+                "structure",
+                "code",
+                "semantic",
+                "parent_child",
+                "sentence_window"
+              ],
+              "title": "Strategy",
+              "type": "string"
+            },
+            "max_tokens": {
+              "default": 384,
+              "maximum": 480,
+              "minimum": 8,
+              "title": "Max Tokens",
+              "type": "integer"
+            },
+            "overlap": {
+              "default": 48,
+              "minimum": 0,
+              "title": "Overlap",
+              "type": "integer"
+            },
+            "tokenizer_revision": {
+              "default": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+              "title": "Tokenizer Revision",
+              "type": "string"
+            },
+            "character_size": {
+              "default": 1200,
+              "maximum": 16000,
+              "minimum": 32,
+              "title": "Character Size",
+              "type": "integer"
+            },
+            "parent_tokens": {
+              "default": 1536,
+              "maximum": 4096,
+              "minimum": 64,
+              "title": "Parent Tokens",
+              "type": "integer"
+            },
+            "window_sentences": {
+              "default": 1,
+              "maximum": 5,
+              "minimum": 0,
+              "title": "Window Sentences",
+              "type": "integer"
+            },
+            "semantic_threshold": {
+              "default": 0.25,
+              "maximum": 2,
+              "minimum": 0,
+              "title": "Semantic Threshold",
+              "type": "number"
+            },
+            "semantic_min_tokens": {
+              "default": 64,
+              "maximum": 480,
+              "minimum": 8,
+              "title": "Semantic Min Tokens",
+              "type": "integer"
+            },
+            "semantic_buffer": {
+              "default": 0,
+              "maximum": 2,
+              "minimum": 0,
+              "title": "Semantic Buffer",
+              "type": "integer"
+            }
+          },
+          "title": "ChunkConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/ChunkConfig"
+        }
+      },
+      "required": [
+        "document_id",
+        "config"
+      ],
+      "title": "Preview",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "chunking"
+    ]
+  },
+  {
+    "name": "inspect_parsing",
+    "description": "Piano sul file originale: testo, immagini, tabelle e indizi OCR",
+    "argument_schema": {
+      "$defs": {
+        "ParseConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "default": "layout",
+              "enum": [
+                "text",
+                "layout",
+                "vision",
+                "openrouter_pdf"
+              ],
+              "title": "Mode",
+              "type": "string"
+            },
+            "table_detection": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "lines",
+                "text",
+                "none"
+              ],
+              "title": "Table Detection",
+              "type": "string"
+            },
+            "markdown_tables": {
+              "default": true,
+              "title": "Markdown Tables",
+              "type": "boolean"
+            },
+            "table_strategy": {
+              "default": "header_rows",
+              "enum": [
+                "markdown",
+                "header_rows",
+                "key_value",
+                "json",
+                "html",
+                "dual",
+                "plain"
+              ],
+              "title": "Table Strategy",
+              "type": "string"
+            },
+            "header_policy": {
+              "default": "first_rows",
+              "enum": [
+                "first_rows",
+                "none",
+                "explicit"
+              ],
+              "title": "Header Policy",
+              "type": "string"
+            },
+            "header_rows": {
+              "default": 1,
+              "maximum": 5,
+              "minimum": 1,
+              "title": "Header Rows",
+              "type": "integer"
+            },
+            "explicit_headers": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Explicit Headers",
+              "type": "array"
+            },
+            "rows_per_block": {
+              "default": 1,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Rows Per Block",
+              "type": "integer"
+            },
+            "fill_merged_cells": {
+              "default": false,
+              "title": "Fill Merged Cells",
+              "type": "boolean"
+            },
+            "image_strategy": {
+              "default": "description",
+              "enum": [
+                "description",
+                "description_ocr",
+                "ocr",
+                "caption",
+                "regions",
+                "skip"
+              ],
+              "title": "Image Strategy",
+              "type": "string"
+            },
+            "image_source": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "embedded",
+                "page"
+              ],
+              "title": "Image Source",
+              "type": "string"
+            },
+            "image_context_chars": {
+              "default": 1000,
+              "maximum": 5000,
+              "minimum": 0,
+              "title": "Image Context Chars",
+              "type": "integer"
+            },
+            "min_image_area": {
+              "default": 0.01,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Min Image Area",
+              "type": "number"
+            },
+            "ocr": {
+              "default": "auto",
+              "enum": [
+                "off",
+                "auto",
+                "all"
+              ],
+              "title": "Ocr",
+              "type": "string"
+            },
+            "min_text_chars": {
+              "default": 32,
+              "maximum": 500,
+              "minimum": 0,
+              "title": "Min Text Chars",
+              "type": "integer"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "maxLength": 150,
+                  "pattern": "^[^\\s/]+/[^\\s]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Model"
+            },
+            "output_adapter": {
+              "default": "json",
+              "enum": [
+                "json",
+                "markdown",
+                "text",
+                "auto"
+              ],
+              "title": "Output Adapter",
+              "type": "string"
+            },
+            "pdf_engine": {
+              "default": "native",
+              "enum": [
+                "native",
+                "cloudflare-ai",
+                "mistral-ocr"
+              ],
+              "title": "Pdf Engine",
+              "type": "string"
+            },
+            "max_output_tokens": {
+              "default": 4096,
+              "maximum": 16384,
+              "minimum": 256,
+              "title": "Max Output Tokens",
+              "type": "integer"
+            },
+            "max_pages": {
+              "default": 50,
+              "maximum": 300,
+              "minimum": 1,
+              "title": "Max Pages",
+              "type": "integer"
+            },
+            "dpi": {
+              "default": 144,
+              "maximum": 216,
+              "minimum": 72,
+              "title": "Dpi",
+              "type": "integer"
+            },
+            "max_image_side": {
+              "default": 1600,
+              "maximum": 3000,
+              "minimum": 512,
+              "title": "Max Image Side",
+              "type": "integer"
+            },
+            "on_error": {
+              "default": "stop",
+              "enum": [
+                "stop",
+                "skip"
+              ],
+              "title": "On Error",
+              "type": "string"
+            },
+            "cache_revision": {
+              "default": "pdf-elements-v1",
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Cache Revision",
+              "type": "string"
+            }
+          },
+          "title": "ParseConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/ParseConfig"
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "title": "Parsing",
+      "type": "object"
+    },
+    "schema_bytes": 3182,
+    "schema_sent_to_model": {
+      "$defs": {
+        "ParseConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "default": "layout",
+              "enum": [
+                "text",
+                "layout",
+                "vision",
+                "openrouter_pdf"
+              ],
+              "title": "Mode",
+              "type": "string"
+            },
+            "table_detection": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "lines",
+                "text",
+                "none"
+              ],
+              "title": "Table Detection",
+              "type": "string"
+            },
+            "markdown_tables": {
+              "default": true,
+              "title": "Markdown Tables",
+              "type": "boolean"
+            },
+            "table_strategy": {
+              "default": "header_rows",
+              "enum": [
+                "markdown",
+                "header_rows",
+                "key_value",
+                "json",
+                "html",
+                "dual",
+                "plain"
+              ],
+              "title": "Table Strategy",
+              "type": "string"
+            },
+            "header_policy": {
+              "default": "first_rows",
+              "enum": [
+                "first_rows",
+                "none",
+                "explicit"
+              ],
+              "title": "Header Policy",
+              "type": "string"
+            },
+            "header_rows": {
+              "default": 1,
+              "maximum": 5,
+              "minimum": 1,
+              "title": "Header Rows",
+              "type": "integer"
+            },
+            "explicit_headers": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Explicit Headers",
+              "type": "array"
+            },
+            "rows_per_block": {
+              "default": 1,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Rows Per Block",
+              "type": "integer"
+            },
+            "fill_merged_cells": {
+              "default": false,
+              "title": "Fill Merged Cells",
+              "type": "boolean"
+            },
+            "image_strategy": {
+              "default": "description",
+              "enum": [
+                "description",
+                "description_ocr",
+                "ocr",
+                "caption",
+                "regions",
+                "skip"
+              ],
+              "title": "Image Strategy",
+              "type": "string"
+            },
+            "image_source": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "embedded",
+                "page"
+              ],
+              "title": "Image Source",
+              "type": "string"
+            },
+            "image_context_chars": {
+              "default": 1000,
+              "maximum": 5000,
+              "minimum": 0,
+              "title": "Image Context Chars",
+              "type": "integer"
+            },
+            "min_image_area": {
+              "default": 0.01,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Min Image Area",
+              "type": "number"
+            },
+            "ocr": {
+              "default": "auto",
+              "enum": [
+                "off",
+                "auto",
+                "all"
+              ],
+              "title": "Ocr",
+              "type": "string"
+            },
+            "min_text_chars": {
+              "default": 32,
+              "maximum": 500,
+              "minimum": 0,
+              "title": "Min Text Chars",
+              "type": "integer"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "maxLength": 150,
+                  "pattern": "^[^\\s/]+/[^\\s]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Model"
+            },
+            "output_adapter": {
+              "default": "json",
+              "enum": [
+                "json",
+                "markdown",
+                "text",
+                "auto"
+              ],
+              "title": "Output Adapter",
+              "type": "string"
+            },
+            "pdf_engine": {
+              "default": "native",
+              "enum": [
+                "native",
+                "cloudflare-ai",
+                "mistral-ocr"
+              ],
+              "title": "Pdf Engine",
+              "type": "string"
+            },
+            "max_output_tokens": {
+              "default": 4096,
+              "maximum": 16384,
+              "minimum": 256,
+              "title": "Max Output Tokens",
+              "type": "integer"
+            },
+            "max_pages": {
+              "default": 50,
+              "maximum": 300,
+              "minimum": 1,
+              "title": "Max Pages",
+              "type": "integer"
+            },
+            "dpi": {
+              "default": 144,
+              "maximum": 216,
+              "minimum": 72,
+              "title": "Dpi",
+              "type": "integer"
+            },
+            "max_image_side": {
+              "default": 1600,
+              "maximum": 3000,
+              "minimum": 512,
+              "title": "Max Image Side",
+              "type": "integer"
+            },
+            "on_error": {
+              "default": "stop",
+              "enum": [
+                "stop",
+                "skip"
+              ],
+              "title": "On Error",
+              "type": "string"
+            },
+            "cache_revision": {
+              "default": "pdf-elements-v1",
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Cache Revision",
+              "type": "string"
+            }
+          },
+          "title": "ParseConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/ParseConfig"
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "title": "Parsing",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "documents"
+    ]
+  },
+  {
+    "name": "retrieval_probe",
+    "description": "Ricerca di prova classica, con fonti, senza generazione",
+    "argument_schema": {
+      "$defs": {
+        "RetrievalConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "default": "bm25",
+              "enum": [
+                "bm25",
+                "dense",
+                "hybrid"
+              ],
+              "title": "Mode",
+              "type": "string"
+            },
+            "top_k": {
+              "default": 5,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Top K",
+              "type": "integer"
+            },
+            "context_tokens": {
+              "default": 2400,
+              "exclusiveMinimum": 0,
+              "title": "Context Tokens",
+              "type": "integer"
+            },
+            "filters": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Filters",
+              "type": "object"
+            },
+            "candidate_k": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Candidate K",
+              "type": "integer"
+            },
+            "rrf_k": {
+              "default": 60,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Rrf K",
+              "type": "integer"
+            },
+            "min_score": {
+              "anyOf": [
+                {
+                  "minimum": -1,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Min Score"
+            },
+            "max_per_document": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Per Document"
+            },
+            "section_contains": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Section Contains"
+            }
+          },
+          "title": "RetrievalConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/RetrievalConfig"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "title": "Probe",
+      "type": "object"
+    },
+    "schema_bytes": 1379,
+    "schema_sent_to_model": {
+      "$defs": {
+        "RetrievalConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "default": "bm25",
+              "enum": [
+                "bm25",
+                "dense",
+                "hybrid"
+              ],
+              "title": "Mode",
+              "type": "string"
+            },
+            "top_k": {
+              "default": 5,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Top K",
+              "type": "integer"
+            },
+            "context_tokens": {
+              "default": 2400,
+              "exclusiveMinimum": 0,
+              "title": "Context Tokens",
+              "type": "integer"
+            },
+            "filters": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Filters",
+              "type": "object"
+            },
+            "candidate_k": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Candidate K",
+              "type": "integer"
+            },
+            "rrf_k": {
+              "default": 60,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Rrf K",
+              "type": "integer"
+            },
+            "min_score": {
+              "anyOf": [
+                {
+                  "minimum": -1,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Min Score"
+            },
+            "max_per_document": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Per Document"
+            },
+            "section_contains": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Section Contains"
+            }
+          },
+          "title": "RetrievalConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/RetrievalConfig"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "title": "Probe",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "classic_rag",
+      "query",
+      "context"
+    ]
+  },
+  {
+    "name": "inspect_knowledge",
+    "description": "Entita, relazioni e provenienza dei grafi disponibili",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "schema_bytes": 85,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "graph_rag"
+    ]
+  },
+  {
+    "name": "graph_probe",
+    "description": "Interroga un knowledge graph disponibile senza generare una risposta",
+    "argument_schema": {
+      "$defs": {
+        "GraphRetrievalConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "graph",
+              "default": "graph",
+              "title": "Mode",
+              "type": "string"
+            },
+            "top_k": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Top K",
+              "type": "integer"
+            },
+            "context_tokens": {
+              "default": 2400,
+              "exclusiveMinimum": 0,
+              "title": "Context Tokens",
+              "type": "integer"
+            },
+            "filters": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Filters",
+              "type": "object"
+            },
+            "candidate_k": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Candidate K",
+              "type": "integer"
+            },
+            "rrf_k": {
+              "default": 60,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Rrf K",
+              "type": "integer"
+            },
+            "min_score": {
+              "anyOf": [
+                {
+                  "minimum": -1,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Min Score"
+            },
+            "max_per_document": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Per Document"
+            },
+            "section_contains": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Section Contains"
+            },
+            "knowledge_graph_id": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Knowledge Graph Id"
+            },
+            "search_mode": {
+              "default": "local",
+              "enum": [
+                "local",
+                "community",
+                "hybrid",
+                "paths"
+              ],
+              "title": "Search Mode",
+              "type": "string"
+            },
+            "seed_mode": {
+              "default": "lexical",
+              "enum": [
+                "lexical",
+                "dense",
+                "hybrid"
+              ],
+              "title": "Seed Mode",
+              "type": "string"
+            },
+            "seed_k": {
+              "default": 4,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Seed K",
+              "type": "integer"
+            },
+            "seed_kinds": {
+              "default": [],
+              "items": {
+                "enum": [
+                  "entity",
+                  "section",
+                  "chunk",
+                  "document"
+                ],
+                "type": "string"
+              },
+              "title": "Seed Kinds",
+              "type": "array"
+            },
+            "seed_entity_types": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Seed Entity Types",
+              "type": "array"
+            },
+            "traversal": {
+              "default": "bfs",
+              "enum": [
+                "bfs",
+                "dfs",
+                "weighted",
+                "pagerank"
+              ],
+              "title": "Traversal",
+              "type": "string"
+            },
+            "direction": {
+              "default": "both",
+              "enum": [
+                "out",
+                "in",
+                "both"
+              ],
+              "title": "Direction",
+              "type": "string"
+            },
+            "max_hops": {
+              "default": 2,
+              "maximum": 6,
+              "minimum": 0,
+              "title": "Max Hops",
+              "type": "integer"
+            },
+            "max_visited_nodes": {
+              "default": 80,
+              "maximum": 500,
+              "minimum": 2,
+              "title": "Max Visited Nodes",
+              "type": "integer"
+            },
+            "max_visited_edges": {
+              "default": 300,
+              "maximum": 3000,
+              "minimum": 1,
+              "title": "Max Visited Edges",
+              "type": "integer"
+            },
+            "max_neighbors": {
+              "default": 12,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Max Neighbors",
+              "type": "integer"
+            },
+            "relation_types": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Relation Types",
+              "type": "array"
+            },
+            "allowed_kinds": {
+              "default": [],
+              "items": {
+                "enum": [
+                  "entity",
+                  "section",
+                  "chunk",
+                  "document"
+                ],
+                "type": "string"
+              },
+              "title": "Allowed Kinds",
+              "type": "array"
+            },
+            "min_edge_weight": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Min Edge Weight",
+              "type": "number"
+            },
+            "min_confidence": {
+              "default": 0,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Min Confidence",
+              "type": "number"
+            },
+            "hop_decay": {
+              "default": 0.75,
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "title": "Hop Decay",
+              "type": "number"
+            },
+            "edge_weighting": {
+              "default": "weight",
+              "enum": [
+                "uniform",
+                "weight",
+                "confidence"
+              ],
+              "title": "Edge Weighting",
+              "type": "string"
+            },
+            "hub_penalty": {
+              "default": 0.3,
+              "maximum": 2,
+              "minimum": 0,
+              "title": "Hub Penalty",
+              "type": "number"
+            },
+            "pagerank_alpha": {
+              "default": 0.85,
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "title": "Pagerank Alpha",
+              "type": "number"
+            },
+            "pagerank_iterations": {
+              "default": 100,
+              "maximum": 300,
+              "minimum": 10,
+              "title": "Pagerank Iterations",
+              "type": "integer"
+            },
+            "pagerank_tolerance": {
+              "default": 1e-06,
+              "maximum": 0.01,
+              "minimum": 1e-09,
+              "title": "Pagerank Tolerance",
+              "type": "number"
+            },
+            "community_level": {
+              "default": 0,
+              "maximum": 3,
+              "minimum": 0,
+              "title": "Community Level",
+              "type": "integer"
+            },
+            "community_k": {
+              "default": 3,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Community K",
+              "type": "integer"
+            },
+            "community_query_weight": {
+              "default": 0.5,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Community Query Weight",
+              "type": "number"
+            },
+            "community_only": {
+              "default": false,
+              "title": "Community Only",
+              "type": "boolean"
+            },
+            "path_source": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Path Source"
+            },
+            "path_target": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Path Target"
+            },
+            "max_paths": {
+              "default": 3,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Max Paths",
+              "type": "integer"
+            },
+            "path_metric": {
+              "default": "hops",
+              "enum": [
+                "hops",
+                "inverse_weight"
+              ],
+              "title": "Path Metric",
+              "type": "string"
+            },
+            "path_search_budget": {
+              "default": 1500,
+              "maximum": 10000,
+              "minimum": 50,
+              "title": "Path Search Budget",
+              "type": "integer"
+            },
+            "max_chunks_per_node": {
+              "default": 2,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Max Chunks Per Node",
+              "type": "integer"
+            },
+            "chunk_text_weight": {
+              "default": 0.3,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Chunk Text Weight",
+              "type": "number"
+            },
+            "chunk_mode": {
+              "default": "none",
+              "enum": [
+                "none",
+                "bm25",
+                "dense",
+                "hybrid"
+              ],
+              "title": "Chunk Mode",
+              "type": "string"
+            },
+            "chunk_scope": {
+              "default": "graph",
+              "enum": [
+                "graph",
+                "index"
+              ],
+              "title": "Chunk Scope",
+              "type": "string"
+            },
+            "graph_weight": {
+              "default": 0.7,
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "title": "Graph Weight",
+              "type": "number"
+            }
+          },
+          "title": "GraphRetrievalConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/GraphRetrievalConfig"
+        }
+      },
+      "required": [
+        "question",
+        "config"
+      ],
+      "title": "GraphProbe",
+      "type": "object"
+    },
+    "schema_bytes": 5593,
+    "schema_sent_to_model": {
+      "$defs": {
+        "GraphRetrievalConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "graph",
+              "default": "graph",
+              "title": "Mode",
+              "type": "string"
+            },
+            "top_k": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Top K",
+              "type": "integer"
+            },
+            "context_tokens": {
+              "default": 2400,
+              "exclusiveMinimum": 0,
+              "title": "Context Tokens",
+              "type": "integer"
+            },
+            "filters": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Filters",
+              "type": "object"
+            },
+            "candidate_k": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Candidate K",
+              "type": "integer"
+            },
+            "rrf_k": {
+              "default": 60,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Rrf K",
+              "type": "integer"
+            },
+            "min_score": {
+              "anyOf": [
+                {
+                  "minimum": -1,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Min Score"
+            },
+            "max_per_document": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Per Document"
+            },
+            "section_contains": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Section Contains"
+            },
+            "knowledge_graph_id": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Knowledge Graph Id"
+            },
+            "search_mode": {
+              "default": "local",
+              "enum": [
+                "local",
+                "community",
+                "hybrid",
+                "paths"
+              ],
+              "title": "Search Mode",
+              "type": "string"
+            },
+            "seed_mode": {
+              "default": "lexical",
+              "enum": [
+                "lexical",
+                "dense",
+                "hybrid"
+              ],
+              "title": "Seed Mode",
+              "type": "string"
+            },
+            "seed_k": {
+              "default": 4,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Seed K",
+              "type": "integer"
+            },
+            "seed_kinds": {
+              "default": [],
+              "items": {
+                "enum": [
+                  "entity",
+                  "section",
+                  "chunk",
+                  "document"
+                ],
+                "type": "string"
+              },
+              "title": "Seed Kinds",
+              "type": "array"
+            },
+            "seed_entity_types": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Seed Entity Types",
+              "type": "array"
+            },
+            "traversal": {
+              "default": "bfs",
+              "enum": [
+                "bfs",
+                "dfs",
+                "weighted",
+                "pagerank"
+              ],
+              "title": "Traversal",
+              "type": "string"
+            },
+            "direction": {
+              "default": "both",
+              "enum": [
+                "out",
+                "in",
+                "both"
+              ],
+              "title": "Direction",
+              "type": "string"
+            },
+            "max_hops": {
+              "default": 2,
+              "maximum": 6,
+              "minimum": 0,
+              "title": "Max Hops",
+              "type": "integer"
+            },
+            "max_visited_nodes": {
+              "default": 80,
+              "maximum": 500,
+              "minimum": 2,
+              "title": "Max Visited Nodes",
+              "type": "integer"
+            },
+            "max_visited_edges": {
+              "default": 300,
+              "maximum": 3000,
+              "minimum": 1,
+              "title": "Max Visited Edges",
+              "type": "integer"
+            },
+            "max_neighbors": {
+              "default": 12,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Max Neighbors",
+              "type": "integer"
+            },
+            "relation_types": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Relation Types",
+              "type": "array"
+            },
+            "allowed_kinds": {
+              "default": [],
+              "items": {
+                "enum": [
+                  "entity",
+                  "section",
+                  "chunk",
+                  "document"
+                ],
+                "type": "string"
+              },
+              "title": "Allowed Kinds",
+              "type": "array"
+            },
+            "min_edge_weight": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Min Edge Weight",
+              "type": "number"
+            },
+            "min_confidence": {
+              "default": 0,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Min Confidence",
+              "type": "number"
+            },
+            "hop_decay": {
+              "default": 0.75,
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "title": "Hop Decay",
+              "type": "number"
+            },
+            "edge_weighting": {
+              "default": "weight",
+              "enum": [
+                "uniform",
+                "weight",
+                "confidence"
+              ],
+              "title": "Edge Weighting",
+              "type": "string"
+            },
+            "hub_penalty": {
+              "default": 0.3,
+              "maximum": 2,
+              "minimum": 0,
+              "title": "Hub Penalty",
+              "type": "number"
+            },
+            "pagerank_alpha": {
+              "default": 0.85,
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "title": "Pagerank Alpha",
+              "type": "number"
+            },
+            "pagerank_iterations": {
+              "default": 100,
+              "maximum": 300,
+              "minimum": 10,
+              "title": "Pagerank Iterations",
+              "type": "integer"
+            },
+            "pagerank_tolerance": {
+              "default": 1e-06,
+              "maximum": 0.01,
+              "minimum": 1e-09,
+              "title": "Pagerank Tolerance",
+              "type": "number"
+            },
+            "community_level": {
+              "default": 0,
+              "maximum": 3,
+              "minimum": 0,
+              "title": "Community Level",
+              "type": "integer"
+            },
+            "community_k": {
+              "default": 3,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Community K",
+              "type": "integer"
+            },
+            "community_query_weight": {
+              "default": 0.5,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Community Query Weight",
+              "type": "number"
+            },
+            "community_only": {
+              "default": false,
+              "title": "Community Only",
+              "type": "boolean"
+            },
+            "path_source": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Path Source"
+            },
+            "path_target": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Path Target"
+            },
+            "max_paths": {
+              "default": 3,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Max Paths",
+              "type": "integer"
+            },
+            "path_metric": {
+              "default": "hops",
+              "enum": [
+                "hops",
+                "inverse_weight"
+              ],
+              "title": "Path Metric",
+              "type": "string"
+            },
+            "path_search_budget": {
+              "default": 1500,
+              "maximum": 10000,
+              "minimum": 50,
+              "title": "Path Search Budget",
+              "type": "integer"
+            },
+            "max_chunks_per_node": {
+              "default": 2,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Max Chunks Per Node",
+              "type": "integer"
+            },
+            "chunk_text_weight": {
+              "default": 0.3,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Chunk Text Weight",
+              "type": "number"
+            },
+            "chunk_mode": {
+              "default": "none",
+              "enum": [
+                "none",
+                "bm25",
+                "dense",
+                "hybrid"
+              ],
+              "title": "Chunk Mode",
+              "type": "string"
+            },
+            "chunk_scope": {
+              "default": "graph",
+              "enum": [
+                "graph",
+                "index"
+              ],
+              "title": "Chunk Scope",
+              "type": "string"
+            },
+            "graph_weight": {
+              "default": 0.7,
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "title": "Graph Weight",
+              "type": "number"
+            }
+          },
+          "title": "GraphRetrievalConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/GraphRetrievalConfig"
+        }
+      },
+      "required": [
+        "question",
+        "config"
+      ],
+      "title": "GraphProbe",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "graph_rag"
+    ]
+  },
+  {
+    "name": "graph_pilot",
+    "description": "Costruzione sperimentale limitata, se la preparazione risorse e abilitata",
+    "argument_schema": {
+      "$defs": {
+        "BuildConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "default": "cooccurrence",
+              "enum": [
+                "structure",
+                "cooccurrence",
+                "llm_open",
+                "llm_schema"
+              ],
+              "title": "Method",
+              "type": "string"
+            },
+            "document_names": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Document Names",
+              "type": "array"
+            },
+            "max_chunks": {
+              "anyOf": [
+                {
+                  "maximum": 2000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Chunks"
+            },
+            "sampling": {
+              "default": "first",
+              "enum": [
+                "first",
+                "uniform"
+              ],
+              "title": "Sampling",
+              "type": "string"
+            },
+            "include_structure": {
+              "default": true,
+              "title": "Include Structure",
+              "type": "boolean"
+            },
+            "include_cooccurrence": {
+              "default": false,
+              "title": "Include Cooccurrence",
+              "type": "boolean"
+            },
+            "term_mode": {
+              "default": "technical",
+              "enum": [
+                "technical",
+                "capitalized",
+                "keywords",
+                "custom"
+              ],
+              "title": "Term Mode",
+              "type": "string"
+            },
+            "custom_terms": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Custom Terms",
+              "type": "array"
+            },
+            "stopwords": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 200,
+              "title": "Stopwords",
+              "type": "array"
+            },
+            "cooccurrence_window": {
+              "default": "sentence",
+              "enum": [
+                "sentence",
+                "chunk"
+              ],
+              "title": "Cooccurrence Window",
+              "type": "string"
+            },
+            "min_mentions": {
+              "default": 1,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Min Mentions",
+              "type": "integer"
+            },
+            "max_entities_per_chunk": {
+              "default": 12,
+              "maximum": 40,
+              "minimum": 2,
+              "title": "Max Entities Per Chunk",
+              "type": "integer"
+            },
+            "max_relations_per_chunk": {
+              "default": 20,
+              "maximum": 80,
+              "minimum": 1,
+              "title": "Max Relations Per Chunk",
+              "type": "integer"
+            },
+            "entity_types": {
+              "default": [
+                "CONCEPT",
+                "API",
+                "CLASS",
+                "FUNCTION",
+                "LIBRARY",
+                "PARAMETER"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "title": "Entity Types",
+              "type": "array"
+            },
+            "relation_types": {
+              "default": [
+                "USES",
+                "PART_OF",
+                "RETURNS",
+                "DEPENDS_ON",
+                "CONFIGURES",
+                "RAISES"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "title": "Relation Types",
+              "type": "array"
+            },
+            "aliases": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "maxProperties": 100,
+              "title": "Aliases",
+              "type": "object"
+            },
+            "merge_case": {
+              "default": true,
+              "title": "Merge Case",
+              "type": "boolean"
+            },
+            "merge_by_type": {
+              "default": true,
+              "title": "Merge By Type",
+              "type": "boolean"
+            },
+            "directed_relations": {
+              "default": true,
+              "title": "Directed Relations",
+              "type": "boolean"
+            },
+            "require_relation_mentions": {
+              "default": true,
+              "title": "Require Relation Mentions",
+              "type": "boolean"
+            },
+            "min_confidence": {
+              "default": 0.5,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Min Confidence",
+              "type": "number"
+            },
+            "gleaning_passes": {
+              "default": 0,
+              "maximum": 2,
+              "minimum": 0,
+              "title": "Gleaning Passes",
+              "type": "integer"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "maxLength": 150,
+                  "pattern": "^[^\\s/]+/[^\\s]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Model"
+            },
+            "cache_revision": {
+              "default": "v1",
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Cache Revision",
+              "type": "string"
+            },
+            "extraction_output_tokens": {
+              "default": 2048,
+              "maximum": 4096,
+              "minimum": 512,
+              "title": "Extraction Output Tokens",
+              "type": "integer"
+            },
+            "instructions": {
+              "default": "",
+              "maxLength": 2000,
+              "title": "Instructions",
+              "type": "string"
+            },
+            "community_method": {
+              "default": "louvain",
+              "enum": [
+                "components",
+                "louvain",
+                "label_propagation"
+              ],
+              "title": "Community Method",
+              "type": "string"
+            },
+            "community_resolution": {
+              "default": 1,
+              "maximum": 4,
+              "minimum": 0.1,
+              "title": "Community Resolution",
+              "type": "number"
+            },
+            "community_levels": {
+              "default": 1,
+              "maximum": 4,
+              "minimum": 1,
+              "title": "Community Levels",
+              "type": "integer"
+            },
+            "random_seed": {
+              "default": 42,
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Random Seed",
+              "type": "integer"
+            },
+            "summary_mode": {
+              "default": "extractive",
+              "enum": [
+                "extractive",
+                "llm",
+                "none"
+              ],
+              "title": "Summary Mode",
+              "type": "string"
+            },
+            "max_summary_calls": {
+              "default": 4,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Max Summary Calls",
+              "type": "integer"
+            },
+            "community_source_chunks": {
+              "default": 4,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Community Source Chunks",
+              "type": "integer"
+            },
+            "summary_output_tokens": {
+              "default": 512,
+              "maximum": 1536,
+              "minimum": 128,
+              "title": "Summary Output Tokens",
+              "type": "integer"
+            },
+            "max_nodes": {
+              "default": 3000,
+              "maximum": 10000,
+              "minimum": 10,
+              "title": "Max Nodes",
+              "type": "integer"
+            },
+            "max_edges": {
+              "default": 12000,
+              "maximum": 50000,
+              "minimum": 10,
+              "title": "Max Edges",
+              "type": "integer"
+            },
+            "evidence_limit": {
+              "default": 3,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Evidence Limit",
+              "type": "integer"
+            }
+          },
+          "title": "BuildConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/BuildConfig"
+        }
+      },
+      "required": [
+        "config"
+      ],
+      "title": "Pilot",
+      "type": "object"
+    },
+    "schema_bytes": 4653,
+    "schema_sent_to_model": {
+      "$defs": {
+        "BuildConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "default": "cooccurrence",
+              "enum": [
+                "structure",
+                "cooccurrence",
+                "llm_open",
+                "llm_schema"
+              ],
+              "title": "Method",
+              "type": "string"
+            },
+            "document_names": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Document Names",
+              "type": "array"
+            },
+            "max_chunks": {
+              "anyOf": [
+                {
+                  "maximum": 2000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Chunks"
+            },
+            "sampling": {
+              "default": "first",
+              "enum": [
+                "first",
+                "uniform"
+              ],
+              "title": "Sampling",
+              "type": "string"
+            },
+            "include_structure": {
+              "default": true,
+              "title": "Include Structure",
+              "type": "boolean"
+            },
+            "include_cooccurrence": {
+              "default": false,
+              "title": "Include Cooccurrence",
+              "type": "boolean"
+            },
+            "term_mode": {
+              "default": "technical",
+              "enum": [
+                "technical",
+                "capitalized",
+                "keywords",
+                "custom"
+              ],
+              "title": "Term Mode",
+              "type": "string"
+            },
+            "custom_terms": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Custom Terms",
+              "type": "array"
+            },
+            "stopwords": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 200,
+              "title": "Stopwords",
+              "type": "array"
+            },
+            "cooccurrence_window": {
+              "default": "sentence",
+              "enum": [
+                "sentence",
+                "chunk"
+              ],
+              "title": "Cooccurrence Window",
+              "type": "string"
+            },
+            "min_mentions": {
+              "default": 1,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Min Mentions",
+              "type": "integer"
+            },
+            "max_entities_per_chunk": {
+              "default": 12,
+              "maximum": 40,
+              "minimum": 2,
+              "title": "Max Entities Per Chunk",
+              "type": "integer"
+            },
+            "max_relations_per_chunk": {
+              "default": 20,
+              "maximum": 80,
+              "minimum": 1,
+              "title": "Max Relations Per Chunk",
+              "type": "integer"
+            },
+            "entity_types": {
+              "default": [
+                "CONCEPT",
+                "API",
+                "CLASS",
+                "FUNCTION",
+                "LIBRARY",
+                "PARAMETER"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "title": "Entity Types",
+              "type": "array"
+            },
+            "relation_types": {
+              "default": [
+                "USES",
+                "PART_OF",
+                "RETURNS",
+                "DEPENDS_ON",
+                "CONFIGURES",
+                "RAISES"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "title": "Relation Types",
+              "type": "array"
+            },
+            "aliases": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "maxProperties": 100,
+              "title": "Aliases",
+              "type": "object"
+            },
+            "merge_case": {
+              "default": true,
+              "title": "Merge Case",
+              "type": "boolean"
+            },
+            "merge_by_type": {
+              "default": true,
+              "title": "Merge By Type",
+              "type": "boolean"
+            },
+            "directed_relations": {
+              "default": true,
+              "title": "Directed Relations",
+              "type": "boolean"
+            },
+            "require_relation_mentions": {
+              "default": true,
+              "title": "Require Relation Mentions",
+              "type": "boolean"
+            },
+            "min_confidence": {
+              "default": 0.5,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Min Confidence",
+              "type": "number"
+            },
+            "gleaning_passes": {
+              "default": 0,
+              "maximum": 2,
+              "minimum": 0,
+              "title": "Gleaning Passes",
+              "type": "integer"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "maxLength": 150,
+                  "pattern": "^[^\\s/]+/[^\\s]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Model"
+            },
+            "cache_revision": {
+              "default": "v1",
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Cache Revision",
+              "type": "string"
+            },
+            "extraction_output_tokens": {
+              "default": 2048,
+              "maximum": 4096,
+              "minimum": 512,
+              "title": "Extraction Output Tokens",
+              "type": "integer"
+            },
+            "instructions": {
+              "default": "",
+              "maxLength": 2000,
+              "title": "Instructions",
+              "type": "string"
+            },
+            "community_method": {
+              "default": "louvain",
+              "enum": [
+                "components",
+                "louvain",
+                "label_propagation"
+              ],
+              "title": "Community Method",
+              "type": "string"
+            },
+            "community_resolution": {
+              "default": 1,
+              "maximum": 4,
+              "minimum": 0.1,
+              "title": "Community Resolution",
+              "type": "number"
+            },
+            "community_levels": {
+              "default": 1,
+              "maximum": 4,
+              "minimum": 1,
+              "title": "Community Levels",
+              "type": "integer"
+            },
+            "random_seed": {
+              "default": 42,
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Random Seed",
+              "type": "integer"
+            },
+            "summary_mode": {
+              "default": "extractive",
+              "enum": [
+                "extractive",
+                "llm",
+                "none"
+              ],
+              "title": "Summary Mode",
+              "type": "string"
+            },
+            "max_summary_calls": {
+              "default": 4,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Max Summary Calls",
+              "type": "integer"
+            },
+            "community_source_chunks": {
+              "default": 4,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Community Source Chunks",
+              "type": "integer"
+            },
+            "summary_output_tokens": {
+              "default": 512,
+              "maximum": 1536,
+              "minimum": 128,
+              "title": "Summary Output Tokens",
+              "type": "integer"
+            },
+            "max_nodes": {
+              "default": 3000,
+              "maximum": 10000,
+              "minimum": 10,
+              "title": "Max Nodes",
+              "type": "integer"
+            },
+            "max_edges": {
+              "default": 12000,
+              "maximum": 50000,
+              "minimum": 10,
+              "title": "Max Edges",
+              "type": "integer"
+            },
+            "evidence_limit": {
+              "default": 3,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Evidence Limit",
+              "type": "integer"
+            }
+          },
+          "title": "BuildConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/BuildConfig"
+        }
+      },
+      "required": [
+        "config"
+      ],
+      "title": "Pilot",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "graph_rag"
+    ]
+  },
+  {
+    "name": "list_tool_definitions",
+    "description": "Definizioni pubbliche dei tool configurati, senza invocarli",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "schema_bytes": 85,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "architecture",
+      "tools",
+      "assembler"
+    ]
+  },
+  {
+    "name": "memory_policies",
+    "description": "Strategie di memoria supportate e relativi parametri",
+    "argument_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "schema_bytes": 85,
+    "schema_sent_to_model": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Empty",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "memory"
+    ]
+  },
+  {
+    "name": "memory_probe",
+    "description": "Prova funzionale di memoria su turni sintetici in una sessione isolata",
+    "argument_schema": {
+      "$defs": {
+        "MemoryConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "strategy": {
+              "default": "window",
+              "enum": [
+                "none",
+                "buffer",
+                "window",
+                "token_window",
+                "summary",
+                "summary_window",
+                "retrieval",
+                "hybrid"
+              ],
+              "title": "Strategy",
+              "type": "string"
+            },
+            "window_turns": {
+              "default": 6,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Window Turns",
+              "type": "integer"
+            },
+            "buffer_overflow": {
+              "default": "error",
+              "enum": [
+                "error",
+                "trim_oldest"
+              ],
+              "title": "Buffer Overflow",
+              "type": "string"
+            },
+            "lookback_turns": {
+              "default": 40,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Lookback Turns",
+              "type": "integer"
+            },
+            "max_history_tokens": {
+              "default": 1600,
+              "maximum": 6000,
+              "minimum": 128,
+              "title": "Max History Tokens",
+              "type": "integer"
+            },
+            "max_history_bytes": {
+              "default": 5000,
+              "maximum": 24000,
+              "minimum": 500,
+              "title": "Max History Bytes",
+              "type": "integer"
+            },
+            "max_turn_tokens": {
+              "default": 600,
+              "maximum": 4000,
+              "minimum": 64,
+              "title": "Max Turn Tokens",
+              "type": "integer"
+            },
+            "include_assistant": {
+              "default": true,
+              "title": "Include Assistant",
+              "type": "boolean"
+            },
+            "exclude_abstentions": {
+              "default": true,
+              "title": "Exclude Abstentions",
+              "type": "boolean"
+            },
+            "max_age_days": {
+              "anyOf": [
+                {
+                  "maximum": 3650,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Age Days"
+            },
+            "retrieval_mode": {
+              "default": "bm25",
+              "enum": [
+                "bm25",
+                "dense",
+                "hybrid"
+              ],
+              "title": "Retrieval Mode",
+              "type": "string"
+            },
+            "retrieval_top_k": {
+              "default": 4,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Retrieval Top K",
+              "type": "integer"
+            },
+            "recent_turns": {
+              "default": 2,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Recent Turns",
+              "type": "integer"
+            },
+            "rrf_k": {
+              "default": 60,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Rrf K",
+              "type": "integer"
+            },
+            "embedding_text_chars": {
+              "default": 1000,
+              "maximum": 3000,
+              "minimum": 100,
+              "title": "Embedding Text Chars",
+              "type": "integer"
+            },
+            "max_embedding_calls": {
+              "default": 8,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Max Embedding Calls",
+              "type": "integer"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "maxLength": 150,
+                  "pattern": "^[^\\s/]+/[^\\s]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Model"
+            },
+            "summary_trigger_turns": {
+              "default": 6,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Summary Trigger Turns",
+              "type": "integer"
+            },
+            "summary_batch_turns": {
+              "default": 12,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Summary Batch Turns",
+              "type": "integer"
+            },
+            "summary_output_tokens": {
+              "default": 512,
+              "maximum": 1536,
+              "minimum": 128,
+              "title": "Summary Output Tokens",
+              "type": "integer"
+            },
+            "summary_context_tokens": {
+              "default": 600,
+              "maximum": 2000,
+              "minimum": 64,
+              "title": "Summary Context Tokens",
+              "type": "integer"
+            },
+            "summary_input_bytes": {
+              "default": 6500,
+              "maximum": 16000,
+              "minimum": 1500,
+              "title": "Summary Input Bytes",
+              "type": "integer"
+            },
+            "cache_revision": {
+              "default": "v1",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Cache Revision",
+              "type": "string"
+            }
+          },
+          "title": "MemoryConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/MemoryConfig"
+        },
+        "turns": {
+          "items": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Turns",
+          "type": "array"
+        },
+        "question": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "expected_strings": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Expected Strings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "config",
+        "turns",
+        "question"
+      ],
+      "title": "MemoryProbe",
+      "type": "object"
+    },
+    "schema_bytes": 3419,
+    "schema_sent_to_model": {
+      "$defs": {
+        "MemoryConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "strategy": {
+              "default": "window",
+              "enum": [
+                "none",
+                "buffer",
+                "window",
+                "token_window",
+                "summary",
+                "summary_window",
+                "retrieval",
+                "hybrid"
+              ],
+              "title": "Strategy",
+              "type": "string"
+            },
+            "window_turns": {
+              "default": 6,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Window Turns",
+              "type": "integer"
+            },
+            "buffer_overflow": {
+              "default": "error",
+              "enum": [
+                "error",
+                "trim_oldest"
+              ],
+              "title": "Buffer Overflow",
+              "type": "string"
+            },
+            "lookback_turns": {
+              "default": 40,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Lookback Turns",
+              "type": "integer"
+            },
+            "max_history_tokens": {
+              "default": 1600,
+              "maximum": 6000,
+              "minimum": 128,
+              "title": "Max History Tokens",
+              "type": "integer"
+            },
+            "max_history_bytes": {
+              "default": 5000,
+              "maximum": 24000,
+              "minimum": 500,
+              "title": "Max History Bytes",
+              "type": "integer"
+            },
+            "max_turn_tokens": {
+              "default": 600,
+              "maximum": 4000,
+              "minimum": 64,
+              "title": "Max Turn Tokens",
+              "type": "integer"
+            },
+            "include_assistant": {
+              "default": true,
+              "title": "Include Assistant",
+              "type": "boolean"
+            },
+            "exclude_abstentions": {
+              "default": true,
+              "title": "Exclude Abstentions",
+              "type": "boolean"
+            },
+            "max_age_days": {
+              "anyOf": [
+                {
+                  "maximum": 3650,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Age Days"
+            },
+            "retrieval_mode": {
+              "default": "bm25",
+              "enum": [
+                "bm25",
+                "dense",
+                "hybrid"
+              ],
+              "title": "Retrieval Mode",
+              "type": "string"
+            },
+            "retrieval_top_k": {
+              "default": 4,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Retrieval Top K",
+              "type": "integer"
+            },
+            "recent_turns": {
+              "default": 2,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Recent Turns",
+              "type": "integer"
+            },
+            "rrf_k": {
+              "default": 60,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Rrf K",
+              "type": "integer"
+            },
+            "embedding_text_chars": {
+              "default": 1000,
+              "maximum": 3000,
+              "minimum": 100,
+              "title": "Embedding Text Chars",
+              "type": "integer"
+            },
+            "max_embedding_calls": {
+              "default": 8,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Max Embedding Calls",
+              "type": "integer"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "maxLength": 150,
+                  "pattern": "^[^\\s/]+/[^\\s]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Model"
+            },
+            "summary_trigger_turns": {
+              "default": 6,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Summary Trigger Turns",
+              "type": "integer"
+            },
+            "summary_batch_turns": {
+              "default": 12,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Summary Batch Turns",
+              "type": "integer"
+            },
+            "summary_output_tokens": {
+              "default": 512,
+              "maximum": 1536,
+              "minimum": 128,
+              "title": "Summary Output Tokens",
+              "type": "integer"
+            },
+            "summary_context_tokens": {
+              "default": 600,
+              "maximum": 2000,
+              "minimum": 64,
+              "title": "Summary Context Tokens",
+              "type": "integer"
+            },
+            "summary_input_bytes": {
+              "default": 6500,
+              "maximum": 16000,
+              "minimum": 1500,
+              "title": "Summary Input Bytes",
+              "type": "integer"
+            },
+            "cache_revision": {
+              "default": "v1",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Cache Revision",
+              "type": "string"
+            }
+          },
+          "title": "MemoryConfig",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/MemoryConfig"
+        },
+        "turns": {
+          "items": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Turns",
+          "type": "array"
+        },
+        "question": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "expected_strings": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Expected Strings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "config",
+        "turns",
+        "question"
+      ],
+      "title": "MemoryProbe",
+      "type": "object"
+    },
+    "truncated": false,
+    "allowed_roles": [
+      "memory"
+    ]
+  }
+]

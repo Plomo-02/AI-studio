@@ -1,0 +1,110 @@
+{
+  "edges": [
+    {
+      "source": "query",
+      "source_port": "query",
+      "target": "retrieve",
+      "target_port": "query"
+    },
+    {
+      "source": "index",
+      "source_port": "index",
+      "target": "retrieve",
+      "target_port": "index"
+    },
+    {
+      "source": "retrieve",
+      "source_port": "evidence",
+      "target": "context",
+      "target_port": "evidence"
+    },
+    {
+      "source": "context",
+      "source_port": "context",
+      "target": "generate",
+      "target_port": "context"
+    },
+    {
+      "source": "query",
+      "source_port": "query",
+      "target": "generate",
+      "target_port": "query"
+    }
+  ],
+  "kind": "query",
+  "layout": {
+    "context": {
+      "x": 990,
+      "y": 60
+    },
+    "generate": {
+      "x": 1320,
+      "y": 0
+    },
+    "index": {
+      "x": 0,
+      "y": 0
+    },
+    "query": {
+      "x": 330,
+      "y": 60
+    },
+    "retrieve": {
+      "x": 660,
+      "y": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "query",
+      "parameters": {},
+      "type": "query"
+    },
+    {
+      "id": "index",
+      "parameters": {
+        "index_id": "e7ca7c447652bc697152212a8d674892230e85f1339e93ebb269df1883e10195"
+      },
+      "type": "index_ref"
+    },
+    {
+      "id": "retrieve",
+      "parameters": {
+        "candidate_k": 20,
+        "context_tokens": 2400,
+        "filters": {},
+        "max_per_document": null,
+        "min_score": null,
+        "mode": "bm25",
+        "rrf_k": 60,
+        "section_contains": null,
+        "top_k": 5
+      },
+      "type": "retrieve"
+    },
+    {
+      "id": "context",
+      "parameters": {
+        "candidate_k": 20,
+        "context_tokens": 2400,
+        "filters": {},
+        "max_per_document": null,
+        "min_score": null,
+        "mode": "bm25",
+        "rrf_k": 60,
+        "section_contains": null,
+        "top_k": 5
+      },
+      "type": "context"
+    },
+    {
+      "id": "generate",
+      "parameters": {
+        "model": "qwen/qwen3.7-flash"
+      },
+      "type": "generate"
+    }
+  ],
+  "result_node": "generate",
+  "schema_version": 1
+}

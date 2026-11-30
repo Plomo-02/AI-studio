@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "evidence_type": "curated_claim_audit_of_archived_runs_not_new_model_evaluation",
+  "findings": [
+    {
+      "id": "claim-01",
+      "category": "E04",
+      "case": "novera/improve",
+      "role": "critic",
+      "source": "novera/improve/consultation.json#/report/critic/issues/0",
+      "claim": "graph_agent e graph_retrieve violano il vincolo sulle azioni operative esterne e richiedono un router esplicito.",
+      "assessment": "Obiezione non supportata dai contratti: sono nodi del motore, e il template agent_graphrag non richiede un router aggiuntivo.",
+      "code_evidence": "src/raglab/graph_studio.py:template_graph",
+      "decision_correctness": "not_determined_from_this_claim_alone"
+    },
+    {
+      "id": "claim-02",
+      "category": "E04",
+      "case": "multihop",
+      "role": "critic",
+      "source": "multihop/consultation.json#/report/critic/issues/0",
+      "claim": "Mancano i pesi di boosting title/source, richiesti per accettare BM25.",
+      "assessment": "Il brief non richiede quei pesi e RetrievalConfig non espone quel parametro. Una possibile estensione non e un difetto strutturale del candidato corrente.",
+      "code_evidence": "src/raglab/models.py:RetrievalConfig",
+      "decision_correctness": "not_determined_from_this_claim_alone"
+    },
+    {
+      "id": "claim-03",
+      "category": "E05",
+      "case": "multihop",
+      "role": "verifier",
+      "source": "multihop/consultation.json#/report/verifier/summary",
+      "claim": "Il candidato approvato usa BM25 con boosting.",
+      "assessment": "La giustificazione cita una configurazione assente. Il candidato BM25 puo restare valido: questa osservazione non dimostra da sola che approvarlo fosse sbagliato.",
+      "code_evidence": "src/raglab/models.py:RetrievalConfig",
+      "decision_correctness": "not_determined_from_this_claim_alone"
+    },
+    {
+      "id": "claim-04",
+      "category": "E06",
+      "case": "novera/improve",
+      "role": "assembler",
+      "source": "novera/improve/consultation.json#/report/bundle/candidates/0/capability_gaps/0",
+      "claim": "La mancanza di benchmark comparativi e una capability_gap.",
+      "assessment": "Il filtro del benchmark esclude candidati con capability_gaps. Il candidato finisce escluso prima della misura; inoltre ha una risorsa da preparare, che rimane un impedimento distinto.",
+      "code_evidence": "src/raglab/advisor/workflow.py:benchmark",
+      "decision_correctness": "exclusion_mechanism_confirmed_other_resource_blocker_remains"
+    }
+  ],
+  "limitations": [
+    "These are audits of specific claims, not aggregate false-positive/false-negative rates of the old reviewers.",
+    "A false justification does not necessarily make the overall acceptance or rejection wrong."
+  ]
+}

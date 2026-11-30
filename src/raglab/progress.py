@@ -1,0 +1,112 @@
+"""Account-scoped live execution events; no prompts or credentials in event messages."""
+
+import json
+import threading
+from contextvars import ContextVar, copy_context
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
+
+current = ContextVar("raglab_progress", default=None)
+
+
+def emit(kind, **data):
+    job = current.get()
+    if job is not None:
+        with job["lock"]:
+            event = {
+                "sequence": len(job["events"]) + 1,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "kind": kind,
+                **data,
+            }
+            job["events"].append(event)
+            with job["path"].open("a", encoding="utf-8") as output:
+                output.write(json.dumps(event, ensure_ascii=False, default=str) + "\n")
+
+
+def checkpoint():
+    job = current.get()
+    if job is not None and job["cancel"].is_set():
+        from raglab.generation import ConfigurationError
+
+        raise ConfigurationError("Esecuzione interrotta dall’utente prima dell’azione successiva")
+
+
+def install(app, store, ask, request_model):
+    jobs, guard = {}, threading.Lock()
+
+    @app.post("/api/executions")
+    def start(body: request_model):
+        with guard:
+            if any(j["status"] == "running" for j in jobs.values()):
+                raise HTTPException(409, "Un’esecuzione è già in corso")
+            identifier = uuid4().hex
+            directory = store.root / "execution-events"
+            directory.mkdir(exist_ok=True)
+            job = {
+                "id": identifier,
+                "events": [],
+                "status": "running",
+                "result": None,
+                "error": None,
+                "lock": threading.Lock(),
+                "cancel": threading.Event(),
+                "path": directory / f"{identifier}.jsonl",
+            }
+            jobs[identifier] = job
+            for old in list(jobs)[:-20]:
+                if jobs[old]["status"] != "running":
+                    del jobs[old]
+        context = copy_context()
+
+        def run():
+            token = current.set(job)
+            try:
+                emit("execution_started")
+                result = ask(body)
+                emit("execution_finished", status=result["status"], run_id=result["run_id"])
+                with job["lock"]:
+                    job.update(result=result, status="completed")
+            except Exception as error:
+                with job["lock"]:
+                    job.update(status="failed", error=str(getattr(error, "detail", error)))
+                emit("execution_failed", error=job["error"])
+            finally:
+                current.reset(token)
+
+        threading.Thread(target=lambda: context.run(run), daemon=True).start()
+        return {"id": identifier}
+
+    def find(identifier):
+        if identifier not in jobs:
+            raise HTTPException(404, "Esecuzione non presente in questo account o server riavviato")
+        return jobs[identifier]
+
+    @app.get("/api/executions/{identifier}")
+    def poll(identifier: str, after: int = 0):
+        job = find(identifier)
+        with job["lock"]:
+            return {
+                "id": identifier,
+                "status": job["status"],
+                "events": job["events"][max(0, after) :],
+                "result": job["result"],
+                "error": job["error"],
+            }
+
+    @app.post("/api/executions/{identifier}/cancel")
+    def cancel(identifier: str):
+        find(identifier)["cancel"].set()
+        return {"cancel_requested": True}
+
+    @app.get("/api/executions/{identifier}/logs")
+    def logs(identifier: str):
+        if len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
+            raise HTTPException(404, "Registro non presente")
+        path = store.root / "execution-events" / f"{identifier}.jsonl"
+        if not path.is_file():
+            raise HTTPException(404, "Registro non presente in questo account")
+        return FileResponse(path, media_type="application/x-ndjson", filename=f"trace-{identifier}.jsonl")

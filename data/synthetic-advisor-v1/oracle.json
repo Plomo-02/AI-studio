@@ -1,0 +1,546 @@
+{
+  "aster-timeout": {
+    "required_groups": [
+      [
+        "17"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "aster-retry": {
+    "required_groups": [
+      [
+        "2"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "aster-error": {
+    "required_groups": [
+      [
+        "consumer"
+      ],
+      [
+        "quarantena"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "aster-batch": {
+    "required_groups": [
+      [
+        "41"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "aster-retention": {
+    "required_groups": [
+      [
+        "53"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "aster-owner": {
+    "required_groups": [
+      [
+        "Orione"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "aster-dependency-owner": {
+    "required_groups": [
+      [
+        "Boreal"
+      ],
+      [
+        "Lince"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "boreal-timeout": {
+    "required_groups": [
+      [
+        "29"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "boreal-retry": {
+    "required_groups": [
+      [
+        "4"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "boreal-error": {
+    "required_groups": [
+      [
+        "consumer"
+      ],
+      [
+        "quarantena"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "boreal-batch": {
+    "required_groups": [
+      [
+        "67"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "boreal-retention": {
+    "required_groups": [
+      [
+        "71"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "boreal-owner": {
+    "required_groups": [
+      [
+        "Lince"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "boreal-dependency-owner": {
+    "required_groups": [
+      [
+        "Cobalto"
+      ],
+      [
+        "Vela"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "cobalto-timeout": {
+    "required_groups": [
+      [
+        "43"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "cobalto-retry": {
+    "required_groups": [
+      [
+        "3"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "cobalto-error": {
+    "required_groups": [
+      [
+        "consumer"
+      ],
+      [
+        "quarantena"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "cobalto-batch": {
+    "required_groups": [
+      [
+        "89"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "cobalto-retention": {
+    "required_groups": [
+      [
+        "97"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "cobalto-owner": {
+    "required_groups": [
+      [
+        "Vela"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "cobalto-dependency-owner": {
+    "required_groups": [
+      [
+        "Duna"
+      ],
+      [
+        "Cigno"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "duna-timeout": {
+    "required_groups": [
+      [
+        "61"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "duna-retry": {
+    "required_groups": [
+      [
+        "5"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "duna-error": {
+    "required_groups": [
+      [
+        "consumer"
+      ],
+      [
+        "quarantena"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "duna-batch": {
+    "required_groups": [
+      [
+        "113"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "duna-retention": {
+    "required_groups": [
+      [
+        "127"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "duna-owner": {
+    "required_groups": [
+      [
+        "Cigno"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "duna-dependency-owner": {
+    "required_groups": [
+      [
+        "Elio"
+      ],
+      [
+        "Lira"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "elio-timeout": {
+    "required_groups": [
+      [
+        "73"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "elio-retry": {
+    "required_groups": [
+      [
+        "1"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "elio-error": {
+    "required_groups": [
+      [
+        "consumer"
+      ],
+      [
+        "quarantena"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "elio-batch": {
+    "required_groups": [
+      [
+        "139"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "elio-retention": {
+    "required_groups": [
+      [
+        "149"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "elio-owner": {
+    "required_groups": [
+      [
+        "Lira"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "elio-dependency-owner": {
+    "required_groups": [
+      [
+        "Faro"
+      ],
+      [
+        "Pegaso"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "faro-timeout": {
+    "required_groups": [
+      [
+        "83"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "faro-retry": {
+    "required_groups": [
+      [
+        "6"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "faro-error": {
+    "required_groups": [
+      [
+        "consumer"
+      ],
+      [
+        "quarantena"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "faro-batch": {
+    "required_groups": [
+      [
+        "157"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "faro-retention": {
+    "required_groups": [
+      [
+        "163"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "faro-owner": {
+    "required_groups": [
+      [
+        "Pegaso"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "faro-dependency-owner": {
+    "required_groups": [
+      [
+        "Ginestra"
+      ],
+      [
+        "Volpe"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "ginestra-timeout": {
+    "required_groups": [
+      [
+        "101"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "ginestra-retry": {
+    "required_groups": [
+      [
+        "7"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "ginestra-error": {
+    "required_groups": [
+      [
+        "consumer"
+      ],
+      [
+        "quarantena"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "ginestra-batch": {
+    "required_groups": [
+      [
+        "179"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "ginestra-retention": {
+    "required_groups": [
+      [
+        "191"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "ginestra-owner": {
+    "required_groups": [
+      [
+        "Volpe"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "ginestra-dependency-owner": {
+    "required_groups": [
+      [
+        "Iris"
+      ],
+      [
+        "Drago"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "iris-timeout": {
+    "required_groups": [
+      [
+        "109"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "iris-retry": {
+    "required_groups": [
+      [
+        "8"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "iris-error": {
+    "required_groups": [
+      [
+        "consumer"
+      ],
+      [
+        "quarantena"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "iris-batch": {
+    "required_groups": [
+      [
+        "211"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "iris-retention": {
+    "required_groups": [
+      [
+        "223"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "iris-owner": {
+    "required_groups": [
+      [
+        "Drago"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "iris-dependency-owner": {
+    "required_groups": [
+      [
+        "Aster"
+      ],
+      [
+        "Orione"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "audit": {
+    "required_groups": [
+      [
+        "47"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "maintenance": {
+    "required_groups": [
+      [
+        "05:15"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "rollout": {
+    "required_groups": [
+      [
+        "3"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "rotation": {
+    "required_groups": [
+      [
+        "13"
+      ]
+    ],
+    "must_abstain": false
+  },
+  "unknown-price": {
+    "required_groups": [],
+    "must_abstain": true
+  },
+  "unknown-region": {
+    "required_groups": [],
+    "must_abstain": true
+  },
+  "unknown-date": {
+    "required_groups": [],
+    "must_abstain": true
+  },
+  "unknown-customer": {
+    "required_groups": [],
+    "must_abstain": true
+  }
+}

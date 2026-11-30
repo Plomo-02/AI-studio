@@ -1,0 +1,11 @@
+{
+  "kind": "offline_scripted_protocol_probe",
+  "real_model_calls": 0,
+  "model_turns": 2,
+  "first_action": "tool",
+  "tool": "describe_node",
+  "second_turn_history_ok": true,
+  "schema_returned": true,
+  "final_verdict": "coherent",
+  "meaning": "Prova del trasporto tool, non del comportamento del modello o della qualità della revisione."
+}

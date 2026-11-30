@@ -1,0 +1,51 @@
+{
+  "edges": [
+    {
+      "source": "documents",
+      "source_port": "documents",
+      "target": "parse",
+      "target_port": "documents"
+    },
+    {
+      "source": "parse",
+      "source_port": "text",
+      "target": "chunk",
+      "target_port": "text"
+    },
+    {
+      "source": "chunk",
+      "source_port": "chunks",
+      "target": "index",
+      "target_port": "chunks"
+    }
+  ],
+  "kind": "ingestion",
+  "layout": {},
+  "nodes": [
+    {
+      "id": "documents",
+      "parameters": {},
+      "type": "documents"
+    },
+    {
+      "id": "parse",
+      "parameters": {},
+      "type": "parse"
+    },
+    {
+      "id": "chunk",
+      "parameters": {
+        "max_tokens": 384,
+        "overlap": 48,
+        "tokenizer_revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+      },
+      "type": "chunk"
+    },
+    {
+      "id": "index",
+      "parameters": {},
+      "type": "index"
+    }
+  ],
+  "schema_version": 1
+}

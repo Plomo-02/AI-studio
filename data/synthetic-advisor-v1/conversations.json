@@ -1,0 +1,36 @@
+[
+  {
+    "id": "aster",
+    "turns": [
+      {
+        "question": "Parliamo del servizio Aster. Qual è il suo timeout in secondi?",
+        "required": [
+          "17"
+        ]
+      },
+      {
+        "question": "E quanti tentativi di retry ammette quel servizio oltre al primo invio?",
+        "required": [
+          "2"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "boreal",
+    "turns": [
+      {
+        "question": "Parliamo del servizio Boreal. Qual è il suo timeout in secondi?",
+        "required": [
+          "29"
+        ]
+      },
+      {
+        "question": "E quanti tentativi di retry ammette quel servizio oltre al primo invio?",
+        "required": [
+          "4"
+        ]
+      }
+    ]
+  }
+]

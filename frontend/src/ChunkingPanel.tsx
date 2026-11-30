@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronRight, Clock3, Layers3, LoaderCircle, Scissors, Sparkles } from 'lucide-react';
+import './chunking.css';
+import { ChunkPreview, type PreviewChunk, type PreviewParent } from './ChunkPreview';
+
+export type ChunkConfig = {
+  strategy: string; max_tokens: number; overlap: number; tokenizer_revision: string;
+  character_size: number; parent_tokens: number; window_sentences: number;
+  semantic_threshold: number; semantic_min_tokens: number; semantic_buffer: number;
+};
+type Index = { id: string; names: string[]; chunk_config: ChunkConfig };
+type Strategy = { id: string; label: string; description: string; paid: boolean };
+type Plan = { model?: string; calls: number; units: number; cached_units: number; within_budget: boolean; cost_upper_bound_estimate_usd: number };
+type Version = { id: string; created_at: string; documents: number; chunks: number; config: ChunkConfig };
+type Preview = { config: ChunkConfig; source_index_id: string; document_name: string; chunks_count: number; total_tokens: number; calls: number; cost_reported_usd: number | null; duration_ms: number;
+  semantic_evidence: { boundaries: { offset: number; distance: number; split: boolean; forced_by_budget: boolean }[] }[];
+  parents: PreviewParent[]; chunks: PreviewChunk[] };
+async function request<T>(path: string, body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('Server locale non raggiungibile. Avvia scripts\\start-ui.cmd, poi aggiorna lo stato e riprova.');
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : Array.isArray(data?.detail) ? data.detail.map((e: { msg: string }) => e.msg).join(' · ') : `Il server non ha completato l’operazione (${response.status}).`);
+  if (!data) throw new Error('Risposta del server non valida. Aggiorna lo stato e riprova.');
+  return data;
+}
+const usd = (value: number | null | undefined) => value == null ? 'non riportato' : `$${value.toFixed(6)}`;
+const label = (key: string) => ({ tokens: 'Token', characters: 'Caratteri', sentences: 'Frasi', paragraphs: 'Paragrafi', recursive: 'Ricorsivo', structure: 'Structure-aware', code: 'Code-aware', semantic: 'Semantico', parent_child: 'Parent–child', sentence_window: 'Sentence window' }[key] ?? key);
+export { label as chunkingLabel };
+
+export function ChunkingPanel({ index, locked, configured, onBusy, onChange, initialConfig, onConfigChange, activateResult = true, onApplied }: { activateResult?: boolean; onApplied?: (result: { index_id: string; chunks: number; documents: number }) => Promise<void>; initialConfig?: ChunkConfig; onConfigChange?: (config: ChunkConfig) => void; index: Index; locked: boolean; configured: boolean; onBusy: (value: boolean) => void; onChange: () => Promise<void> }) {
+  const [config, setConfig] = useState(initialConfig ?? index.chunk_config);
+  const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [versions, setVersions] = useState<Version[]>([]);
+  const [documentName, setDocumentName] = useState(index.names.find(n => n.includes('background-tasks')) ?? index.names[0] ?? '');
+  const [plans, setPlans] = useState<{ corpus: Plan; preview: Plan } | null>(null);
+  const [previewResult, setPreviewResult] = useState<{ requestKey: string; value: Preview } | null>(null);
+  const [selected, setSelected] = useState(0);
+  const [maxCalls, setMaxCalls] = useState(50);
+  const [maxTokens, setMaxTokens] = useState(500000);
+  const [action, setAction] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [planRevision, setPlanRevision] = useState(0);
+  const activeIndex = useRef(index.id);
+  const mounted = useRef(true);
+  const body = JSON.stringify({ activate: activateResult, config, document_name: documentName, source_index_id: index.id, max_calls: maxCalls, max_tokens: maxTokens });
+  const currentBody = useRef(body); currentBody.current = body;
+  const preview = previewResult?.requestKey === body ? previewResult.value : null;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { onConfigChange?.(config); }, [config, onConfigChange]);
+  const semantic = config.strategy === 'semantic';
+  useEffect(() => { request<Strategy[]>('/api/chunking/catalog').then(setStrategies).catch(e => setError(e.message)); }, []);
+  useEffect(() => {
+    request<{ versions: Version[] }>('/api/indexes').then(v => setVersions(v.versions)).catch(e => setError(e.message));
+    if (activeIndex.current !== index.id) { activeIndex.current = index.id; setConfig(index.chunk_config); }
+    setDocumentName(previous => index.names.includes(previous) ? previous : index.names[0] ?? '');
+  }, [index.id]);
+  useEffect(() => {
+    let cancelled = false;
+    setPlans(null); setPreviewResult(null); setSelected(0); setError('');
+    const timer = window.setTimeout(() => {
+      request<{ corpus: Plan; preview: Plan }>('/api/chunking/plan', JSON.parse(body)).then(p => { if (!cancelled) setPlans(p); }).catch(e => { if (!cancelled) setError(e.message); });
+    }, 350);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [body, planRevision]);
+  function change(key: keyof ChunkConfig, value: number) {
+    setConfig(previous => {
+      const next = { ...previous, [key]: value };
+      if (key === 'max_tokens') { next.overlap = Math.min(next.overlap, Math.max(0, value - 1)); next.semantic_min_tokens = Math.min(next.semantic_min_tokens, value); next.parent_tokens = Math.max(next.parent_tokens, value); }
+      return next;
+    });
+  }
+  async function execute(kind: 'preview' | 'apply') {
+    if (locked || action) return;
+    const requestedBody = body;
+    setAction(kind); onBusy(true); setError(''); setMessage('');
+    if (kind === 'preview') setPreviewResult(null);
+    try {
+      if (kind === 'preview') {
+        const value = await request<Preview>('/api/chunking/preview', JSON.parse(requestedBody));
+        const expected = JSON.parse(requestedBody);
+        if (value.source_index_id !== expected.source_index_id || value.document_name !== expected.document_name || Object.entries(expected.config).some(([key, entry]) => value.config[key as keyof ChunkConfig] !== entry)) throw new Error('L’anteprima ricevuta non corrisponde al documento o ai parametri selezionati. Aggiorna lo stato e genera una nuova anteprima.');
+        if (mounted.current && currentBody.current === requestedBody) { setPreviewResult({ requestKey: requestedBody, value }); setSelected(0); }
+      }
+      else {
+        const result = await request<{ index_id: string; documents: number; chunks: number; calls: number; cost_reported_usd: number | null }>('/api/chunking/apply', JSON.parse(requestedBody));
+        if (onApplied) await onApplied(result); else await onChange();
+        if (mounted.current) setMessage(`${activateResult ? 'Indice attivo' : 'Versione per questo nodo'} ${result.index_id.slice(0, 8)}: ${result.documents} documenti, ${result.chunks} chunk. ${activateResult ? 'Le prossime ricerche usano questa versione.' : 'Questo nodo usa la nuova versione; gli altri mantengono la loro configurazione.'} ${result.calls} chiamate per il chunking, costo riportato ${usd(result.cost_reported_usd)}. Gli embedding di ricerca si preparano separatamente.`);
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Operazione non completata'); }
+    finally { setAction(''); onBusy(false); }
+  }
+  async function refreshState() {
+    setAction('refresh'); setError('');
+    try { await onChange(); setPlanRevision(previous => previous + 1); }
+    catch { setError('Server locale ancora non raggiungibile. Avvia scripts\\start-ui.cmd e lascia il server in esecuzione.'); }
+    finally { setAction(''); }
+  }
+  async function activate(id: string) {
+    if (locked || id === index.id) return;
+    setAction('activate'); onBusy(true); setError('');
+    try { await request(`/api/indexes/${id}/activate`, {}); await onChange(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Cambio versione non completato'); }
+    finally { setAction(''); onBusy(false); }
+  }
+  const disabled = locked || !!action;
+  return <div className="chunking-workspace">
+    <section className="panel chunk-version"><div><Layers3 size={20}/><div><strong>{activateResult ? 'Indice attivo' : 'Indice di questo nodo'}</strong><p>{label(index.chunk_config.strategy)} · {index.id.slice(0, 12)} · ogni versione conserva chunk e riferimenti originali</p></div></div>{activateResult && <label>Versioni salvate<select aria-label="Versione indice" disabled={disabled} value={index.id} onChange={e => activate(e.target.value)}>{versions.map(v => <option key={v.id} value={v.id}>{label(v.config.strategy)} · {v.chunks} chunk · {v.id.slice(0, 8)}</option>)}</select></label>}</section>
+    <section className="panel chunk-config"><div className="chunk-section-title"><div><span className="eyebrow">01 / STRATEGIA</span><h2>Come dividiamo le fonti?</h2><p>Tutte le strategie mantengono gli intervalli originali. PDF e Markdown condividono gli stessi parametri. I confini di pagina o degli elementi estratti vengono rispettati.</p></div><Scissors size={22}/></div>
+      <div role="radiogroup" aria-label="Strategia di chunking" className="chunk-strategies">{strategies.map(s => <button type="button" key={s.id} role="radio" aria-checked={config.strategy === s.id} disabled={disabled} className={config.strategy === s.id ? 'selected' : ''} onClick={() => setConfig(previous => ({ ...previous, strategy: s.id }))}><div><strong>{s.label}</strong>{s.paid ? <Sparkles size={14}/> : <span className="chunk-free">Locale</span>}</div><p>{s.description}</p><span className="radio-indicator"/></button>)}</div>
+      <div className="chunk-fields"><label>{config.strategy === 'parent_child' ? 'Token massimi child' : 'Token massimi chunk'}<input aria-label="Token massimi chunk" disabled={disabled} type="number" min="8" max="480" value={config.max_tokens} onChange={e => change('max_tokens', Number(e.target.value))}/></label>
+        {!['semantic', 'sentence_window'].includes(config.strategy) && <label>Overlap (token)<input aria-label="Overlap chunk" disabled={disabled} type="number" min="0" max={config.max_tokens - 1} value={config.overlap} onChange={e => change('overlap', Number(e.target.value))}/></label>}
+        {config.strategy === 'characters' && <label>Caratteri per finestra<input aria-label="Caratteri per finestra" disabled={disabled} type="number" min="32" max="16000" value={config.character_size} onChange={e => change('character_size', Number(e.target.value))}/></label>}
+        {['parent_child', 'sentence_window'].includes(config.strategy) && <label>{config.strategy === 'parent_child' ? 'Token massimi parent' : 'Token massimi finestra'}<input aria-label="Token massimi contesto esteso" disabled={disabled} type="number" min="64" max="4096" value={config.parent_tokens} onChange={e => change('parent_tokens', Number(e.target.value))}/></label>}
+        {config.strategy === 'sentence_window' && <label>Frasi vicine per lato<input aria-label="Frasi vicine per lato" disabled={disabled} type="number" min="0" max="5" value={config.window_sentences} onChange={e => change('window_sentences', Number(e.target.value))}/></label>}
+        {semantic && <><label>Soglia distanza coseno<input aria-label="Soglia semantica" disabled={disabled} type="number" min="0" max="2" step="0.05" value={config.semantic_threshold} onChange={e => change('semantic_threshold', Number(e.target.value))}/></label><label>Token minimi gruppo di frasi<input aria-label="Token minimi semantici" disabled={disabled} type="number" min="8" max={config.max_tokens} value={config.semantic_min_tokens} onChange={e => change('semantic_min_tokens', Number(e.target.value))}/></label><label>Gruppi vicini per embedding<input aria-label="Buffer semantico" disabled={disabled} type="number" min="0" max="2" value={config.semantic_buffer} onChange={e => change('semantic_buffer', Number(e.target.value))}/></label></>}
+      </div>
+      <p className="chunk-note">{config.strategy === 'tokens' ? 'Overlap esatto a token. Gli altri metodi preferiscono sovrapporre unità intere entro il valore richiesto; per unità troppo lunghe usano un fallback a token.' : config.strategy === 'semantic' ? 'Distanza = 1 − coseno. Una soglia più bassa crea più confini. Il minimo raggruppa frasi brevi prima degli embedding; il limite massimo può forzare un taglio. Nessun overlap aggiunto.' : config.strategy === 'parent_child' ? 'La ricerca usa i child. Il modello legge i parent deduplicati; se il budget residuo non basta, legge il child. Sezioni Markdown e unità estratte dei PDF delimitano i parent; un parent breve può contenere un solo child.' : config.strategy === 'sentence_window' ? 'La ricerca usa singole frasi; il modello legge anche le vicine. Frasi molto lunghe vengono spezzate a token. Nessun overlap aggiunto ai passaggi indicizzati.' : 'Dimensioni massime, conteggiate con E5. Unità lunghe vengono divise per rispettare il limite; l’overlap preferisce unità intere. I titoli sono conservati nei metadati.'}</p>
+    </section>
+    <section className="panel chunk-actions"><div className="chunk-section-title"><div><span className="eyebrow">02 / ISPEZIONA E APPLICA</span><h2>Prima guarda i confini.</h2><p>Genera anteprima mostra i chunk del solo documento selezionato. {activateResult ? 'Crea e attiva versione' : 'Crea versione per questo nodo'} ricalcola i chunk di tutti i {index.names.length} documenti e {activateResult ? 'li usa nelle prossime ricerche' : 'collega la nuova versione soltanto al nodo indice selezionato'}. Le versioni precedenti restano disponibili.</p></div></div>
+      <div className="chunk-fields"><label className="chunk-document">Documento per anteprima<select aria-label="Documento anteprima" disabled={disabled} value={documentName} onChange={e => setDocumentName(e.target.value)}>{index.names.map(name => <option key={name} value={name}>{name.replace(/^documents\//, '')}</option>)}</select></label>{semantic && <><label>Massimo chiamate<input aria-label="Budget chiamate chunking" disabled={disabled} type="number" min="1" max="100" value={maxCalls} onChange={e => setMaxCalls(Number(e.target.value))}/></label><label>Massimo token stimati<input aria-label="Budget token chunking" disabled={disabled} type="number" min="1" max="2000000" value={maxTokens} onChange={e => setMaxTokens(Number(e.target.value))}/></label></>}</div>
+      {semantic && <div className="chunk-cost"><Sparkles size={18}/><div><strong>Embedding {plans?.corpus.model ?? 'configurati'} via OpenRouter</strong><p>{plans ? `Anteprima: fino a ${plans.preview.calls} chiamate · stima ${usd(plans.preview.cost_upper_bound_estimate_usd)}. Intero corpus: fino a ${plans.corpus.calls} chiamate · stima ${usd(plans.corpus.cost_upper_bound_estimate_usd)} · ${plans.corpus.cached_units}/${plans.corpus.units} unità in cache.` : 'Calcolo del piano, senza chiamate a pagamento…'}</p><small>Stima conservativa su byte UTF-8 e tariffa salvata. I costi effettivi sono registrati da OpenRouter. Gli embedding per la ricerca si preparano separatamente.</small></div></div>}
+      {error && <div className="chunk-error" role="alert"><p>{error}</p><button className="secondary-button" disabled={disabled} onClick={refreshState}>Aggiorna stato</button></div>}{message && <p role="status" className="chunk-success"><Check size={16}/>{message}</p>}
+      {plans && (!plans.corpus.within_budget || !plans.preview.within_budget) && <p className="chunk-error">Il piano supera il budget scelto: riduci buffer/unità oppure modifica esplicitamente il limite di chiamate o token.</p>}
+      <div className="chunk-action-row"><button className="secondary-button" disabled={disabled || !plans?.preview.within_budget || !documentName || (semantic && !configured)} onClick={() => execute('preview')}>{action === 'preview' ? <LoaderCircle className="spin" size={15}/> : <Scissors size={15}/>} {action === 'preview' ? 'Calcolo anteprima…' : semantic ? 'Anteprima · usa OpenRouter' : 'Genera anteprima'}</button><button className="primary-button" disabled={disabled || !plans?.corpus.within_budget || (semantic && !configured)} onClick={() => execute('apply')}>{action === 'apply' ? <LoaderCircle className="spin" size={15}/> : <ChevronRight size={15}/>} {action === 'apply' ? 'Creazione versione…' : semantic ? 'Crea versione · usa OpenRouter' : activateResult ? 'Crea e attiva versione' : 'Crea versione per questo nodo'}</button></div>
+    </section>
+    {preview && <section className="panel chunk-preview"><div className="panel-title"><div><Scissors size={17}/><h2>Anteprima dei chunk</h2><span className="tag">{preview.chunks_count} chunk · {preview.total_tokens.toLocaleString('it-IT')} token</span></div><span className="chunk-preview-time"><Clock3 size={13}/>{(preview.duration_ms / 1000).toFixed(2)} s</span></div><p className="chunk-preview-summary" data-preview-strategy={preview.config.strategy}><strong>{label(preview.config.strategy)}</strong> · {preview.config.max_tokens} token massimi{preview.config.strategy === 'parent_child' ? ` child / ${preview.config.parent_tokens} token massimi parent` : ''} · Documento: {preview.document_name} · {preview.calls} chiamate · costo riportato {usd(preview.cost_reported_usd)}. Questa anteprima non cambia l’indice attivo.</p>
+      {preview.config.strategy === 'parent_child' && <p className="chunk-preview-explanation">{preview.chunks_count} child per la ricerca, raggruppati in {preview.parents.length} parent per il contesto. {preview.parents.filter(p => p.child_ids.length === 1).length} parent contengono un solo child: una sezione breve può coincidere con un chunk Structure-aware. Seleziona i child per confrontare il testo indicizzato con il parent.</p>}
+      <ChunkPreview chunks={preview.chunks} parents={preview.parents ?? []} selected={selected} onSelect={setSelected}/>
+      {semantic && <details className="semantic-boundaries"><summary>Distanze semantiche e confini calcolati</summary><div><table><thead><tr><th>Offset</th><th>Distanza coseno</th><th>Taglio</th><th>Motivo</th></tr></thead><tbody>{preview.semantic_evidence.flatMap(e => e.boundaries).map((b, i) => <tr key={i}><td>{b.offset}</td><td>{b.distance.toFixed(4)}</td><td>{b.split ? 'Sì' : 'No'}</td><td>{b.forced_by_budget ? 'Token massimi' : b.split ? 'Soglia semantica' : 'Continuità'}</td></tr>)}</tbody></table></div></details>}
+    </section>}
+  </div>;
+}

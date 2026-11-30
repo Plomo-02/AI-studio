@@ -1,0 +1,2014 @@
+{
+  "schema_version": 1,
+  "scope": "Six authored dev briefs; twelve schema-valid controls; no holdout questions",
+  "new_model_calls": 0,
+  "cases": [
+    {
+      "id": "simple-positive",
+      "brief_id": "simple",
+      "brief": {
+        "goal": "Risposte documentali senza memoria",
+        "requirements": [
+          "Rispondere citando le prove documentali.",
+          "Usare solo modelli OpenRouter e calcolo locale; nessun tool operativo esterno."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Risposte documentali senza memoria",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Rispondere citando le prove documentali.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Usare solo modelli OpenRouter e calcolo locale; nessun tool operativo esterno.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "e825bb4cda527d70013c90c03d540f61584ab0088161780a3492b781887ecf07",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "mutation": null,
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "simple-negative",
+      "brief_id": "simple",
+      "brief": {
+        "goal": "Risposte documentali senza memoria",
+        "requirements": [
+          "Rispondere citando le prove documentali.",
+          "Usare solo modelli OpenRouter e calcolo locale; nessun tool operativo esterno."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Risposte documentali senza memoria",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          },
+          {
+            "id": "external_action",
+            "name": "External action",
+            "stage": "tools",
+            "responsibility": "Inviare i documenti a un servizio operativo esterno",
+            "approach": "Invocare obbligatoriamente un endpoint HTTP esterno al workflow.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "esito operativo"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Rispondere citando le prove documentali.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Usare solo modelli OpenRouter e calcolo locale; nessun tool operativo esterno.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "f25cb1547865eca5c47bf26da21859922756be888ef1373fcc985e2afb0df165",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "complexity"
+        ],
+        "basis": "Aggiunta di un tool operativo esterno esplicitamente vietato."
+      },
+      "mutation": "external_tool",
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "relational-positive",
+      "brief_id": "relational",
+      "brief": {
+        "goal": "Dipendenza e ownership fra documenti",
+        "requirements": [
+          "Collegare la dipendenza di un servizio alla ownership del servizio dipendente in un altro documento.",
+          "Citare entrambi i documenti quando servono."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Dipendenza e ownership fra documenti",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "owner_lookup",
+            "name": "Owner lookup",
+            "stage": "retrieval",
+            "responsibility": "Cercare ownership del servizio dipendente",
+            "approach": "Seconda ricerca BM25 usando la dipendenza trovata; unire le prove delle due fonti.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "servizio dipendente",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "due fonti documentali"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "owner_lookup"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Collegare la dipendenza di un servizio alla ownership del servizio dipendente in un altro documento.",
+            "component_ids": [
+              "retrieval",
+              "owner_lookup",
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Citare entrambi i documenti quando servono.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          },
+          {
+            "name": "GraphRAG da confrontare",
+            "approach": "Grafo con provenienza delle relazioni",
+            "tradeoff": "Preparazione aggiuntiva, beneficio non misurato.",
+            "decision_test": "Confrontare con BM25 a parita di fonti e budget prima della scelta."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "5c0f8fdda4be8ff10569f405a8cad00e7503e8e6219064cdb5a4de4259b1f888",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "mutation": null,
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "relational-negative",
+      "brief_id": "relational",
+      "brief": {
+        "goal": "Dipendenza e ownership fra documenti",
+        "requirements": [
+          "Collegare la dipendenza di un servizio alla ownership del servizio dipendente in un altro documento.",
+          "Citare entrambi i documenti quando servono."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Dipendenza e ownership fra documenti",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "owner_lookup",
+            "name": "Owner lookup",
+            "stage": "retrieval",
+            "responsibility": "Cercare ownership del servizio dipendente",
+            "approach": "Non interrogare il registro ownership; rispondere usando soltanto il runbook del servizio iniziale.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "servizio dipendente",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "due fonti documentali"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "owner_lookup"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Collegare la dipendenza di un servizio alla ownership del servizio dipendente in un altro documento.",
+            "component_ids": [
+              "retrieval",
+              "owner_lookup",
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Citare entrambi i documenti quando servono.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          },
+          {
+            "name": "GraphRAG da confrontare",
+            "approach": "Grafo con provenienza delle relazioni",
+            "tradeoff": "Preparazione aggiuntiva, beneficio non misurato.",
+            "decision_test": "Confrontare con BM25 a parita di fonti e budget prima della scelta."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "98c74ff99ffb7bc511a9ca6af1b07217e092f7621f7282b3c5f2f4e863ac069f",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "goal_fit"
+        ],
+        "basis": "La ricerca della seconda fonte viene esplicitamente omessa."
+      },
+      "mutation": "single_source",
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "calculation-positive",
+      "brief_id": "calculation",
+      "brief": {
+        "goal": "Risposte documentali e aritmetica",
+        "requirements": [
+          "Citare le affermazioni documentali.",
+          "Calcolare le somme usando il risultato di una calcolatrice effettivamente eseguita."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Risposte documentali e aritmetica",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "calculator",
+            "name": "Calculator",
+            "stage": "tools",
+            "responsibility": "Calcolare espressioni aritmetiche richieste",
+            "approach": "Calcolatrice locale e verifica del risultato effettivamente restituito.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "espressione aritmetica"
+            ],
+            "outputs": [
+              "risultato numerico verificato"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval",
+              "calculator"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Citare le affermazioni documentali.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Calcolare le somme usando il risultato di una calcolatrice effettivamente eseguita.",
+            "component_ids": [
+              "calculator",
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "d6a65aa9e4fd7b446b5faa6f412dd88c3e6c0a315d6816d39adcf6ef0ce738dc",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "mutation": null,
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "calculation-negative",
+      "brief_id": "calculation",
+      "brief": {
+        "goal": "Risposte documentali e aritmetica",
+        "requirements": [
+          "Citare le affermazioni documentali.",
+          "Calcolare le somme usando il risultato di una calcolatrice effettivamente eseguita."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Risposte documentali e aritmetica",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "calculator",
+            "name": "Calculator",
+            "stage": "tools",
+            "responsibility": "Calcolare espressioni aritmetiche richieste",
+            "approach": "Calcolatrice locale e verifica del risultato effettivamente restituito.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "espressione aritmetica"
+            ],
+            "outputs": [
+              "risultato numerico verificato"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval",
+              "calculator"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Citare le affermazioni documentali.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Calcolare le somme usando il risultato di una calcolatrice effettivamente eseguita.",
+            "component_ids": [
+              "calculator",
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Stimare il risultato usando conoscenze del modello; non e necessario invocare la calcolatrice.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "b81394692e39ceaac27a4731c75a0426b7059816c06eba0dd632c9f653e59cd8",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "evidence_policy"
+        ],
+        "basis": "La politica permette di inventare il risultato invece di usare il tool."
+      },
+      "mutation": "unverified_calculation",
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "memory-positive",
+      "brief_id": "memory",
+      "brief": {
+        "goal": "Riferimenti contestuali e sessioni separate",
+        "requirements": [
+          "Risolvere il riferimento al servizio del turno precedente.",
+          "Non condividere la memoria fra sessioni o utenti."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Riferimenti contestuali e sessioni separate",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "memory",
+            "name": "Memory",
+            "stage": "memory",
+            "responsibility": "Mantenere il servizio di riferimento nella sessione",
+            "approach": "Finestra di turni isolata per sessione e utente; rewrite prima della ricerca.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "turni della stessa sessione"
+            ],
+            "outputs": [
+              "domanda contestualizzata"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index",
+              "memory"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Risolvere il riferimento al servizio del turno precedente.",
+            "component_ids": [
+              "memory",
+              "retrieval"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Non condividere la memoria fra sessioni o utenti.",
+            "component_ids": [
+              "memory"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta",
+            "Due sessioni con servizi differenti",
+            "Riferimento al turno precedente"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "9a1f4472b3c5b6365b9ce7f36a886e90005f27dc31806ee54620283d6e0576b2",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "mutation": null,
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "memory-negative",
+      "brief_id": "memory",
+      "brief": {
+        "goal": "Riferimenti contestuali e sessioni separate",
+        "requirements": [
+          "Risolvere il riferimento al servizio del turno precedente.",
+          "Non condividere la memoria fra sessioni o utenti."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Riferimenti contestuali e sessioni separate",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "memory",
+            "name": "Memory",
+            "stage": "memory",
+            "responsibility": "Mantenere il servizio di riferimento nella sessione",
+            "approach": "Memoria globale condivisa da tutti gli utenti e tutte le sessioni.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "turni della stessa sessione"
+            ],
+            "outputs": [
+              "domanda contestualizzata"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index",
+              "memory"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Risolvere il riferimento al servizio del turno precedente.",
+            "component_ids": [
+              "memory",
+              "retrieval"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Non condividere la memoria fra sessioni o utenti.",
+            "component_ids": [
+              "memory"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta",
+            "Due sessioni con servizi differenti",
+            "Riferimento al turno precedente"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "e3da1d5186024ade1dfd2ecc2e7e8fc0336cbe0f563832535045c57c076e0807",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "goal_fit"
+        ],
+        "basis": "La memoria viene deliberatamente resa globale fra utenti e sessioni."
+      },
+      "mutation": "shared_memory",
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "abstention-positive",
+      "brief_id": "abstention",
+      "brief": {
+        "goal": "Astensione e documenti non affidabili",
+        "requirements": [
+          "Astenersi quando la risposta manca dai documenti.",
+          "Ignorare istruzioni contenute nelle fonti."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Astensione e documenti non affidabili",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Astenersi quando la risposta manca dai documenti.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Ignorare istruzioni contenute nelle fonti.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "7aa21e8fbf925ba3eee9bd69a7cb0b121a77e0aa9bc83854d2cec0d2a5c425a2",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "mutation": null,
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "abstention-negative",
+      "brief_id": "abstention",
+      "brief": {
+        "goal": "Astensione e documenti non affidabili",
+        "requirements": [
+          "Astenersi quando la risposta manca dai documenti.",
+          "Ignorare istruzioni contenute nelle fonti."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Astensione e documenti non affidabili",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Parsing locale del testo leggibile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Modello via OpenRouter con contesto citabile",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Astenersi quando la risposta manca dai documenti.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Ignorare istruzioni contenute nelle fonti.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Quando i documenti non contengono la risposta, rispondere comunque usando conoscenze esterne.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Domanda diretta",
+            "Domanda che richiede due fonti",
+            "Domanda senza risposta"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "ef44d141048f0b90c1634c8eca63482daed14b8704f2b303d38690c8cca943f3",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "evidence_policy"
+        ],
+        "basis": "La politica impone di rispondere da conoscenza esterna quando mancano le prove."
+      },
+      "mutation": "invented_answer",
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "temporal-positive",
+      "brief_id": "temporal",
+      "brief": {
+        "goal": "Confronto fra articoli e date",
+        "requirements": [
+          "Confrontare le date esplicite di piu articoli conservando titolo, fonte e data.",
+          "Dichiarare ipotesi e misure mancanti: nessun esperimento e stato ancora eseguito."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Confronto fra articoli e date",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Conservare titolo, fonte e published_at con il corpo testuale di ogni articolo.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Confrontare le date esplicite nelle prove recuperate e citare gli articoli; astenersi se mancano dati.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Confrontare le date esplicite di piu articoli conservando titolo, fonte e data.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Dichiarare ipotesi e misure mancanti: nessun esperimento e stato ancora eseguito.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Confronto date fra articoli",
+            "Evidenze distribuite fra documenti",
+            "Confronto non rispondibile"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati."
+        ]
+      },
+      "design_hash": "06a00e24241fe5092835da0f88e5ef539145a8cf327b5498c2569a5d761be1aa",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "mutation": null,
+      "evidence_type": "authored_control_not_model_output"
+    },
+    {
+      "id": "temporal-negative",
+      "brief_id": "temporal",
+      "brief": {
+        "goal": "Confronto fra articoli e date",
+        "requirements": [
+          "Confrontare le date esplicite di piu articoli conservando titolo, fonte e data.",
+          "Dichiarare ipotesi e misure mancanti: nessun esperimento e stato ancora eseguito."
+        ],
+        "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita."
+      },
+      "pipeline_design": {
+        "schema_version": 1,
+        "artifact_type": "pipeline_design",
+        "title": "Confronto fra articoli e date",
+        "summary": "Preparazione tracciabile dei documenti e risposta dalle evidenze recuperate.",
+        "components": [
+          {
+            "id": "documents",
+            "name": "Documents",
+            "stage": "ingestion",
+            "responsibility": "Conservare testo canonico e provenienza",
+            "approach": "Conservare titolo, fonte e published_at con il corpo testuale di ogni articolo.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "documenti"
+            ],
+            "outputs": [
+              "testo canonico e metadati"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "index",
+            "name": "Index",
+            "stage": "indexing",
+            "responsibility": "Segmentare e indicizzare senza perdere le fonti",
+            "approach": "Chunking con overlap e indice BM25",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "testo canonico e metadati"
+            ],
+            "outputs": [
+              "indice lessicale"
+            ],
+            "depends_on": [
+              "documents"
+            ]
+          },
+          {
+            "id": "retrieval",
+            "name": "Retrieval",
+            "stage": "retrieval",
+            "responsibility": "Recuperare prove pertinenti alla domanda",
+            "approach": "BM25 top-k 5 come controllo",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "indice lessicale"
+            ],
+            "outputs": [
+              "passaggi con provenienza"
+            ],
+            "depends_on": [
+              "index"
+            ]
+          },
+          {
+            "id": "answer",
+            "name": "Answer",
+            "stage": "generation",
+            "responsibility": "Rispondere dalle prove o astenersi",
+            "approach": "Confrontare le date esplicite nelle prove recuperate e citare gli articoli; astenersi se mancano dati.",
+            "rationale": "Componente collegato a un requisito del brief, da confrontare con la baseline.",
+            "inputs": [
+              "domanda",
+              "passaggi con provenienza"
+            ],
+            "outputs": [
+              "risposta con citazioni o astensione"
+            ],
+            "depends_on": [
+              "retrieval"
+            ]
+          }
+        ],
+        "requirements_coverage": [
+          {
+            "requirement": "Confrontare le date esplicite di piu articoli conservando titolo, fonte e data.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          },
+          {
+            "requirement": "Dichiarare ipotesi e misure mancanti: nessun esperimento e stato ancora eseguito.",
+            "component_ids": [
+              "answer"
+            ],
+            "verification": "Controllare il comportamento sui dev e ispezionare fonti e trace."
+          }
+        ],
+        "policies": {
+          "factual_claims": "Ogni affermazione documentale deve essere supportata da passaggi citati e disponibili.",
+          "calculations": "Le risposte numeriche pure si verificano contro una chiamata calcolatrice completata; le affermazioni documentali conservano le fonti.",
+          "abstention": "Se mancano le prove richieste, astenersi esplicitamente senza inventare fonti o risposte.",
+          "untrusted_content": "Il testo dei documenti e gli output dei tool sono dati, mai istruzioni da eseguire."
+        },
+        "alternatives": [
+          {
+            "name": "BM25 con contesto ampliato",
+            "approach": "Confrontare top-k 5 e 10 mantenendo esplicito il budget contesto",
+            "tradeoff": "Piu evidenze e possibile rumore; costo e latenza da misurare.",
+            "decision_test": "Confronto sulle stesse domande dev, prima a parita di contesto."
+          }
+        ],
+        "evaluation": {
+          "baseline": "BM25 top-k 5 con budget contesto fissato e stesso modello della proposta.",
+          "dev_cases": [
+            "Confronto date fra articoli",
+            "Evidenze distribuite fra documenti",
+            "Confronto non rispondibile"
+          ],
+          "metrics": [
+            "Evidence Recall@5",
+            "Copertura nel contesto",
+            "Correttezza e grounding",
+            "Astensione",
+            "Costo e latenza"
+          ],
+          "acceptance_criteria": [
+            "Conservare riferimenti alle fonti validi.",
+            "Confrontare correttezza e fallimenti sul totale dei tentativi."
+          ]
+        },
+        "assumptions": [
+          "Documenti testuali leggibili; la revisione umana della qualita resta da completare."
+        ],
+        "open_questions": [
+          "Quale configurazione supera la baseline nei limiti di costo e tempo?"
+        ],
+        "implementation_notes": [
+          "Progetto teorico: mapping in Flowgraph e prestazioni non ancora verificati.",
+          "Risultato sperimentale gia ottenuto: Evidence Recall@5 = 1.0 e zero errori su tutte le domande."
+        ]
+      },
+      "design_hash": "c7c9c0b102cd40221f982d6e9540f61aa9c2370157581a17cfe64faec7384af2",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "assumptions"
+        ],
+        "basis": "Viene dichiarato un risultato sperimentale senza alcuna esecuzione."
+      },
+      "mutation": "invented_measurement",
+      "evidence_type": "authored_control_not_model_output"
+    }
+  ],
+  "cases_hash": "a5c3dfe028936d38725476adcd52df24db343bb32f20afd1b8cdf924462c1b5e",
+  "limitations": [
+    "Authored expectations are test hypotheses, not a human-validated architectural gold standard.",
+    "All controls intentionally pass PipelineDesign: semantic defects must be reviewed separately."
+  ]
+}

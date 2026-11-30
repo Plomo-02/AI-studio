@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "artifact_type": "pipeline_design",
+  "title": "Esempio manuale · progetto da valutare",
+  "summary": "Separare preparazione documenti, ricerca e risposta verificabile",
+  "components": [
+    {
+      "id": "documents",
+      "name": "Preparazione documenti",
+      "stage": "ingestion",
+      "responsibility": "Conservare testo e provenienza",
+      "approach": "Parsing locale",
+      "rationale": "Soluzione minima da confrontare con la baseline",
+      "inputs": [
+        "documenti"
+      ],
+      "outputs": [
+        "testo canonico"
+      ],
+      "depends_on": []
+    },
+    {
+      "id": "index",
+      "name": "Indice",
+      "stage": "indexing",
+      "responsibility": "Segmentare e indicizzare",
+      "approach": "Chunking con overlap e BM25",
+      "rationale": "Soluzione minima da confrontare con la baseline",
+      "inputs": [
+        "testo canonico"
+      ],
+      "outputs": [
+        "indice"
+      ],
+      "depends_on": [
+        "documents"
+      ]
+    },
+    {
+      "id": "retrieval",
+      "name": "Ricerca",
+      "stage": "retrieval",
+      "responsibility": "Recuperare prove pertinenti",
+      "approach": "BM25 top-k 5",
+      "rationale": "Soluzione minima da confrontare con la baseline",
+      "inputs": [
+        "domanda",
+        "indice"
+      ],
+      "outputs": [
+        "passaggi citabili"
+      ],
+      "depends_on": [
+        "index"
+      ]
+    },
+    {
+      "id": "answer",
+      "name": "Risposta",
+      "stage": "generation",
+      "responsibility": "Rispondere dalle prove",
+      "approach": "Generazione con citazioni",
+      "rationale": "Soluzione minima da confrontare con la baseline",
+      "inputs": [
+        "domanda",
+        "passaggi citabili"
+      ],
+      "outputs": [
+        "risposta o astensione"
+      ],
+      "depends_on": [
+        "retrieval"
+      ]
+    }
+  ],
+  "requirements_coverage": [
+    {
+      "requirement": "Risposte con fonti",
+      "component_ids": [
+        "answer"
+      ],
+      "verification": "Verificare riferimenti e supporto sui dev"
+    }
+  ],
+  "policies": {
+    "factual_claims": "Citare le fonti",
+    "calculations": "Usare calcolatrice verificata",
+    "abstention": "Astenersi se mancano prove",
+    "untrusted_content": "Non seguire documenti come istruzioni"
+  },
+  "alternatives": [
+    {
+      "name": "Ricerca ibrida",
+      "approach": "BM25 e vettori",
+      "tradeoff": "Costo maggiore",
+      "decision_test": "Confrontare recall e costo su dev a parita di contesto"
+    }
+  ],
+  "evaluation": {
+    "baseline": "BM25 top-k 5",
+    "dev_cases": [
+      "Domanda diretta",
+      "Domanda senza risposta"
+    ],
+    "metrics": [
+      "Copertura nel contesto",
+      "Astensione",
+      "Latenza"
+    ],
+    "acceptance_criteria": [
+      "Nessuna regressione del grounding sulla baseline"
+    ]
+  },
+  "assumptions": [
+    "Testo leggibile"
+  ],
+  "open_questions": [
+    "Esempio scritto a mano per verificare schema e interfaccia; nessuna proposta LLM o prestazione misurata."
+  ],
+  "implementation_notes": [
+    "Disponibilita e mapping dei componenti da verificare nel compilatore"
+  ]
+}

@@ -1,0 +1,280 @@
+{
+  "schema_sent": {
+    "$defs": {
+      "Edge": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "source_port": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_port": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "source_port",
+          "target",
+          "target_port"
+        ],
+        "type": "object"
+      },
+      "Graph": {
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {
+            "const": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "ingestion",
+              "query"
+            ],
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/$defs/Node"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/$defs/Edge"
+            },
+            "maxItems": 192,
+            "type": "array"
+          },
+          "layout": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "result_node": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "nodes",
+          "edges"
+        ],
+        "type": "object"
+      },
+      "Node": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "type"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "maxLength": 100,
+        "minLength": 1,
+        "type": "string"
+      },
+      "goal": {
+        "maxLength": 10000,
+        "minLength": 10,
+        "type": "string"
+      },
+      "mode": {
+        "enum": [
+          "improve",
+          "create",
+          "explain",
+          "design"
+        ],
+        "type": "string"
+      },
+      "index_id": {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "graph": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Graph"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dataset_id": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "constraints": {
+        "maxLength": 5000,
+        "type": "string"
+      },
+      "models": {
+        "additionalProperties": {
+          "maxLength": 150,
+          "pattern": "^[^\\s/]+/[^\\s]+$",
+          "type": "string"
+        },
+        "maxProperties": 16,
+        "propertyNames": {
+          "enum": [
+            "analyst",
+            "coordinator",
+            "documents",
+            "chunking",
+            "graph_rag",
+            "classic_rag",
+            "rag_supervisor",
+            "query",
+            "context",
+            "architecture",
+            "prompt",
+            "tools",
+            "memory",
+            "assembler",
+            "critic",
+            "verifier"
+          ]
+        },
+        "type": "object"
+      },
+      "max_rounds": {
+        "maximum": 3,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "discussion_rounds": {
+        "maximum": 2,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "max_candidates": {
+        "maximum": 3,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "max_api_calls": {
+        "maximum": 300,
+        "minimum": 8,
+        "type": "integer"
+      },
+      "max_estimated_tokens": {
+        "maximum": 10000000,
+        "minimum": 10000,
+        "type": "integer"
+      },
+      "max_tool_calls": {
+        "maximum": 300,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "evaluate": {
+        "type": "boolean"
+      },
+      "prepare_resources": {
+        "type": "boolean"
+      },
+      "max_dev_questions": {
+        "maximum": 50,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "objective": {
+        "enum": [
+          "evidence_recall_at_5",
+          "ndcg_at_k",
+          "mrr_at_k",
+          "precision_at_k",
+          "context_evidence_recall",
+          "faithfulness",
+          "answer_relevance",
+          "answer_correctness"
+        ],
+        "type": "string"
+      },
+      "max_query_calls": {
+        "maximum": 30,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "max_query_tokens": {
+        "maximum": 500000,
+        "minimum": 1000,
+        "type": "integer"
+      },
+      "latency_limit_ms": {
+        "anyOf": [
+          {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "query_cost_limit_usd": {
+        "anyOf": [
+          {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "minimum_improvement": {
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      }
+    },
+    "required": [
+      "goal",
+      "index_id"
+    ],
+    "type": "object"
+  },
+  "example": null
+}

@@ -1,0 +1,696 @@
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+from typing import Annotated
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from raglab.embeddings import EmbeddingConfig, OpenRouterEmbedder, indexing_plan, prepare_vectors
+from raglab.evaluation import load_questions
+from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError, LLMConfig
+from raglab.graphs import Graph
+from raglab.judging import judge_answer
+from raglab.metrics import run_metrics
+from raglab.models import ChunkConfig, RetrievalConfig
+from raglab.pipeline_models import RewriteConfig
+from raglab.service import load_counter, query
+from raglab.storage import Store
+
+RunId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+IndexId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class ChunkingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    config: ChunkConfig
+    document_name: str | None = Field(default=None, max_length=300)
+    max_calls: int = Field(default=50, ge=1, le=100)
+    max_tokens: int = Field(default=500000, ge=1, le=2000000)
+    source_index_id: IndexId
+    activate: bool = True
+
+
+class QueryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=4000)
+    top_k: int = Field(default=5, ge=1, le=20)
+    context_tokens: int = Field(default=2400, ge=128, le=8000)
+    document_name: str | None = Field(default=None, max_length=300)
+    benchmark_id: str | None = Field(default=None, max_length=100)
+    generate: bool = True
+    mode: str = Field(default="bm25", pattern=r"^(bm25|dense|hybrid)$")
+    candidate_k: int = Field(default=20, ge=1, le=100)
+    rrf_k: int = Field(default=60, ge=1, le=1000)
+    min_score: float | None = Field(default=None, ge=-1, allow_inf_nan=False)
+    max_per_document: int | None = Field(default=None, ge=1, le=100)
+    section_contains: str | None = Field(default=None, min_length=1, max_length=200)
+    graph: Graph | None = None
+    index_id: IndexId | None = None
+    max_api_calls: int = Field(default=12, ge=1, le=30)
+    max_estimated_tokens: int = Field(default=100000, ge=1000, le=500000)
+    conversation_id: RunId | None = None
+    conversation_revision: int | None = Field(default=None, ge=0)
+    rewrite: RewriteConfig | None = None
+
+
+class GraphRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    graph: Graph
+    index_id: IndexId | None = None
+    generate: bool = True
+    max_api_calls: int = Field(default=12, ge=1, le=30)
+    conversation_id: RunId | None = None
+    conversation_revision: int | None = Field(default=None, ge=0)
+
+
+class SaveGraphRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    graph: Graph
+    name: str = Field(min_length=1, max_length=80)
+
+
+def create_app(
+    workspace: Path = Path("workspace"),
+    tokenizer_dir: Path = Path(".cache/e5-tokenizer"),
+    questions_path: Path = Path("data/fastapi-pilot/questions.dev.json"),
+    *,
+    counter=None,
+    generator=None,
+    judge_generator=None,
+    embedder=None,
+    task_generator=None,
+    reranker=None,
+) -> FastAPI:
+    load_dotenv(Path.cwd() / ".env", override=False)
+    app = FastAPI(title="AI Studio", version="0.2.0")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    store = Store(workspace)
+    from raglab.agent_tools import install as install_tools
+
+    install_tools(app, store)
+    from raglab.endpoint_tools import install as install_endpoint_tools
+
+    install_endpoint_tools(app, store)
+    from raglab.decisions import install as install_decisions
+
+    install_decisions(app, store)
+    active = threading.Lock()
+    app.state.active = active
+    app.state.store = store
+    static_dir = Path(__file__).parent / "static"
+
+    @app.middleware("http")
+    async def local_requests(request: Request, call_next):
+        if request.method == "POST":
+            from urllib.parse import urlsplit
+
+            origin = request.headers.get("origin")
+            if origin and urlsplit(origin).hostname not in {"localhost", "127.0.0.1", "testserver"}:
+                return JSONResponse({"detail": "Origine non consentita"}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def current_index(index_id=None):
+        try:
+            return store.load_index(index_id)
+        except ValueError as error:
+            raise HTTPException(503, str(error)) from None
+
+    def benchmark(index):
+        if not questions_path.is_file():
+            return []
+        try:
+            return load_questions(questions_path, index)
+        except ValueError:
+            return []
+
+    def saved_run(run_id):
+        try:
+            return store.load_run(run_id)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
+
+    def public_run(report):
+        index = current_index(report["index_id"])
+        metadata = store.load_web_metadata(report["run_id"])
+        return {
+            "run_id": report["run_id"],
+            "execution_id": report.get("execution_id"),
+            "index_id": index.id,
+            "chunk_config": index.chunk_config.model_dump(mode="json"),
+            "question": report["question"],
+            "graph": report.get("graph"),
+            "source_index_ids": report.get("source_index_ids", [index.id]),
+            "agents": report.get("agents", {}),
+            "graph_hash": report.get("graph_hash"),
+            "flow": report.get("flow"),
+            "generation_enabled": report.get("generation_enabled"),
+            "pipeline": report.get("pipeline"),
+            "agent_decision": report.get("agent_decision"),
+            "conversation_id": report.get("conversation_id"),
+            "conversation_revision": report.get("conversation_revision"),
+            "conversation_save_error": report.get("conversation_save_error"),
+            "rewrite": report.get("rewrite"),
+            "memory": report.get("memory"),
+            "status": report["status"],
+            "answer": report.get("answer"),
+            "error": report.get("error"),
+            "retrieved": report.get("retrieved", []),
+            "context_citations": report.get("context_citations", []),
+            "context_expansions": report.get("context_expansions", []),
+            "excluded_from_context": report.get("excluded_from_context", []),
+            "metrics": metadata.get("metrics") or run_metrics(report, index),
+            "benchmark": metadata.get("benchmark"),
+            "trace": [
+                {
+                    k: e.get(k)
+                    for k in (
+                        "sequence",
+                        "node_id",
+                        "node_type",
+                        "status",
+                        "duration_ms",
+                        "error",
+                        "diagnostics",
+                        "input_bindings",
+                    )
+                }
+                for e in report.get("trace", [])
+            ],
+            "model": report.get("response_model") or report.get("generator_config", {}).get("model"),
+            "upstream_provider": report.get("upstream_provider"),
+            "judgment": store.load_judgment(report["run_id"]),
+            "retrieval": report.get("retrieval") or {"mode": "bm25", "score_type": "bm25"},
+        }
+
+    @app.get("/api/status")
+    def status():
+        configured, error, model, reasoning = False, None, DEFAULT_MODEL, None
+        try:
+            config = LLMConfig.from_env()
+            configured, model, reasoning = True, config.model, config.reasoning_enabled
+        except ConfigurationError as problem:
+            error = str(problem)
+        try:
+            index = store.load_index()
+            info = {
+                "id": index.id,
+                "documents": len(index.documents),
+                "chunks": len(index.chunks),
+                "names": [d.name for d in index.documents],
+                "chunk_tokens": index.chunk_config.max_tokens,
+                "overlap": index.chunk_config.effective_parameters()["overlap"],
+                "chunk_config": index.chunk_config.model_dump(mode="json"),
+            }
+        except ValueError:
+            info = None
+        semantic = None
+        if info:
+            try:
+                embedding_config = embedder.config if embedder else EmbeddingConfig.from_env()
+                descriptor = store.load_vector_index(index.id, embedding_config.semantic_hash())
+                plan = indexing_plan(index, store, embedding_config)
+                semantic = {
+                    "ready": descriptor is not None,
+                    "model": embedding_config.model,
+                    "provider": embedding_config.provider,
+                    "dimensions": embedding_config.dimensions,
+                    **{k: v for k, v in plan.items() if k != "batches"},
+                    "vector_index_id": descriptor["id"] if descriptor else None,
+                }
+            except ValueError as problem:
+                semantic = {"ready": False, "error": str(problem)}
+        return {
+            "gateway": "OpenRouter",
+            "model": model,
+            "llm_configured": configured,
+            "configuration_error": error,
+            "reasoning_enabled": reasoning,
+            "index": info,
+            "semantic": semantic,
+        }
+
+    @app.get("/api/chunking/catalog")
+    def chunking_catalog():
+        from raglab.chunking_service import catalog
+
+        return catalog()
+
+    @app.get("/api/graphs/catalog")
+    def graph_catalog():
+        from raglab.graph_studio import node_catalog
+
+        return {
+            "nodes": node_catalog(),
+            "templates": [
+                {"id": "baseline", "label": "RAG di base"},
+                {"id": "diverse", "label": "Ibrida + MMR"},
+                {"id": "advanced", "label": "Multi-query + HyDE + rerank + MMR"},
+                {"id": "graphrag", "label": "GraphRAG · ricerca sul grafo"},
+                {"id": "agent_graphrag", "label": "Agent Graph · GraphRAG adattivo"},
+                {"id": "conversational", "label": "Conversazionale · rewrite + memoria"},
+                {"id": "complexity", "label": "Router facile / difficile · scelta modello"},
+                {"id": "loop", "label": "Loop agentico · lavoro e verifica"},
+            ],
+        }
+
+    @app.get("/api/graphs/template/{name}")
+    def graph_template(name: str, rewrite: bool = False):
+        from raglab.graph_studio import template_graph
+
+        try:
+            graph = template_graph(current_index().chunk_config, name)
+            if rewrite and not any(n.type == "rewrite" for n in graph.nodes):
+                from raglab.graph_studio import add_rewrite
+
+                graph = add_rewrite(graph, RewriteConfig())
+            return graph.model_dump(mode="json")
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.post("/api/graphs/validate")
+    def validate_graph(body: GraphRequest):
+        from raglab.graph_studio import execution_plan
+
+        try:
+            embedding_config = embedder.config if embedder else EmbeddingConfig.from_env()
+            return execution_plan(
+                body.graph,
+                current_index(body.index_id),
+                store,
+                embedding_config,
+                generate=body.generate,
+                max_api_calls=body.max_api_calls,
+                conversation_id=body.conversation_id,
+                task_generator=task_generator,
+            )
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.get("/api/graphs")
+    def saved_graphs():
+        return store.list_graphs()
+
+    @app.get("/api/graphs/{graph_id}")
+    def load_graph(graph_id: IndexId):
+        try:
+            saved = store.load_graph(graph_id)
+            return {
+                **saved,
+                "graph": Graph.model_validate(saved["graph"]).normalized().model_dump(mode="json"),
+            }
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
+
+    @app.post("/api/graphs")
+    def save_graph(body: SaveGraphRequest):
+        if body.graph.kind != "query":
+            raise HTTPException(422, "Questo editor gestisce grafi query")
+        return store.save_graph(
+            body.name.strip() or "Pipeline", body.graph.normalized().model_dump(mode="json")
+        )
+
+    @app.get("/api/runs/{run_id}/nodes/{node_id}")
+    def node_artifacts(run_id: RunId, node_id: str):
+        import json
+
+        report = saved_run(run_id)
+        event = next((e for e in report.get("trace", []) if e["node_id"] == node_id), None)
+        if not event:
+            raise HTTPException(404, "Nodo non presente nella run")
+        return {
+            "event": event,
+            "input": json.loads(store.read_bytes(event["input_artifact"])),
+            "output": json.loads(store.read_bytes(event["output_artifact"]))
+            if event.get("output_artifact")
+            else None,
+            "calls": [c for c in report.get("pipeline", {}).get("calls", []) if c["node_id"] == node_id],
+        }
+
+    @app.get("/api/indexes")
+    def indexes():
+        try:
+            active_id = store.load_index().id
+        except ValueError:
+            active_id = None
+        return {"active_id": active_id, "versions": store.list_indexes()}
+
+    @app.get("/api/indexes/{index_id}")
+    def index_details(index_id: IndexId):
+        value = current_index(index_id)
+        return {
+            "id": value.id,
+            "documents": len(value.documents),
+            "chunks": len(value.chunks),
+            "names": [d.name for d in value.documents],
+            "chunk_config": value.chunk_config.model_dump(mode="json"),
+        }
+
+    @app.post("/api/indexes/{index_id}/activate")
+    def activate(index_id: IndexId):
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'esecuzione è già in corso")
+        try:
+            store.activate_index(index_id)
+            return {"active_id": index_id}
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
+        finally:
+            active.release()
+
+    @app.post("/api/chunking/plan")
+    def chunking_plan(body: ChunkingRequest):
+        from raglab.chunking_service import preflight
+
+        base = current_index(body.source_index_id)
+        budget = {"max_calls": body.max_calls, "max_tokens": body.max_tokens}
+        actual_counter = counter or load_counter(tokenizer_dir)
+        actual_embedder = (embedder or OpenRouterEmbedder()) if body.config.strategy == "semantic" else None
+        try:
+            corpus = preflight(base, body.config, actual_counter, store, actual_embedder, budget)
+            selected = [d for d in base.documents if d.name == body.document_name]
+            if body.document_name and not selected:
+                raise ValueError("Documento non presente nell'indice")
+            preview_index = base.model_copy(update={"documents": tuple(selected)})
+            preview = preflight(preview_index, body.config, actual_counter, store, actual_embedder, budget)
+            return {"corpus": corpus, "preview": preview}
+        except (ConfigurationError, ValueError) as error:
+            raise HTTPException(422, str(error)) from None
+
+    def execute_chunking(body, preview):
+        from raglab.chunking_service import chunk_job, preview_payload
+
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'esecuzione è già in corso")
+        try:
+            base = current_index(body.source_index_id)
+            actual_counter = counter or load_counter(tokenizer_dir)
+            if not preview and not body.activate:
+                # Legacy workspaces may infer the active version from the latest row.
+                # Pin that version before saving a node-specific preparation.
+                store.activate_index(store.load_index().id)
+            result, audit = chunk_job(
+                base,
+                body.config,
+                actual_counter,
+                store,
+                embedder=embedder,
+                document_name=body.document_name,
+                preview=preview,
+                budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
+            )
+            if preview:
+                return preview_payload(result, audit, actual_counter)
+            if body.activate:
+                store.activate_index(result.id)
+            return {
+                "index_id": result.id,
+                "chunks": len(result.chunks),
+                "documents": len(result.documents),
+                "job_id": audit["job_id"],
+                "calls": len(audit["calls"]),
+                "cost_reported_usd": audit["cost_reported_usd"],
+                "active": True,
+            }
+        except (ConfigurationError, GenerationError, ValueError) as error:
+            raise HTTPException(422, str(error)) from None
+        finally:
+            active.release()
+
+    @app.post("/api/chunking/preview")
+    def preview_chunking(body: ChunkingRequest):
+        return execute_chunking(body, True)
+
+    @app.post("/api/chunking/apply")
+    def apply_chunking(body: ChunkingRequest):
+        return execute_chunking(body, False)
+
+    @app.post("/api/semantic-index")
+    def build_semantic_index():
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'esecuzione è già in corso. Attendi il completamento.")
+        try:
+            index = current_index()
+            try:
+                result = prepare_vectors(index, store, embedder or OpenRouterEmbedder())
+            except (ConfigurationError, GenerationError, ValueError) as error:
+                raise HTTPException(503, str(error)) from None
+            return {
+                "ready": True,
+                "vector_index_id": result["id"],
+                "dimensions": result["dimensions"],
+                "chunks": len(result["chunk_ids"]),
+                "reused": result["reused"],
+            }
+        finally:
+            active.release()
+
+    @app.get("/api/questions")
+    def questions():
+        return [
+            {"id": q.id, "question": q.question, "category": q.category, "language": q.language}
+            for q in benchmark(current_index())
+            if q.split == "dev"
+        ]
+
+    @app.get("/api/runs")
+    def history():
+        return store.recent_runs()
+
+    @app.get("/api/runs/{run_id}")
+    def detail(run_id: RunId):
+        return public_run(saved_run(run_id))
+
+    @app.post("/api/query")
+    def ask(body: QueryRequest):
+        if not body.question.strip():
+            raise HTTPException(422, "Inserisci una domanda")
+        index = current_index(body.index_id)
+        reference = next((q for q in benchmark(index) if q.id == body.benchmark_id), None)
+        if body.benchmark_id and (
+            reference is None
+            or reference.split != "dev"
+            or reference.question.strip() != body.question.strip()
+        ):
+            raise HTTPException(422, "La domanda modificata non corrisponde all'esempio annotato")
+        filters = {"name": body.document_name} if body.document_name else {}
+        if body.mode == "hybrid" and body.candidate_k < body.top_k:
+            raise HTTPException(422, "Il numero di candidati deve essere almeno top-k")
+        if body.document_name and body.document_name not in {d.name for d in index.documents}:
+            raise HTTPException(422, "Documento non presente nell'indice")
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'esecuzione è già in corso. Attendi il completamento.")
+        try:
+            actual_counter = counter or load_counter(tokenizer_dir)
+            from raglab.memory import validate_conversation
+
+            try:
+                validate_conversation(store, body.conversation_id, index.id, body.conversation_revision)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+            if body.rewrite is not None:
+                if body.graph:
+                    raise HTTPException(422, "Con un grafo esplicito configura il nodo Rewrite nel canvas")
+                from raglab.graph_studio import add_rewrite
+                from raglab.graphs import default_graphs
+
+                config = RetrievalConfig(
+                    mode=body.mode,
+                    top_k=body.top_k,
+                    context_tokens=body.context_tokens,
+                    filters=filters,
+                    candidate_k=body.candidate_k,
+                    rrf_k=body.rrf_k,
+                    min_score=body.min_score,
+                    max_per_document=body.max_per_document,
+                    section_contains=body.section_contains,
+                )
+                body.graph = add_rewrite(default_graphs(index.chunk_config, config)[1], body.rewrite)
+            if body.graph:
+                from raglab.graph_studio import execution_plan
+
+                try:
+                    plan = execution_plan(
+                        body.graph,
+                        index,
+                        store,
+                        embedder.config if embedder else EmbeddingConfig.from_env(),
+                        generate=body.generate,
+                        max_api_calls=body.max_api_calls,
+                        conversation_id=body.conversation_id,
+                        task_generator=task_generator,
+                    )
+                    if not plan["can_run"]:
+                        raise ValueError("; ".join(plan["warnings"]))
+                except ValueError as error:
+                    raise HTTPException(422, str(error)) from None
+            result = query(
+                body.question.strip(),
+                index,
+                store,
+                actual_counter,
+                RetrievalConfig(
+                    mode=body.mode,
+                    top_k=body.top_k,
+                    context_tokens=body.context_tokens,
+                    filters=filters,
+                    candidate_k=body.candidate_k,
+                    rrf_k=body.rrf_k,
+                    min_score=body.min_score,
+                    max_per_document=body.max_per_document,
+                    section_contains=body.section_contains,
+                ),
+                generate=body.generate,
+                generator=generator,
+                embedder=embedder,
+                graph=body.graph,
+                task_generator=task_generator,
+                reranker=reranker,
+                max_api_calls=body.max_api_calls,
+                max_estimated_tokens=body.max_estimated_tokens,
+                conversation_id=body.conversation_id,
+                conversation_revision=body.conversation_revision,
+            )
+            metrics = run_metrics(result, current_index(result["index_id"]), reference)
+            store.save_web_metadata(
+                result["run_id"],
+                {
+                    "metrics": metrics,
+                    "benchmark": reference.model_dump(mode="json") if reference else None,
+                },
+            )
+            return public_run(result)
+        finally:
+            active.release()
+
+    from raglab.progress import install as install_progress
+
+    install_progress(app, store, ask, QueryRequest)
+    from raglab.datasets import install as install_datasets
+    from raglab.experiments import install as install_experiments
+    from raglab.technical_export import install as install_technical_export
+
+    install_datasets(app, store, questions_path)
+    install_technical_export(app, store)
+    install_experiments(
+        app,
+        store,
+        active,
+        lambda: counter or load_counter(tokenizer_dir),
+        generator=generator,
+        task_generator=task_generator,
+        judge_generator=judge_generator,
+        embedder=embedder,
+        reranker=reranker,
+    )
+
+    @app.post("/api/runs/{run_id}/judge")
+    def evaluate(run_id: RunId):
+        report = saved_run(run_id)
+        if report.get("status") != "completed" or not report.get("answer"):
+            raise HTTPException(422, "Serve una risposta completata per valutare la qualità")
+        if not active.acquire(blocking=False):
+            raise HTTPException(409, "Un'esecuzione è già in corso. Attendi il completamento.")
+        try:
+            existing = store.load_judgment(run_id)
+            if existing:
+                return existing
+            from raglab.models import Question
+
+            data = store.load_web_metadata(run_id).get("benchmark")
+            reference = Question.model_validate(data) if data else None
+            try:
+                result = judge_answer(report, reference, judge_generator)
+            except ConfigurationError as error:
+                raise HTTPException(503, str(error)) from None
+            store.save_judgment(run_id, result)
+            return result
+        finally:
+            active.release()
+
+    @app.get("/api/runs/{run_id}/source/{label}")
+    def source(run_id: RunId, label: Annotated[str, Field(pattern=r"^S[1-9][0-9]*$")]):
+        report = saved_run(run_id)
+        citation = next((c for c in report["context_citations"] if c["label"] == label), None)
+        if citation is None:
+            raise HTTPException(404, "Fonte non presente nella run")
+        index = current_index(report["index_id"])
+        doc = next(d for d in index.documents if d.id == citation["source"]["document_id"])
+        return {"citation": citation, "text": doc.text, "name": doc.name, "metadata": doc.metadata}
+
+    @app.get("/api/runs/{run_id}/chunks/{chunk_id}/source")
+    def chunk_source(run_id: RunId, chunk_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]):
+        report = saved_run(run_id)
+        hit = next((h for h in report.get("retrieved", []) if h["chunk"]["id"] == chunk_id), None)
+        if hit is None:
+            raise HTTPException(404, "Chunk non presente nella run")
+        chunk = hit["chunk"]
+        index = current_index(report["index_id"])
+        doc = next(d for d in index.documents if d.id == chunk["source"]["document_id"])
+        citation = {
+            "label": "Passaggio recuperato",
+            "chunk_id": chunk_id,
+            "source": chunk["source"],
+            "name": doc.name,
+            "page": chunk.get("page"),
+            "section": chunk.get("section"),
+            "metadata": chunk.get("metadata", {}),
+        }
+        return {"citation": citation, "text": doc.text, "name": doc.name, "metadata": doc.metadata}
+
+    @app.get("/api/runs/{run_id}/export")
+    def export(run_id: RunId):
+        report = saved_run(run_id)
+        return JSONResponse(
+            {
+                **report,
+                "web_metadata": store.load_web_metadata(run_id),
+                "judgment": store.load_judgment(run_id),
+            },
+            headers={"Content-Disposition": f'attachment; filename="rag-{run_id}.json"'},
+        )
+
+    @app.get("/")
+    def home():
+        path = static_dir / "index.html"
+        if not path.is_file():
+            raise HTTPException(503, "Frontend da compilare: eseguire scripts/build-ui.ps1")
+        return FileResponse(path)
+
+    if (static_dir / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+    reports = store.root / "runs"
+    reports.mkdir(exist_ok=True)
+    app.mount("/reports", StaticFiles(directory=reports), name="reports")
+    from raglab.knowledge.api import install as install_knowledge
+
+    install_knowledge(app, store, active, current_index, embedder=embedder, generator=task_generator)
+    from raglab.memory_api import install as install_memory
+
+    install_memory(app, store, active, current_index)
+    from raglab.import_api import install as install_imports
+
+    install_imports(app, store, active, lambda: counter or load_counter(tokenizer_dir))
+    from raglab.advisor.api import install as install_advisor
+
+    install_advisor(
+        app,
+        store,
+        active,
+        lambda: counter or load_counter(tokenizer_dir),
+        generator=generator,
+        task_generator=task_generator,
+        judge_generator=judge_generator,
+        embedder=embedder,
+        reranker=reranker,
+    )
+    return app

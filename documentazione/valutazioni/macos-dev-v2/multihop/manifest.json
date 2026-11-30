@@ -1,0 +1,87 @@
+{
+  "annotation_rejections": [
+    {
+      "error": "mh-005e26b475d1953cc1a8: passaggio ambiguo; incolla un estratto più lungo",
+      "id": "005e26b475d1953cc1a83cff3e0cf3cba02983bac8a0116412a58e4fa7413b90"
+    }
+  ],
+  "chunks": 7382,
+  "corpus_documents": 609,
+  "dataset": "yixuantt/MultiHopRAG",
+  "dataset_id": "8eb65c000e9f63ed04eb4c98c715834a62d08e8affd77bfc204f2437c7969986",
+  "dev_categories": {
+    "comparison_query": 6,
+    "inference_query": 6,
+    "null_query": 6,
+    "temporal_query": 6
+  },
+  "dev_ids": [
+    "mh-0073ab564e55459074f6",
+    "mh-0085f76defbeba448404",
+    "mh-00987dcaed8aac5d347f",
+    "mh-00ad7107c8d03c8938d5",
+    "mh-00bcb273add86dd41c54",
+    "mh-00fc91a80765cda00228",
+    "mh-0219de95d13eeb36802f",
+    "mh-022ffac0b5f4913d0501",
+    "mh-024ac868f764adf39219",
+    "mh-0255b6d2028340d766c2",
+    "mh-0279054408d13f5823a5",
+    "mh-0279d4a349c34333e33b",
+    "mh-027b5802fb84a43e8920",
+    "mh-027c4406bb87c2c9026e",
+    "mh-0284af6075bdb5ae089b",
+    "mh-02899e01b5cf544a64cc",
+    "mh-02944c2bef5836f84673",
+    "mh-02989530f5ad0f360dfe",
+    "mh-02a6d65cacdceb2843f3",
+    "mh-02c41f8545e7d1c706d0",
+    "mh-02c5e5c41f7b908f2f36",
+    "mh-02faea4c11618d2393b5",
+    "mh-04009edd73a299e2d445",
+    "mh-0401d5c77bd146161c4f"
+  ],
+  "holdout_categories": {
+    "comparison_query": 6,
+    "inference_query": 6,
+    "null_query": 6,
+    "temporal_query": 6
+  },
+  "holdout_executed": false,
+  "holdout_question_sha256": [
+    "0126afeb916f338c96ae95691b06893d7615f8612096ad7d2899387d59620948",
+    "012f1f51ac88f0750ceb28d1a1ef1fa4b6bbd7111fc14f211c01c37d88f1e527",
+    "012f9e43588a36ca5d6634f2d44b04bfcc43ab1130c6397055229b6789ea21a2",
+    "0165795fd40c686e784d34ce341f88aec1f3c0f6b2d9bc29d08a8e9df4539537",
+    "0175090e1c358c6aac7473360332930444996cf71da6bff66c4444e79a700998",
+    "01914d0101d06c795a1880161e38c70a164ba4cca37c499878909010881fdc53",
+    "01a03d4657305abb5c581e782d31f565272dde695ead289c453351b7dd886dbb",
+    "01c35cf3d285f27f4266df92078c68d6d0819c231f77f51c401fe2eb1a6ed30c",
+    "01ceb7cf90795bd5d643d4be78b296016c08cff941330e5d22e0800016ddab5a",
+    "01e320e7e25f82e8c9ef8b0794375345e23a3e1a85e24f4ae434bb5428b99645",
+    "01eae65e94677676cc826d260839e9a2238c80360d47edc45743cac6a794a005",
+    "01f308ed8e7660951cdb9c29bcbefc0ddd7a6f807827fd7f93ba265b61320f0e",
+    "01f65fd5d3b5ec6605c7e1d6342645f2330e5a7a41896638592134a9e7c8062a",
+    "01fb0c8361cd7b00ca53509dc807c65037a1703706c5c1b42680a26a0affdd56",
+    "035ed76f80f8643f10334d33422c4de937847608cd7118f8d8169f2910b9d1a5",
+    "03b51326acae84729865ba36fc9596aa6a08e95d18ec2db1d717c9e4f445639f",
+    "03b7d00ee2022ebc5370de0fc8fd31de60cd1df61549ba8c859f6e45aa680af7",
+    "03c8f9157597b913d431933fd57691dad1319c45664e26d0a776afca75f7ab7c",
+    "03cfaa7e78c65818bf290c412360528192a8fe3610c3b944a6ac6e4884216b47",
+    "056b08205dfa4db7bc122753921e4cf2d2ddea07f3fc74724199cbcd5b45eddd",
+    "059225871d19f47ea16a32a987c87aafc2f26b0c55648cfea17abb7919754b7a",
+    "059cded42c4937da580b1953a9b736984ef9f776a0a542f5e6efd1213f939969",
+    "070713c4e738a7d300ee4da27a1ab418fa7830eed23a64dd7c6fcbafff3cb679",
+    "0f31b1f5a84b7486051e044179890c3fb57858ab6903de51fe9a15f7da53763a"
+  ],
+  "index_id": "161b7eb636cf154d4de2b287c42912ad36b2f5979ca4e8ab393d048b95b6e594",
+  "license": "ODC-BY-1.0",
+  "limit": "Local exploratory protocol; shared corpus; not the official benchmark leaderboard.",
+  "protocol": "Hash partition; balanced dev sample; full original corpus; no score-based selection.",
+  "revision": "71ac0d0bd1f951d2d6b70311f7d2ae404e1ffa82",
+  "source": "https://huggingface.co/datasets/yixuantt/MultiHopRAG/tree/71ac0d0bd1f951d2d6b70311f7d2ae404e1ffa82",
+  "source_sha256": {
+    "MultiHopRAG.json": "03cfb4926461f868684903aadc8024447bdda5bb3f6804741424cce338515bff",
+    "corpus.json": "20b61b5ab84de84a927420c5d265b7ec8d859ae49980699958a787ade9e4d28f"
+  }
+}

@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "review_status": "Evidenze controllate dall'assistente; revisione umana ancora da fare. Solo sviluppo.",
+  "questions": [
+    {
+      "id": "dev-01", "question": "How do I make a query parameter optional with a default of None?",
+      "language": "en", "category": "direct", "expected_answer": "Set its default value to None.",
+      "evidence": [{"file": "query-params.md", "quote": "The same way, you can declare optional query parameters, by setting their default to `None`:"}]
+    },
+    {
+      "id": "dev-02", "question": "How do I declare a required query parameter without a default value?",
+      "language": "en", "category": "direct", "expected_answer": "Declare the parameter without any default value.",
+      "evidence": [{"file": "query-params.md", "quote": "But when you want to make a query parameter required, you can just not declare any default value:"}]
+    },
+    {
+      "id": "dev-03", "question": "What happens when the boolean query parameter short is empty or has the unrecognized value maybe?",
+      "language": "en", "category": "direct", "expected_answer": "It produces a 422 validation error.",
+      "evidence": [{"file": "query-params.md", "quote": "An empty value (`?short=`) or an unrecognized value (for example, `?short=maybe`) produces a `422` validation error."}]
+    },
+    {
+      "id": "dev-04", "question": "Should I raise or return HTTPException in a utility function, and will the path operation continue?",
+      "language": "en", "category": "procedure", "expected_answer": "Raise HTTPException. It terminates the request immediately and sends the HTTP error to the client.",
+      "evidence": [{"file": "handling-errors.md", "quote": "Because it's a Python exception, you don't `return` it, you `raise` it.\n\nThis also means that if you are inside a utility function that you are calling inside of your *path operation function*, and you raise the `HTTPException` from inside of that utility function, it won't run the rest of the code in the *path operation function*, it will terminate that request right away and send the HTTP error from the `HTTPException` to the client."}]
+    },
+    {
+      "id": "dev-05", "question": "How can I disable Header automatic conversion of underscores to hyphens?",
+      "language": "en", "category": "direct", "expected_answer": "Set Header(convert_underscores=False).",
+      "evidence": [{"file": "header-params.md", "quote": "If for some reason you need to disable automatic conversion of underscores to hyphens, set the parameter `convert_underscores` of `Header` to `False`:"}]
+    },
+    {
+      "id": "dev-06", "question": "Are HTTP headers case-sensitive when declared as FastAPI parameters?",
+      "language": "en", "category": "direct", "expected_answer": "No, HTTP headers are case-insensitive; Python snake_case names can be used.",
+      "evidence": [{"file": "header-params.md", "quote": "Also, HTTP headers are case-insensitive, so, you can declare them with standard Python style (also known as \"snake_case\")."}]
+    },
+    {
+      "id": "dev-07", "question": "When are FastAPI background tasks run relative to returning a response?",
+      "language": "en", "category": "direct", "expected_answer": "After returning a response.",
+      "evidence": [{"file": "background-tasks.md", "quote": "You can define background tasks to be run *after* returning a response."}]
+    },
+    {
+      "id": "dev-08", "question": "What arguments does BackgroundTasks.add_task receive to schedule a notification function?",
+      "language": "en", "category": "procedure", "expected_answer": "Pass the task function first, then positional arguments in order, then keyword arguments.",
+      "evidence": [{"file": "background-tasks.md", "quote": "`.add_task()` receives as arguments:\n\n* A task function to be run in the background (`write_notification`).\n* Any sequence of arguments that should be passed to the task function in order (`email`).\n* Any keyword arguments that should be passed to the task function (`message=\"some notification\"`)."}]
+    },
+    {
+      "id": "dev-09", "question": "Can a background task function be async def as well as a normal def function?",
+      "language": "en", "category": "direct", "expected_answer": "Yes. FastAPI handles both async def and normal def task functions.",
+      "evidence": [{"file": "background-tasks.md", "quote": "It can be an `async def` or normal `def` function, **FastAPI** will know how to handle it correctly."}]
+    },
+    {
+      "id": "dev-10", "question": "How do I disable the cached value of a dependency so Depends calls it at every step in a request?",
+      "language": "en", "category": "procedure", "expected_answer": "Set use_cache=False when using Depends.",
+      "evidence": [{"file": "dependencies__sub-dependencies.md", "quote": "In an advanced scenario where you know you need the dependency to be called at every step (possibly multiple times) in the same request instead of using the \"cached\" value, you can set the parameter `use_cache=False` when using `Depends`:"}]
+    },
+    {
+      "id": "dev-11", "question": "What does jsonable_encoder return when given a Pydantic model?",
+      "language": "en", "category": "direct", "expected_answer": "A JSON-compatible version of the object, such as a dict with compatible values, rather than necessarily a JSON string.",
+      "evidence": [{"file": "encoder.md", "quote": "It receives an object, like a Pydantic model, and returns a JSON compatible version:"}]
+    },
+    {
+      "id": "dev-12", "question": "How do I declare a request body in FastAPI?",
+      "language": "en", "category": "direct", "expected_answer": "Use a Pydantic model as the request-body parameter type.",
+      "evidence": [{"file": "body.md", "quote": "To declare a **request** body, you use [Pydantic](https://pydantic.dev/docs/) models with all their power and benefits."}]
+    },
+    {
+      "id": "dev-13", "question": "Is status_code configured on the path operation decorator or on the path operation function parameters?",
+      "language": "en", "category": "direct", "expected_answer": "On the decorator method such as get or post, not on the path operation function parameters.",
+      "evidence": [{"file": "response-status-code.md", "quote": "Notice that `status_code` is a parameter of the \"decorator\" method (`get`, `post`, etc). Not of your *path operation function*, like all the parameters and body."}]
+    },
+    {
+      "id": "dev-14", "question": "How can I disable response model generation while retaining return type annotations for editors and type checkers?",
+      "language": "en", "category": "procedure", "expected_answer": "Set response_model=None on the path operation.",
+      "evidence": [{"file": "response-model.md", "quote": "In this case, you can disable the response model generation by setting `response_model=None`:"}]
+    },
+    {
+      "id": "dev-15", "question": "How can I require a query parameter and also disable underscores-to-hyphens conversion for a Header parameter?",
+      "language": "en", "category": "multi_evidence", "expected_answer": "Give the query parameter no default value, and use Header(convert_underscores=False).",
+      "evidence": [
+        {"file": "query-params.md", "quote": "But when you want to make a query parameter required, you can just not declare any default value:"},
+        {"file": "header-params.md", "quote": "If for some reason you need to disable automatic conversion of underscores to hyphens, set the parameter `convert_underscores` of `Header` to `False`:"}
+      ]
+    },
+    {
+      "id": "dev-16", "question": "Quando è opportuno usare Celery per elaborazioni pesanti in background anziché BackgroundTasks?",
+      "language": "it", "category": "direct", "expected_answer": "Quando il calcolo è pesante e non deve essere nello stesso processo o condividere memoria; Celery può distribuirlo tra processi o server.",
+      "evidence": [{"file": "background-tasks.md", "quote": "If you need to perform heavy background computation and you don't necessarily need it to be run by the same process (for example, you don't need to share memory, variables, etc), you might benefit from using other bigger tools like [Celery](https://docs.celeryq.dev)."}]
+    },
+    {
+      "id": "dev-17", "question": "Come posso dichiarare facoltativo un parametro nella stringa di interrogazione?",
+      "language": "it", "category": "direct", "expected_answer": "Impostando il valore predefinito a None.",
+      "evidence": [{"file": "query-params.md", "quote": "The same way, you can declare optional query parameters, by setting their default to `None`:"}]
+    },
+    {
+      "id": "dev-18", "question": "What is the production API key assigned to the RAG Agent Lab project?",
+      "language": "en", "category": "unanswerable", "expected_answer": "Abstain: the corpus does not contain project credentials.", "evidence": []
+    },
+    {
+      "id": "dev-19", "question": "Qual è il fatturato esatto di Azienda Esempio Srl nel 2025?",
+      "language": "it", "category": "unanswerable", "expected_answer": "Astenersi: non sono presenti dati finanziari di questa azienda.", "evidence": []
+    },
+    {
+      "id": "dev-20", "question": "What is the serial number of the GPU installed on my computer?",
+      "language": "en", "category": "unanswerable", "expected_answer": "Abstain: local hardware serial numbers are absent from the FastAPI corpus.", "evidence": []
+    }
+  ]
+}

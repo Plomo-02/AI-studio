@@ -1,0 +1,50 @@
+{
+  "conservative_usd_per_million_tokens": 0.15,
+  "contracts": {
+    "DesignReview": "562e81c069213a3a3dc2b3c58c5ae008ce069cdbecc77c0d86c2cfb8cbde9ac1",
+    "GoalSpec": "36a0d27bf083b51046c63e7c5a78e33d7dd7189074762b29550096c1c12a75db",
+    "PipelineDesign": "d8d2e9fd2d634736747ea153477f68faab030e4f522c54d403243b8876696f18"
+  },
+  "controls_hash": "a5c3dfe028936d38725476adcd52df24db343bb32f20afd1b8cdf924462c1b5e",
+  "limits": "No empirical quality claims from one proposal. Authored expected project is not sent to the model.",
+  "max_calls": 8,
+  "max_estimated_tokens": 200000,
+  "maximum_budget_usd": 0.03,
+  "model": "qwen/qwen3.7-flash",
+  "nominal_calls": 3,
+  "pricing_checked": "2026-11-08",
+  "pricing_source": "https://openrouter.ai/qwen/qwen3.7-flash",
+  "request": {
+    "constraints": "Tutti i modelli via OpenRouter. Solo dev; nessuna prova empirica gia eseguita.",
+    "dataset_id": null,
+    "discussion_rounds": 0,
+    "evaluate": false,
+    "goal": "Risposte documentali senza memoria\nRispondere citando le prove documentali.\nUsare solo modelli OpenRouter e calcolo locale; nessun tool operativo esterno.",
+    "graph": null,
+    "index_id": "e7ca7c447652bc697152212a8d674892230e85f1339e93ebb269df1883e10195",
+    "latency_limit_ms": null,
+    "max_api_calls": 8,
+    "max_candidates": 2,
+    "max_dev_questions": 10,
+    "max_estimated_tokens": 200000,
+    "max_query_calls": 8,
+    "max_query_tokens": 100000,
+    "max_rounds": 1,
+    "max_tool_calls": 0,
+    "minimum_improvement": 0.0,
+    "mode": "design",
+    "models": {
+      "analyst": "qwen/qwen3.7-flash",
+      "architecture": "qwen/qwen3.7-flash",
+      "critic": "qwen/qwen3.7-flash"
+    },
+    "name": "Pilota teorico Novera dev",
+    "objective": "evidence_recall_at_5",
+    "prepare_resources": false,
+    "query_cost_limit_usd": null
+  },
+  "runtime_hash": "ab54fae842f2d86e12bf7910281dbab8b53d622e7cd7a8f91aa9a44208771801",
+  "schema_version": 1,
+  "scope": "One Novera dev design; no pipeline execution or holdout",
+  "sha256": "5e921868805aab4a048b5cad73c7cc5d4785c8ea776912d5cdd831079f13d388"
+}

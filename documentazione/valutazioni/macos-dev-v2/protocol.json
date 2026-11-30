@@ -1,0 +1,13 @@
+{
+  "budget_usd": 1.0,
+  "limitations": "Single replica; same-family judge; no claims on unseen test or semantic KG",
+  "max_calls": 300,
+  "max_estimated_tokens": 6000000,
+  "model": "qwen/qwen3.7-flash",
+  "multihop": "609 original articles, 24 dev, six/category; shared corpus; local split",
+  "novera": "32 dev, original synthetic corpus; controls BM25 and co-occurrence GraphRAG",
+  "scope": "dev-only exploratory diagnostics",
+  "selection": "Freeze category-balanced samples before model calls; no holdout execution",
+  "sha256": "4904f479feba7038f9e9c29ef1195464ba396cb70d8e27fefcb25f6f31f60ea0",
+  "version": 1
+}

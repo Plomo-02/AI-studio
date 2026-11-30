@@ -1,0 +1,565 @@
+{
+  "schema_sent": {
+    "$defs": {
+      "ChunkConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "strategy": {
+            "enum": [
+              "tokens",
+              "characters",
+              "sentences",
+              "paragraphs",
+              "recursive",
+              "structure",
+              "code",
+              "semantic",
+              "parent_child",
+              "sentence_window"
+            ],
+            "type": "string"
+          },
+          "max_tokens": {
+            "maximum": 480,
+            "minimum": 8,
+            "type": "integer"
+          },
+          "overlap": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tokenizer_revision": {
+            "type": "string"
+          },
+          "character_size": {
+            "maximum": 16000,
+            "minimum": 32,
+            "type": "integer"
+          },
+          "parent_tokens": {
+            "maximum": 4096,
+            "minimum": 64,
+            "type": "integer"
+          },
+          "window_sentences": {
+            "maximum": 5,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "semantic_threshold": {
+            "maximum": 2,
+            "minimum": 0,
+            "type": "number"
+          },
+          "semantic_min_tokens": {
+            "maximum": 480,
+            "minimum": 8,
+            "type": "integer"
+          },
+          "semantic_buffer": {
+            "maximum": 2,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "MemoryConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "strategy": {
+            "enum": [
+              "none",
+              "buffer",
+              "window",
+              "token_window",
+              "summary",
+              "summary_window",
+              "retrieval",
+              "hybrid"
+            ],
+            "type": "string"
+          },
+          "window_turns": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "buffer_overflow": {
+            "enum": [
+              "error",
+              "trim_oldest"
+            ],
+            "type": "string"
+          },
+          "lookback_turns": {
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_history_tokens": {
+            "maximum": 6000,
+            "minimum": 128,
+            "type": "integer"
+          },
+          "max_history_bytes": {
+            "maximum": 24000,
+            "minimum": 500,
+            "type": "integer"
+          },
+          "max_turn_tokens": {
+            "maximum": 4000,
+            "minimum": 64,
+            "type": "integer"
+          },
+          "include_assistant": {
+            "type": "boolean"
+          },
+          "exclude_abstentions": {
+            "type": "boolean"
+          },
+          "max_age_days": {
+            "anyOf": [
+              {
+                "maximum": 3650,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retrieval_mode": {
+            "enum": [
+              "bm25",
+              "dense",
+              "hybrid"
+            ],
+            "type": "string"
+          },
+          "retrieval_top_k": {
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "recent_turns": {
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "rrf_k": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "embedding_text_chars": {
+            "maximum": 3000,
+            "minimum": 100,
+            "type": "integer"
+          },
+          "max_embedding_calls": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 150,
+                "pattern": "^[^\\s/]+/[^\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary_trigger_turns": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "summary_batch_turns": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "summary_output_tokens": {
+            "maximum": 1536,
+            "minimum": 128,
+            "type": "integer"
+          },
+          "summary_context_tokens": {
+            "maximum": 2000,
+            "minimum": 64,
+            "type": "integer"
+          },
+          "summary_input_bytes": {
+            "maximum": 16000,
+            "minimum": 1500,
+            "type": "integer"
+          },
+          "cache_revision": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Message": {
+        "additionalProperties": false,
+        "properties": {
+          "to": {
+            "enum": [
+              "analyst",
+              "coordinator",
+              "documents",
+              "chunking",
+              "graph_rag",
+              "classic_rag",
+              "rag_supervisor",
+              "query",
+              "context",
+              "architecture",
+              "prompt",
+              "tools",
+              "memory",
+              "assembler",
+              "critic",
+              "verifier"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "question",
+              "constraint",
+              "objection",
+              "answer",
+              "proposal"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ParseConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "text",
+              "layout",
+              "vision",
+              "openrouter_pdf"
+            ],
+            "type": "string"
+          },
+          "table_detection": {
+            "enum": [
+              "auto",
+              "lines",
+              "text",
+              "none"
+            ],
+            "type": "string"
+          },
+          "markdown_tables": {
+            "type": "boolean"
+          },
+          "table_strategy": {
+            "enum": [
+              "markdown",
+              "header_rows",
+              "key_value",
+              "json",
+              "html",
+              "dual",
+              "plain"
+            ],
+            "type": "string"
+          },
+          "header_policy": {
+            "enum": [
+              "first_rows",
+              "none",
+              "explicit"
+            ],
+            "type": "string"
+          },
+          "header_rows": {
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "explicit_headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rows_per_block": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fill_merged_cells": {
+            "type": "boolean"
+          },
+          "image_strategy": {
+            "enum": [
+              "description",
+              "description_ocr",
+              "ocr",
+              "caption",
+              "regions",
+              "skip"
+            ],
+            "type": "string"
+          },
+          "image_source": {
+            "enum": [
+              "auto",
+              "embedded",
+              "page"
+            ],
+            "type": "string"
+          },
+          "image_context_chars": {
+            "maximum": 5000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "min_image_area": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "ocr": {
+            "enum": [
+              "off",
+              "auto",
+              "all"
+            ],
+            "type": "string"
+          },
+          "min_text_chars": {
+            "maximum": 500,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 150,
+                "pattern": "^[^\\s/]+/[^\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output_adapter": {
+            "enum": [
+              "json",
+              "markdown",
+              "text",
+              "auto"
+            ],
+            "type": "string"
+          },
+          "pdf_engine": {
+            "enum": [
+              "native",
+              "cloudflare-ai",
+              "mistral-ocr"
+            ],
+            "type": "string"
+          },
+          "max_output_tokens": {
+            "maximum": 16384,
+            "minimum": 256,
+            "type": "integer"
+          },
+          "max_pages": {
+            "maximum": 300,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "dpi": {
+            "maximum": 216,
+            "minimum": 72,
+            "type": "integer"
+          },
+          "max_image_side": {
+            "maximum": 3000,
+            "minimum": 512,
+            "type": "integer"
+          },
+          "on_error": {
+            "enum": [
+              "stop",
+              "skip"
+            ],
+            "type": "string"
+          },
+          "cache_revision": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "summary": {
+        "maxLength": 4000,
+        "minLength": 1,
+        "type": "string"
+      },
+      "findings": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 15,
+        "type": "array"
+      },
+      "source_refs": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 30,
+        "type": "array"
+      },
+      "recommendations": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 15,
+        "type": "array"
+      },
+      "assumptions": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 10,
+        "type": "array"
+      },
+      "capability_gaps": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 10,
+        "type": "array"
+      },
+      "utility_probability": {
+        "anyOf": [
+          {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "confidence": {
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "type": "string"
+      },
+      "confidence_reasons": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 10,
+        "type": "array"
+      },
+      "calibration": {
+        "const": "uncalibrated",
+        "type": "string"
+      },
+      "messages": {
+        "items": {
+          "$ref": "#/$defs/Message"
+        },
+        "maxItems": 6,
+        "type": "array"
+      },
+      "chunking_candidates": {
+        "items": {
+          "$ref": "#/$defs/ChunkConfig"
+        },
+        "maxItems": 3,
+        "type": "array"
+      },
+      "parsing_candidates": {
+        "items": {
+          "$ref": "#/$defs/ParseConfig"
+        },
+        "maxItems": 3,
+        "type": "array"
+      },
+      "memory_candidates": {
+        "items": {
+          "$ref": "#/$defs/MemoryConfig"
+        },
+        "maxItems": 3,
+        "type": "array"
+      },
+      "test_suggestions": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 10,
+        "type": "array"
+      }
+    },
+    "required": [
+      "summary"
+    ],
+    "type": "object"
+  },
+  "example": {
+    "summary": "analisi motivata",
+    "findings": [],
+    "source_refs": [],
+    "recommendations": [],
+    "assumptions": [],
+    "capability_gaps": [],
+    "utility_probability": null,
+    "confidence": "low",
+    "confidence_reasons": [],
+    "calibration": "uncalibrated",
+    "messages": [
+      {
+        "to": "context",
+        "kind": "question",
+        "text": "domanda pertinente"
+      }
+    ],
+    "chunking_candidates": [],
+    "parsing_candidates": [],
+    "memory_candidates": [],
+    "test_suggestions": []
+  },
+  "example_schema_valid": true
+}

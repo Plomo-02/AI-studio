@@ -1,0 +1,349 @@
+{
+  "collection_id": "67f116b326a1f137f318fb93eda8b05f5a6ca6c3c7f4b1f7cbb8528883c207ff",
+  "questions": [
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "5e5bb65f964eb684f9d1cc97f7bdb556bc5d54e2514359fb5e35abf5a7a01272",
+            "end": 2007,
+            "start": 1915
+          }
+        ]
+      ],
+      "expected_answer": "Set its default value to None.",
+      "id": "dev-01",
+      "language": "en",
+      "question": "How do I make a query parameter optional with a default of None?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "5e5bb65f964eb684f9d1cc97f7bdb556bc5d54e2514359fb5e35abf5a7a01272",
+            "end": 5226,
+            "start": 5129
+          }
+        ]
+      ],
+      "expected_answer": "Declare the parameter without any default value.",
+      "id": "dev-02",
+      "language": "en",
+      "question": "How do I declare a required query parameter without a default value?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "5e5bb65f964eb684f9d1cc97f7bdb556bc5d54e2514359fb5e35abf5a7a01272",
+            "end": 3997,
+            "start": 3881
+          }
+        ]
+      ],
+      "expected_answer": "It produces a 422 validation error.",
+      "id": "dev-03",
+      "language": "en",
+      "question": "What happens when the boolean query parameter short is empty or has the unrecognized value maybe?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "procedure",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "92015ff32f4b90b8183f7b5240c8918fbb81fea1511cb6f12ef12e1cada29046",
+            "end": 2063,
+            "start": 1624
+          }
+        ]
+      ],
+      "expected_answer": "Raise HTTPException. It terminates the request immediately and sends the HTTP error to the client.",
+      "id": "dev-04",
+      "language": "en",
+      "question": "Should I raise or return HTTPException in a utility function, and will the path operation continue?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "6b6867522fceb28bdf772f395ec48c5c6ab5a09cc20e675c2b9489a48563b4fe",
+            "end": 2469,
+            "start": 2319
+          }
+        ]
+      ],
+      "expected_answer": "Set Header(convert_underscores=False).",
+      "id": "dev-05",
+      "language": "en",
+      "question": "How can I disable Header automatic conversion of underscores to hyphens?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "6b6867522fceb28bdf772f395ec48c5c6ab5a09cc20e675c2b9489a48563b4fe",
+            "end": 2160,
+            "start": 2038
+          }
+        ]
+      ],
+      "expected_answer": "No, HTTP headers are case-insensitive; Python snake_case names can be used.",
+      "id": "dev-06",
+      "language": "en",
+      "question": "Are HTTP headers case-sensitive when declared as FastAPI parameters?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "ce57709fe3b5e1601a47ecfe8aeb9ccd89fa9cc6b58537499f12573ff70f061b",
+            "end": 113,
+            "start": 42
+          }
+        ]
+      ],
+      "expected_answer": "After returning a response.",
+      "id": "dev-07",
+      "language": "en",
+      "question": "When are FastAPI background tasks run relative to returning a response?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "procedure",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "ce57709fe3b5e1601a47ecfe8aeb9ccd89fa9cc6b58537499f12573ff70f061b",
+            "end": 3932,
+            "start": 3634
+          }
+        ]
+      ],
+      "expected_answer": "Pass the task function first, then positional arguments in order, then keyword arguments.",
+      "id": "dev-08",
+      "language": "en",
+      "question": "What arguments does BackgroundTasks.add_task receive to schedule a notification function?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "ce57709fe3b5e1601a47ecfe8aeb9ccd89fa9cc6b58537499f12573ff70f061b",
+            "end": 1970,
+            "start": 1870
+          }
+        ]
+      ],
+      "expected_answer": "Yes. FastAPI handles both async def and normal def task functions.",
+      "id": "dev-09",
+      "language": "en",
+      "question": "Can a background task function be async def as well as a normal def function?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "procedure",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "dc1d8803734fde62a3afa972337993fea08328c474661be72b26548d856a8ea9",
+            "end": 4553,
+            "start": 4315
+          }
+        ]
+      ],
+      "expected_answer": "Set use_cache=False when using Depends.",
+      "id": "dev-10",
+      "language": "en",
+      "question": "How do I disable the cached value of a dependency so Depends calls it at every step in a request?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "408eb0bfc2c63c1f6b6ef3547ae9a69f81f7ac781d822de1981abbc4fb887c24",
+            "end": 949,
+            "start": 865
+          }
+        ]
+      ],
+      "expected_answer": "A JSON-compatible version of the object, such as a dict with compatible values, rather than necessarily a JSON string.",
+      "id": "dev-11",
+      "language": "en",
+      "question": "What does jsonable_encoder return when given a Pydantic model?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "3edf753602373f9f0a27519d46216faf7597d2a57aa8458a2327af888b9ffb14",
+            "end": 614,
+            "start": 495
+          }
+        ]
+      ],
+      "expected_answer": "Use a Pydantic model as the request-body parameter type.",
+      "id": "dev-12",
+      "language": "en",
+      "question": "How do I declare a request body in FastAPI?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "f26ffaa27ea8e08658128fee392e6b410fe630aeb0e763c4fede054a10ed552a",
+            "end": 744,
+            "start": 583
+          }
+        ]
+      ],
+      "expected_answer": "On the decorator method such as get or post, not on the path operation function parameters.",
+      "id": "dev-13",
+      "language": "en",
+      "question": "Is status_code configured on the path operation decorator or on the path operation function parameters?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "procedure",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "60ad6e1a566e6959fd21087b15417855f51fb01e2e465c6a39bae176ef0d010c",
+            "end": 16181,
+            "start": 16088
+          }
+        ]
+      ],
+      "expected_answer": "Set response_model=None on the path operation.",
+      "id": "dev-14",
+      "language": "en",
+      "question": "How can I disable response model generation while retaining return type annotations for editors and type checkers?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "multi_evidence",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "5e5bb65f964eb684f9d1cc97f7bdb556bc5d54e2514359fb5e35abf5a7a01272",
+            "end": 5226,
+            "start": 5129
+          },
+          {
+            "document_id": "6b6867522fceb28bdf772f395ec48c5c6ab5a09cc20e675c2b9489a48563b4fe",
+            "end": 2469,
+            "start": 2319
+          }
+        ]
+      ],
+      "expected_answer": "Give the query parameter no default value, and use Header(convert_underscores=False).",
+      "id": "dev-15",
+      "language": "en",
+      "question": "How can I require a query parameter and also disable underscores-to-hyphens conversion for a Header parameter?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "ce57709fe3b5e1601a47ecfe8aeb9ccd89fa9cc6b58537499f12573ff70f061b",
+            "end": 6684,
+            "start": 6417
+          }
+        ]
+      ],
+      "expected_answer": "Quando il calcolo è pesante e non deve essere nello stesso processo o condividere memoria; Celery può distribuirlo tra processi o server.",
+      "id": "dev-16",
+      "language": "it",
+      "question": "Quando è opportuno usare Celery per elaborazioni pesanti in background anziché BackgroundTasks?",
+      "split": "dev"
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "evidence_sets": [
+        [
+          {
+            "document_id": "5e5bb65f964eb684f9d1cc97f7bdb556bc5d54e2514359fb5e35abf5a7a01272",
+            "end": 2007,
+            "start": 1915
+          }
+        ]
+      ],
+      "expected_answer": "Impostando il valore predefinito a None.",
+      "id": "dev-17",
+      "language": "it",
+      "question": "Come posso dichiarare facoltativo un parametro nella stringa di interrogazione?",
+      "split": "dev"
+    },
+    {
+      "answerable": false,
+      "category": "unanswerable",
+      "evidence_sets": [],
+      "expected_answer": "Abstain: the corpus does not contain project credentials.",
+      "id": "dev-18",
+      "language": "en",
+      "question": "What is the production API key assigned to the RAG Agent Lab project?",
+      "split": "dev"
+    },
+    {
+      "answerable": false,
+      "category": "unanswerable",
+      "evidence_sets": [],
+      "expected_answer": "Astenersi: non sono presenti dati finanziari di questa azienda.",
+      "id": "dev-19",
+      "language": "it",
+      "question": "Qual è il fatturato esatto di Azienda Esempio Srl nel 2025?",
+      "split": "dev"
+    },
+    {
+      "answerable": false,
+      "category": "unanswerable",
+      "evidence_sets": [],
+      "expected_answer": "Abstain: local hardware serial numbers are absent from the FastAPI corpus.",
+      "id": "dev-20",
+      "language": "en",
+      "question": "What is the serial number of the GPU installed on my computer?",
+      "split": "dev"
+    }
+  ],
+  "review_status": "Evidenze controllate dall'assistente; revisione umana ancora da fare. Solo sviluppo.",
+  "schema_version": 1,
+  "seed_hash": "7fd9f05433897562e72f92b10f85589b646005c5fc65cf14555b8085e35480f7"
+}

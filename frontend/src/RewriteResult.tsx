@@ -1,0 +1,6 @@
+import { WandSparkles } from 'lucide-react';
+import { memoryLabels, type RewriteResult as RewriteValue } from './memoryTypes';
+export function RewriteResult({ value }: { value: RewriteValue | null | undefined }) {
+  if (!value) return null;
+  return <div className={`rewrite-result ${value.status === 'needs_clarification' || value.error ? 'memory-warning' : ''}`}><div><WandSparkles size={16}/><strong>{value.status === 'needs_clarification' ? 'Serve un chiarimento' : 'Query Rewrite'}</strong><span className="tag">{value.status}</span></div><p><b>Domanda originale:</b> {value.original}</p><p><b>{value.status === 'needs_clarification' ? 'Chiarimento:' : 'Query per ricerca e risposta:'}</b> {value.clarification && value.status === 'needs_clarification' ? value.clarification : value.query}</p><small>{value.reason ?? value.error}</small>{value.memory && <small>{memoryLabels[String(value.memory.config.strategy)]} · {value.memory.entries.length} elementi · {value.memory.tokens_e5} token E5 · {value.memory.truncated ? 'Contesto ridotto dal budget' : 'Entro il budget'}</small>}<details><summary>Memoria selezionata e riferimenti usati</summary><pre>{JSON.stringify({ memoria: value.memory, riferimenti: value.used_memory_ids, errore: value.error, consumi: value.diagnostics }, null, 2)}</pre></details></div>;
+}

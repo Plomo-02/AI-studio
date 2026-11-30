@@ -1,0 +1,447 @@
+{
+  "answerable_count": 17,
+  "benchmark_hash": "0f92c03d2f4320c185d02c0091325603b2630016225880ecf9cecaad377e2987",
+  "collection_id": "67f116b326a1f137f318fb93eda8b05f5a6ca6c3c7f4b1f7cbb8528883c207ff",
+  "complete_evidence_rate": 0.7647058823529411,
+  "config": {
+    "context_tokens": 2400,
+    "filters": {},
+    "top_k": 5
+  },
+  "cost": null,
+  "coverage_threshold": 0.8,
+  "evaluation": "retrieval_only",
+  "evidence_recall_at_5": 0.7941176470588235,
+  "generation_quality": null,
+  "index_id": "9a5e4e2368e7bb97f33d3d9884c0df8d6a9b172f7f115e718618bc8b954dfc9c",
+  "llm_calls": 0,
+  "question_count": 20,
+  "retrieval_median_ms": 4.776650050189346,
+  "retrieval_p95_ms": 7.96059996355325,
+  "rows": [
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": false,
+      "evidence_coverage_fractions": [
+        [
+          0.0
+        ]
+      ],
+      "evidence_recall_at_5": 0.0,
+      "language": "en",
+      "question": "How do I make a query parameter optional with a default of None?",
+      "question_id": "dev-01",
+      "retrieval_ms": 4.330200026743114,
+      "retrieved_chunk_ids": [
+        "c8881aed7d80d7624ee2dab543bfbe95a4c234dd0f03460ed5f2ef6db8e92940",
+        "567f51f4e32867d776f4d5ac48e859a6900204a9571fce7b76845311872813ad",
+        "a4f2892c048b40bbef8acf71818a0bc1cecc968ecff6f286585a3f8601b84c44",
+        "8ff5b09f3d9c7c36abaaf5c3eab0f1beb4966221bb40c9a41e2a22894066bf00",
+        "564aa8e74157201d06c989723eec82400b25dbd4c29791fdbeb38ee43f46dbc3"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "How do I declare a required query parameter without a default value?",
+      "question_id": "dev-02",
+      "retrieval_ms": 4.591400036588311,
+      "retrieved_chunk_ids": [
+        "564aa8e74157201d06c989723eec82400b25dbd4c29791fdbeb38ee43f46dbc3",
+        "d2d87f89d89871f2ee337aa187424d09a568856c0fb57db2c87f1bc9f5eb5bf4",
+        "81176db5f86cc64bdf401162be9dce3d02af7c31ef3653f138e4421ab122a2c2",
+        "7bdfc217906b8a33661399a33501c3577003a72869aa79cc8ae3d7bd19b41688",
+        "567f51f4e32867d776f4d5ac48e859a6900204a9571fce7b76845311872813ad"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "What happens when the boolean query parameter short is empty or has the unrecognized value maybe?",
+      "question_id": "dev-03",
+      "retrieval_ms": 4.454200039617717,
+      "retrieved_chunk_ids": [
+        "928f9dc3aadbcea6ab8dcd735b796928d10e56d2603e2495a576ce913e74edf7",
+        "7d5576a3910f7900f34b3cdecc8f3de1126f14fb9e93610df4760dab8b320615",
+        "3f21fec1885f78dd6234b900477d96c52ed901a0f8687b09f41ddff66991483d",
+        "c87792ae995cd11c18e46fb01170dda56a507995511b4188d6a4ba9ec0757f8f",
+        "e4caed019ba9c5ff8280c54aea579c928b2e603093369e07cdb51fa6440e060e"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "procedure",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "Should I raise or return HTTPException in a utility function, and will the path operation continue?",
+      "question_id": "dev-04",
+      "retrieval_ms": 7.96059996355325,
+      "retrieved_chunk_ids": [
+        "df9041cf44913c383892e10d1cd8399251f29b072abcdc2ecd177e2406ef8279",
+        "996087f23b30dd63c50f1e11efd34cd95fa5ab360a19562bdaf35917dee692ac",
+        "ab2f9c1da9372859d0afa2863fa5fa92ffa3ffc90025a9227ca56920d57b13d9",
+        "4e8f6a4dbbdea37a94a2fca14acaa20df742fa79ddf7a26c109d521a8b231764",
+        "2ce601e70fdedcb7d8081b7167c4eb7708dddeae01b148decf6a2759355a0844"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "How can I disable Header automatic conversion of underscores to hyphens?",
+      "question_id": "dev-05",
+      "retrieval_ms": 4.600099986419082,
+      "retrieved_chunk_ids": [
+        "5aaef261c3e26ae349db6f973cdbf365735306784d5756086f9b7704dc15461b",
+        "d0c394a6a440e0f73af45fc88146aa394cf5cf3a1d299abec7cefbbc4f2e18f8",
+        "9d8173b5329e56852e047fa993fb17ca724af05aa5fe0b1a4827dca9fc3af2be",
+        "81176db5f86cc64bdf401162be9dce3d02af7c31ef3653f138e4421ab122a2c2",
+        "0caca41d0d3954ba291f98d6733bbeeb83131d9a358006973efe5975507f8b1e"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "Are HTTP headers case-sensitive when declared as FastAPI parameters?",
+      "question_id": "dev-06",
+      "retrieval_ms": 4.645700100809336,
+      "retrieved_chunk_ids": [
+        "d0c394a6a440e0f73af45fc88146aa394cf5cf3a1d299abec7cefbbc4f2e18f8",
+        "5aaef261c3e26ae349db6f973cdbf365735306784d5756086f9b7704dc15461b",
+        "45c9f6af342a5a509291302add7eb802a547454a0022553a6c2ebf73531f1531",
+        "928f9dc3aadbcea6ab8dcd735b796928d10e56d2603e2495a576ce913e74edf7",
+        "d0d4e359c1fb50a51893f5699751b400cb50bad11fad2f5f70281e5a010e4adb"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "When are FastAPI background tasks run relative to returning a response?",
+      "question_id": "dev-07",
+      "retrieval_ms": 3.758300095796585,
+      "retrieved_chunk_ids": [
+        "377531e38655992c2202727c6c2d7747e0a483a863316bc817ac1fdf75801120",
+        "c5a804984e0268d8a03b959e795a38a1bab913871be20f35bf0709cc0efe6a7d",
+        "f1ccbdeecdb099070b06cd9fdb437596cf373e009655355f651cdf282985ad17",
+        "996087f23b30dd63c50f1e11efd34cd95fa5ab360a19562bdaf35917dee692ac",
+        "9ff926cb40ea42c8235431ba2f7fce8a584e4400b94dbeeac654ccb26b59c3db"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "procedure",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "What arguments does BackgroundTasks.add_task receive to schedule a notification function?",
+      "question_id": "dev-08",
+      "retrieval_ms": 3.1962000066414475,
+      "retrieved_chunk_ids": [
+        "9ff926cb40ea42c8235431ba2f7fce8a584e4400b94dbeeac654ccb26b59c3db",
+        "8195b45ba67f9ca0a36b168361bfee81f09c40ff1dce6f801b557d4aaa3aa5a4",
+        "92e73c82aaa9d06871d72f90f5c8e2b82303ac88b7fa1c9fbeb1a661bd1c21ba",
+        "29919761986c4b198a0c695d2092d9e7c93dd248347268b7a55e311844d05c0c",
+        "c5a804984e0268d8a03b959e795a38a1bab913871be20f35bf0709cc0efe6a7d"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "Can a background task function be async def as well as a normal def function?",
+      "question_id": "dev-09",
+      "retrieval_ms": 2.8747000033035874,
+      "retrieved_chunk_ids": [
+        "92e73c82aaa9d06871d72f90f5c8e2b82303ac88b7fa1c9fbeb1a661bd1c21ba",
+        "9ff926cb40ea42c8235431ba2f7fce8a584e4400b94dbeeac654ccb26b59c3db",
+        "8195b45ba67f9ca0a36b168361bfee81f09c40ff1dce6f801b557d4aaa3aa5a4",
+        "29919761986c4b198a0c695d2092d9e7c93dd248347268b7a55e311844d05c0c",
+        "996087f23b30dd63c50f1e11efd34cd95fa5ab360a19562bdaf35917dee692ac"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "procedure",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "How do I disable the cached value of a dependency so Depends calls it at every step in a request?",
+      "question_id": "dev-10",
+      "retrieval_ms": 5.611300002783537,
+      "retrieved_chunk_ids": [
+        "4b0fc96a780774c8d81f0546763473bb9db7feee073aa321a65ed8720f777007",
+        "9ff926cb40ea42c8235431ba2f7fce8a584e4400b94dbeeac654ccb26b59c3db",
+        "4782fbbccfadc5e51c91b39152041577d01432436c95361ee3b8d6ede3576835",
+        "ad1506ec0ded819e07b8b946122ba064d8aba1f95e40d84cec749d7f98024499",
+        "9539d527df08e8c958b81d309059a281be340049a4db67f61b972dd2c6cd10e7"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "What does jsonable_encoder return when given a Pydantic model?",
+      "question_id": "dev-11",
+      "retrieval_ms": 5.404599942266941,
+      "retrieved_chunk_ids": [
+        "9935605f5196776fef76fa2e66830f1d06bb4234d1d7c58fa90b8e3bf10f4734",
+        "f3c6b92a9247ac95f225db760dbdc4e5d35ed11473868f2772f6472d90847a84",
+        "f59616c9070d68942f460e8d44d2e2e0d05a4ccbf174882993107fadcac95b81",
+        "d8185f90491e050cc9ac9e0b08ef51ca3127792655091a33406aa5c30c6a22b8",
+        "c0df9047a53b0e3303cbd6169ad997a2bfbed9c9b6ae6412901de3c5e5bd4a6b"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "How do I declare a request body in FastAPI?",
+      "question_id": "dev-12",
+      "retrieval_ms": 5.428200005553663,
+      "retrieved_chunk_ids": [
+        "a4f2892c048b40bbef8acf71818a0bc1cecc968ecff6f286585a3f8601b84c44",
+        "8fb39aa6b82df499dc760f535fb1c4c5141e3cab59f1ec8658f0dfe31664d564",
+        "02798657aa0ea8b90e9205dd89225d4ea832395bffea1567265ee979cf34b47b",
+        "81176db5f86cc64bdf401162be9dce3d02af7c31ef3653f138e4421ab122a2c2",
+        "8a974c848f1d27a001d90cf8ebf9a92f2611eed874691009301e20247d2677e9"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": false,
+      "evidence_coverage_fractions": [
+        [
+          0.0
+        ]
+      ],
+      "evidence_recall_at_5": 0.0,
+      "language": "en",
+      "question": "Is status_code configured on the path operation decorator or on the path operation function parameters?",
+      "question_id": "dev-13",
+      "retrieval_ms": 8.077200036495924,
+      "retrieved_chunk_ids": [
+        "4e8f6a4dbbdea37a94a2fca14acaa20df742fa79ddf7a26c109d521a8b231764",
+        "f1d065deffe54222bbd60998af010e0ef746d70abb72e5b36c7e8f0fee8f256c",
+        "a881c24d5f0b0a6e5decd8abbd32db2dfd5cb72c2cd6e87d1cd57a9fbe74aeb1",
+        "e8f3527835e97e2f95147f5cc343b31022f61049bb058e664c551977e834b9ba",
+        "933237c1daaa314edeab184ba9e6490d8aade8f40b045344167f0cb2988bfc25"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "procedure",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "en",
+      "question": "How can I disable response model generation while retaining return type annotations for editors and type checkers?",
+      "question_id": "dev-14",
+      "retrieval_ms": 6.162700010463595,
+      "retrieved_chunk_ids": [
+        "232a58128d2daa3f2a643cb99fe181799e8ebbdae27f28d9ddfd6e86541bc84d",
+        "bdedf0fc5b6bf3703ab8f46f769433eda4ebbf9e85d3881e8325bb145f1abdc0",
+        "9668760b91bf60d197f76fec1e2ea35486efc0f968a337ed2a4c3b5c6697c642",
+        "6d1e7f39f66f6c024c358e732df982f96565600bf19bc2ca56b943ac1c389f75",
+        "9935605f5196776fef76fa2e66830f1d06bb4234d1d7c58fa90b8e3bf10f4734"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "multi_evidence",
+      "complete_evidence": false,
+      "evidence_coverage_fractions": [
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 0.5,
+      "language": "en",
+      "question": "How can I require a query parameter and also disable underscores-to-hyphens conversion for a Header parameter?",
+      "question_id": "dev-15",
+      "retrieval_ms": 5.049299914389849,
+      "retrieved_chunk_ids": [
+        "5aaef261c3e26ae349db6f973cdbf365735306784d5756086f9b7704dc15461b",
+        "d0c394a6a440e0f73af45fc88146aa394cf5cf3a1d299abec7cefbbc4f2e18f8",
+        "81176db5f86cc64bdf401162be9dce3d02af7c31ef3653f138e4421ab122a2c2",
+        "9d8173b5329e56852e047fa993fb17ca724af05aa5fe0b1a4827dca9fc3af2be",
+        "0e947a42e99c8be0dd1e6cdfd6ee0352c2c05a1dd592273bb5acf7db84ccb137"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": true,
+      "evidence_coverage_fractions": [
+        [
+          1.0
+        ]
+      ],
+      "evidence_recall_at_5": 1.0,
+      "language": "it",
+      "question": "Quando è opportuno usare Celery per elaborazioni pesanti in background anziché BackgroundTasks?",
+      "question_id": "dev-16",
+      "retrieval_ms": 4.915200057439506,
+      "retrieved_chunk_ids": [
+        "f1ccbdeecdb099070b06cd9fdb437596cf373e009655355f651cdf282985ad17",
+        "c5a804984e0268d8a03b959e795a38a1bab913871be20f35bf0709cc0efe6a7d",
+        "9b6f1a290a07527ddea253e913e1737128bfe24acb95562daf88c8e223dc64ad",
+        "9ff926cb40ea42c8235431ba2f7fce8a584e4400b94dbeeac654ccb26b59c3db",
+        "8195b45ba67f9ca0a36b168361bfee81f09c40ff1dce6f801b557d4aaa3aa5a4"
+      ]
+    },
+    {
+      "answerable": true,
+      "category": "direct",
+      "complete_evidence": false,
+      "evidence_coverage_fractions": [
+        [
+          0.0
+        ]
+      ],
+      "evidence_recall_at_5": 0.0,
+      "language": "it",
+      "question": "Come posso dichiarare facoltativo un parametro nella stringa di interrogazione?",
+      "question_id": "dev-17",
+      "retrieval_ms": 3.468099981546402,
+      "retrieved_chunk_ids": [
+        "3244b8bea73e6a67c8ea0782f4857b53aedc068a7ab20fc1d665fb201797eb74",
+        "e5c27d01adc47a42c8115e2f811824a63cf31c5c25eaff3d6d61da4673235d6e",
+        "02798657aa0ea8b90e9205dd89225d4ea832395bffea1567265ee979cf34b47b"
+      ]
+    },
+    {
+      "answerable": false,
+      "category": "unanswerable",
+      "complete_evidence": null,
+      "evidence_recall_at_5": null,
+      "language": "en",
+      "question": "What is the production API key assigned to the RAG Agent Lab project?",
+      "question_id": "dev-18",
+      "retrieval_ms": 5.547700100578368,
+      "retrieved_chunk_ids": [
+        "e8158119f1735ab3b05ebfdb50b6ff15976f4fc2afe20c4e73bc1b8b92c4bcc3",
+        "d0c394a6a440e0f73af45fc88146aa394cf5cf3a1d299abec7cefbbc4f2e18f8",
+        "d77d3d45af5a819dae4d03e0c8afa1aa09fd29294457609cef176cebd803ad70",
+        "3ef26f6c9719b13984095813df319ae6464640dfc55b0457901814df17c70ecb",
+        "1a0bb68b3a6734aec03c60a2f18c66fdcada40f90fa5867007cfa17ea539d94d"
+      ]
+    },
+    {
+      "answerable": false,
+      "category": "unanswerable",
+      "complete_evidence": null,
+      "evidence_recall_at_5": null,
+      "language": "it",
+      "question": "Qual è il fatturato esatto di Azienda Esempio Srl nel 2025?",
+      "question_id": "dev-19",
+      "retrieval_ms": 3.0264999950304627,
+      "retrieved_chunk_ids": [
+        "9be190f8e4d13790a178717b0cd04898eba70ac500d962d435dacd70c17315ac",
+        "abdf4d5a54ffedc079870a6f5ed88a31eb9515d59c9bb818439818aa8291075a",
+        "f9a128b75c0529cfa2fafb35c13007cae0067bb5ab353b8ba51844dab92b5fba",
+        "c50cc60f057cd5a6ded86659a0365f8c1c91276dfc73a059141240d334734f5e"
+      ]
+    },
+    {
+      "answerable": false,
+      "category": "unanswerable",
+      "complete_evidence": null,
+      "evidence_recall_at_5": null,
+      "language": "en",
+      "question": "What is the serial number of the GPU installed on my computer?",
+      "question_id": "dev-20",
+      "retrieval_ms": 4.907599999569356,
+      "retrieved_chunk_ids": [
+        "9be190f8e4d13790a178717b0cd04898eba70ac500d962d435dacd70c17315ac",
+        "cf593685302e1fea8b487b1d396b0d84e6e6720a0693e05f1f236d32bc858108",
+        "ec30e04851bbbf08a24e9df1d1f34ac6a8a61bcb043c30edf8b683fe0054da04",
+        "c50cc60f057cd5a6ded86659a0365f8c1c91276dfc73a059141240d334734f5e",
+        "41030f1736073e5b92c32f51051c6882cb1398a466dc774cc1eedd5f5509dfa1"
+      ]
+    }
+  ],
+  "split": "dev"
+}

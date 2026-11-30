@@ -1,0 +1,27 @@
+{
+  "browser": {
+    "draft": "built and reopened",
+    "golden_comparison": "passed",
+    "javascript_errors": [],
+    "job": "94daa29ed01a496d81a31905f1b4bac6",
+    "memory_probe": "isolated",
+    "mobile": "passed",
+    "paid_calls": 0,
+    "reload": "persisted",
+    "status": "passed",
+    "undo": "available"
+  },
+  "browser_uses_test_models": true,
+  "date": "2026-11-07",
+  "final_targeted_probes": {
+    "passed": 3
+  },
+  "full_suite": {
+    "command": "python -m pytest -q",
+    "passed": 365
+  },
+  "query_limits_saved": true,
+  "report_desktop_mobile": "passed",
+  "ruff": "passed",
+  "typescript_vite_build": "passed"
+}

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "license": "CC0-1.0",
+  "seed": "fixed-hand-authored-v1",
+  "documents": 16,
+  "questions": 64,
+  "dev": 32,
+  "test": 32,
+  "human_reviewed": false,
+  "note": "Fatti inventati; split per attributi e domande, con documenti condivisi. Nessun dato privato.",
+  "sha256": {
+    "conversations.json": "feb745e3aa341e446e5a309f7a0a2ca290faea6c5ecb7283491a1a35cac4e49c",
+    "corpus/api.md": "1be48a88ba255eb64c6cd2bc10b8c94b2974a97db7f0545ae6ed29f42f83ffd3",
+    "corpus/architettura.md": "56dac204c45b0d7a8dd744d28a7f4321d5c2e73454dd9409614cd2ac2b41370f",
+    "corpus/archivio-policy-2.8.md": "a6222fbf1436d951905847d3917894e1c54496f4c653c701f64f181678df2421",
+    "corpus/esempio-input-non-affidabile.md": "fb01f8ec037342d3847539fca1f290e66d09415434f7795bacac72b073fcb77f",
+    "corpus/glossario.md": "e9c653857739358fa5b6befb0c8507f89c0f6cd7215c2db70af6fab5a4e9d43e",
+    "corpus/onboarding.md": "503364854c1c6f69a3b0bb5c535b8cb92e5b50e6e89b3a71632bb44cdfc04e99",
+    "corpus/policy-3.2.md": "9299ff4a77b3e65862c34ba49a2666bf92679b7067e5ec05e6a159fca466783f",
+    "corpus/registro-responsabilita.md": "e6283613be6982fa40b6c588cfb5cb15e33b2d3be7dff0172f79567a88c23d65",
+    "corpus/servizi/aster.md": "d8ba6a43117978269acedb20b21a90ad11a70dfa574991069b56066ade864c15",
+    "corpus/servizi/boreal.md": "70762f75fdfababe2b255588e565ea173d09819bb2c2bc39574b97f3d5b84275",
+    "corpus/servizi/cobalto.md": "3dabf819371314947c7a63380892ad85490f4eafa9d99e74cf3d2bcb44b62937",
+    "corpus/servizi/duna.md": "550966d5420e6d644d6b43831897571908c62044ae264e0ade27a07fff951db3",
+    "corpus/servizi/elio.md": "3ea46a6a8f5412d8e4ae77e8448d86c5aa9c2207850cb8a519f4114dcafc461e",
+    "corpus/servizi/faro.md": "a5bb948aa5c8e9720e26bbf45a91c4b93df986e14af66509c18114dbf6a3fdfc",
+    "corpus/servizi/ginestra.md": "208a088478336c7e669dfe778f6ffb95113526edd0c7514783fd9bd319442617",
+    "corpus/servizi/iris.md": "61b9f6b1ef9814681778dd9e8e16eeb3120a99a6f248bd27123abcb1efd10333",
+    "golden.json": "d54450e4386a107ff5f741f616de49e72dea66f07f24ae5cce153846cc21d830",
+    "oracle.json": "624e7dda16d6d0c4a0bfbcb57089392bd079b148d357964517667ea7b5bd0dcf"
+  }
+}

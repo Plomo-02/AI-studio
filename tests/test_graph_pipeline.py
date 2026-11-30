@@ -1,0 +1,339 @@
+import json
+
+import httpx
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from raglab.api import create_app
+from raglab.embeddings import EmbeddingConfig, prepare_vectors, vector_bytes
+from raglab.generation import GenerationError, LLMConfig, OpenRouterGenerator
+from raglab.graph_studio import execution_plan, template_graph
+from raglab.graphs import Edge, Node
+from raglab.metrics import run_metrics
+from raglab.models import Hit, RetrievalConfig
+from raglab.pipeline import Ledger, mmr
+from raglab.pipeline_models import RerankConfig
+from raglab.reranking import OpenRouterReranker
+from raglab.retrieval import retrieve
+from raglab.service import query
+
+
+class TaskModel:
+    def __init__(self, invalid=False):
+        self.calls, self.invalid = [], invalid
+
+    def complete_json(self, system, payload):
+        self.calls.append((system, payload))
+        if self.invalid:
+            content = "not valid json"
+        elif "question" in payload:
+            content = json.dumps({"queries": ["HTTPException error", "BackgroundTasks work"]})
+        else:
+            content = json.dumps(
+                {
+                    "documents": [
+                        {"query_index": row["query_index"], "text": "HyDE-only probe: " + row["query"]}
+                        for row in payload["queries"]
+                    ]
+                }
+            )
+        return content, {
+            "llm_requests_attempted": 1,
+            "cost": 0.0001,
+            "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            "response_model": "test-only/task-model",
+        }
+
+
+class VectorModel:
+    def __init__(self):
+        self.config = EmbeddingConfig(dimensions=2)
+        self.calls = []
+
+    def embed(self, texts):
+        self.calls.append(texts)
+        result = np.array([[1, 0.1] if "HTTPException" in t else [0.1, 1] for t in texts], dtype=np.float32)
+        result /= np.linalg.norm(result, axis=1, keepdims=True)
+        return result, {
+            "requests_attempted": 1,
+            "cost": 0.00001,
+            "usage": {"prompt_tokens": 5, "total_tokens": 5},
+        }
+
+
+def reranker_for_test(payloads, *, invalid=False):
+    def response(request):
+        assert str(request.url) == "https://openrouter.ai/api/v1/rerank"
+        data = json.loads(request.content)
+        payloads.append(data)
+        assert data["provider"] == {"allow_fallbacks": False}
+        rows = [{"index": i, "relevance_score": 1 - i * 0.1} for i in range(data["top_n"])]
+        if invalid:
+            rows[-1]["index"] = rows[0]["index"]
+        return httpx.Response(
+            200,
+            json={
+                "results": rows,
+                "model": "accounts/fireworks/models/qwen3-reranker-8b",
+                "provider": "test-only",
+                "usage": {"total_tokens": 8, "cost": 0.0002},
+            },
+        )
+
+    return OpenRouterReranker(api_key=SecretStr("test-only-secret"), transport=httpx.MockTransport(response))
+
+
+def test_full_graph_executes_real_edges_and_keeps_hyde_out_of_evidence(lab):
+    index, store, counter, config = lab
+    vectors, tasks, payloads = VectorModel(), TaskModel(), []
+    prepare_vectors(index, store, vectors)
+    vectors.calls.clear()
+    original = "How do I handle errors and background tasks?"
+
+    def generate(request):
+        payload = json.loads(request.content)
+        user = json.loads(payload["messages"][1]["content"])
+        assert user["domanda"] == original
+        assert "HyDE-only probe" not in user["FONTI"]
+        return httpx.Response(
+            200,
+            json={
+                "model": "test-only/answer",
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {"answer": "Use HTTPException.", "abstained": False, "citations": ["S1"]}
+                            )
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14, "cost": 0.0003},
+            },
+        )
+
+    generator = OpenRouterGenerator(LLMConfig(api_key=SecretStr("test-only")), httpx.MockTransport(generate))
+    graph = template_graph(index.chunk_config, "advanced")
+    result = query(
+        original,
+        index,
+        store,
+        counter,
+        config,
+        graph=graph,
+        generate=True,
+        generator=generator,
+        embedder=vectors,
+        task_generator=tasks,
+        reranker=reranker_for_test(payloads),
+    )
+    assert result["status"] == "completed", result.get("error")
+    assert [event["node_id"] for event in result["trace"]] == graph.validate_graph()
+    assert len(tasks.calls) == 2 and len(vectors.calls) == 3 and len(payloads) == 1
+    assert all(
+        "HyDE-only probe" in texts[0] and not texts[0].startswith("Instruct:") for texts in vectors.calls
+    )
+    assert all("HyDE-only probe" not in text for text in payloads[0]["documents"])
+    assert result["retrieval"]["score_type"] == "mmr"
+    assert result["pipeline"]["requests_attempted"] == 7
+    assert result["pipeline"]["cost_reported_usd"] == pytest.approx(0.00073)
+    assert run_metrics(result, index)["query_cost_usd"] == pytest.approx(0.00073)
+    assert run_metrics(result, index)["api_total_tokens"] == 77
+    assert store.load_run(result["run_id"])["graph"] == graph.model_dump(mode="json")
+    assert "test-only-secret" not in json.dumps(result)
+
+
+def test_mmr_selects_diverse_chunks_and_preserves_order_for_lambda_one(lab):
+    index, store, _, _ = lab
+    chunks = index.chunks[:3]
+    assert len(chunks) == 3
+    index = index.model_copy(update={"chunks": chunks})
+    config = EmbeddingConfig(dimensions=2)
+    matrix = np.array([[1, 0], [1, 0], [0, 1]], dtype=np.float32)
+    descriptor = {
+        "id": "test-only-vector-index",
+        "chunk_ids": [c.id for c in chunks],
+        "vectors_artifact": store.put_bytes(vector_bytes(matrix)),
+    }
+    store.save_vector_index(index.id, config.semantic_hash(), descriptor)
+    hits = [Hit(chunk=c, score=score) for c, score in zip(chunks, [1, 0.99, 0.85], strict=True)]
+    diverse, diagnostics = mmr(hits, index, store, {"top_k": 2, "lambda_mult": 0.5}, config)
+    assert [h.chunk.id for h in diverse] == [chunks[0].id, chunks[2].id]
+    assert diagnostics["relevance_normalization"] == "candidate-min-max"
+    similar, _ = mmr(hits, index, store, {"top_k": 2, "lambda_mult": 1}, config)
+    assert [h.chunk.id for h in similar] == [chunks[0].id, chunks[1].id]
+
+
+def test_swapping_rerank_and_mmr_changes_candidates_received_by_reranker(lab):
+    index, store, counter, config = lab
+    vectors, payloads = VectorModel(), []
+    prepare_vectors(index, store, vectors)
+    graph = template_graph(index.chunk_config, "diverse")
+    nodes = tuple(
+        n.model_copy(update={"parameters": {"top_k": 2}}) if n.type == "mmr" else n for n in graph.nodes
+    )
+    nodes += (Node(id="rerank", type="rerank", parameters={"top_k": 3}),)
+    for first, second in [("rerank", "mmr"), ("mmr", "rerank")]:
+        edges = tuple(e for e in graph.edges if e.source_port != "evidence") + (
+            Edge(source="retrieve", source_port="evidence", target=first, target_port="evidence"),
+            Edge(source=first, source_port="evidence", target=second, target_port="evidence"),
+            Edge(source=second, source_port="evidence", target="context", target_port="evidence"),
+            Edge(source="query", source_port="query", target="rerank", target_port="query"),
+        )
+        changed = graph.model_copy(update={"nodes": nodes, "edges": edges})
+        result = query(
+            "HTTPException background",
+            index,
+            store,
+            counter,
+            config,
+            graph=changed,
+            embedder=vectors,
+            reranker=reranker_for_test(payloads),
+        )
+        assert result["status"] == "retrieval_only", result.get("error")
+        types = [e["node_type"] for e in result["trace"]]
+        assert types.index(first) < types.index(second)
+    assert len(payloads[0]["documents"]) > len(payloads[1]["documents"])
+    assert len(payloads[1]["documents"]) == 2
+
+
+def test_budget_and_missing_vectors_block_before_paid_calls(lab):
+    index, store, counter, config = lab
+    tasks, vectors, payloads = TaskModel(), VectorModel(), []
+    graph = template_graph(index.chunk_config, "advanced")
+    result = query(
+        "errors", index, store, counter, config, graph=graph, task_generator=tasks, embedder=vectors
+    )
+    assert result["status"] == "blocked_configuration" and not tasks.calls and not vectors.calls
+    prepare_vectors(index, store, vectors)
+    vectors.calls.clear()
+    result = query(
+        "errors",
+        index,
+        store,
+        counter,
+        config,
+        graph=graph,
+        task_generator=tasks,
+        embedder=vectors,
+        max_api_calls=1,
+    )
+    assert result["status"] == "blocked_configuration" and not tasks.calls
+    assert not result["trace"] and result["pipeline"]["requests_attempted"] == 0
+    result = query(
+        "errors",
+        index,
+        store,
+        counter,
+        config,
+        graph=graph,
+        task_generator=tasks,
+        embedder=vectors,
+        max_estimated_tokens=1,
+    )
+    assert result["status"] == "blocked_configuration" and not tasks.calls and not payloads
+
+
+def test_invalid_model_output_keeps_cost_and_marks_failed_node(lab):
+    index, store, counter, config = lab
+    vectors, tasks = VectorModel(), TaskModel(invalid=True)
+    prepare_vectors(index, store, vectors)
+    graph = template_graph(index.chunk_config, "advanced")
+    result = query(
+        "errors", index, store, counter, config, graph=graph, task_generator=tasks, embedder=vectors
+    )
+    assert result["status"] == "failed"
+    assert result["trace"][-1]["node_type"] == "multi_query" and result["trace"][-1]["status"] == "failed"
+    assert result["pipeline"]["cost_reported_usd"] == 0.0001
+    assert run_metrics(result, index)["query_cost_usd"] == 0.0001
+    assert not result["retrieved"] and result["answer"] is None
+
+
+def test_reranker_validates_duplicate_indices_and_keeps_reported_cost(lab):
+    index, _, _, _ = lab
+    hits = [Hit(chunk=c, score=1) for c in index.chunks[:2]]
+    with pytest.raises(GenerationError) as error:
+        reranker_for_test([], invalid=True).rank("question", hits, RerankConfig())
+    assert error.value.diagnostics["cost"] == 0.0002
+
+
+def test_graph_rejects_wrong_query_order_and_hyde_with_bm25(lab):
+    index, store, _, _ = lab
+    graph = template_graph(index.chunk_config, "advanced")
+    nodes = tuple(
+        n.model_copy(update={"parameters": {"mode": "bm25"}}) if n.type == "retrieve" else n
+        for n in graph.nodes
+    )
+    with pytest.raises(ValueError, match="HyDE"):
+        graph.model_copy(update={"nodes": nodes}).validate_graph()
+    edges = tuple(
+        e
+        for e in graph.edges
+        if not (e.target_port == "query" and e.target in {"multi_query", "hyde", "retrieve"})
+    ) + (
+        Edge(source="query", source_port="query", target="hyde", target_port="query"),
+        Edge(source="hyde", source_port="query", target="multi_query", target_port="query"),
+        Edge(source="multi_query", source_port="query", target="retrieve", target_port="query"),
+    )
+    with pytest.raises(ValueError, match="precedere"):
+        graph.model_copy(update={"edges": edges}).validate_graph()
+    assert not execution_plan(graph, index, store, EmbeddingConfig(), generate=True)["can_run"]
+
+
+def test_new_retrieval_settings_filter_scores_sections_and_document_counts(lab):
+    index, store, _, _ = lab
+    base = RetrievalConfig(top_k=20, max_per_document=1)
+    hits, _ = retrieve(index, store, "HTTPException background tasks", base)
+    assert len(hits) == len({h.chunk.source.document_id for h in hits}) == 2
+    empty, _ = retrieve(index, store, "HTTPException", base.model_copy(update={"min_score": 10000}))
+    assert empty == []
+    section, _ = retrieve(
+        index, store, "HTTPException background tasks", base.model_copy(update={"section_contains": "errors"})
+    )
+    assert section and all("errors" in h.chunk.section.casefold() for h in section)
+
+
+def test_graph_api_saves_validates_executes_and_inspects_node_snapshots(web_lab):
+    index, store, counter, questions, _ = web_lab
+    client = TestClient(create_app(store.root, counter=counter, questions_path=questions))
+    catalog = client.get("/api/graphs/catalog").json()["nodes"]
+    assert {"retrieve", "self_rag", "react_agent", "decision", "complexity_router", "agent_loop"} <= {
+        node["type"] for node in catalog
+    }
+    graph = client.get("/api/graphs/template/baseline").json()
+    plan = client.post("/api/graphs/validate", json={"graph": graph, "generate": False}).json()
+    assert plan["can_run"] and plan["max_api_calls_estimate"] == 0
+    graph["layout"] = {"query": {"x": 10, "y": 20}}
+    moved = client.post("/api/graphs/validate", json={"graph": graph, "generate": False}).json()
+    assert moved["graph_hash"] == plan["graph_hash"]
+    saved = client.post("/api/graphs", json={"name": "Test pipeline", "graph": graph}).json()
+    assert client.get(f"/api/graphs/{saved['id']}").json()["graph"] == graph
+    assert len(client.get("/api/graphs").json()) == 1
+    result = client.post(
+        "/api/query", json={"question": "HTTPException", "generate": False, "graph": graph}
+    ).json()
+    assert result["status"] == "retrieval_only"
+    assert result["graph"] == graph and result["graph_hash"] == plan["graph_hash"]
+    artifacts = client.get(f"/api/runs/{result['run_id']}/nodes/retrieve").json()
+    assert artifacts["input"]["query"]["original"] == "HTTPException"
+    assert artifacts["output"]["evidence"] and artifacts["calls"] == []
+    assert client.get(f"/api/runs/{result['run_id']}/nodes/missing").status_code == 404
+    assert "test-only-api-secret" not in json.dumps(artifacts)
+
+
+def test_runtime_ledger_does_not_retry_or_claim_unknown_cost(lab):
+    _, store, _, _ = lab
+    ledger = Ledger(store, "test-only-ledger", max_calls=1)
+    ledger.begin("rerank")
+    with pytest.raises(GenerationError):
+        ledger.call(
+            "rerank",
+            10,
+            lambda: (_ for _ in ()).throw(GenerationError("HTTP error", {"requests_attempted": 1})),
+        )
+    assert ledger.summary()["requests_attempted"] == 1
+    assert ledger.summary()["cost_reported_usd"] is None

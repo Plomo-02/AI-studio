@@ -1,0 +1,267 @@
+{
+  "kind": "single-development-question-smoke-test",
+  "question_id": "dev-17",
+  "question": "Come posso dichiarare facoltativo un parametro nella stringa di interrogazione?",
+  "notes": "Una domanda di sviluppo, non confronto aggregato. Solo hybrid include generazione.",
+  "runs": [
+    {
+      "run_id": "1e526dd53e7d4306b3c2c4eb1ea5a0d0",
+      "status": "retrieval_only",
+      "metrics": {
+        "abstained": null,
+        "citation_count": 0,
+        "citation_validity": null,
+        "completion_tokens": null,
+        "context_chunks": 3,
+        "context_ms": 23.356399964541197,
+        "context_tokens_e5": 1186,
+        "cost_usd": null,
+        "embedding_cache_hit": null,
+        "embedding_cost_usd": 0.0,
+        "embedding_ms": null,
+        "embedding_tokens": null,
+        "generation_ms": 0.25450007524341345,
+        "prompt_tokens": null,
+        "quality": {
+          "available": true,
+          "complete_evidence": false,
+          "evidence_coverage_fractions": [
+            [
+              0.0
+            ]
+          ],
+          "evidence_recall_at_5": 0.0,
+          "k": 5,
+          "mrr_at_k": 0.0,
+          "ndcg_at_k": 0.0,
+          "precision_at_k": 0.0,
+          "reason": null
+        },
+        "query_cost_usd": 0.0,
+        "reasoning_tokens": null,
+        "retrieval_ms": 43.997400091029704,
+        "retrieved_chunks": 3,
+        "retrieved_documents": 2,
+        "total_ms": 171.4548000600189,
+        "total_tokens": null
+      },
+      "retrieval": {
+        "configuration": {
+          "mode": "bm25",
+          "top_k": 5,
+          "context_tokens": 2400,
+          "filters": {},
+          "candidate_k": 20,
+          "rrf_k": 60
+        },
+        "mode": "bm25",
+        "score_type": "bm25"
+      }
+    },
+    {
+      "run_id": "c922a7517fbe4d6d8c6a8c388f840013",
+      "status": "retrieval_only",
+      "metrics": {
+        "abstained": null,
+        "citation_count": 0,
+        "citation_validity": null,
+        "completion_tokens": null,
+        "context_chunks": 5,
+        "context_ms": 19.50250007212162,
+        "context_tokens_e5": 1971,
+        "cost_usd": null,
+        "embedding_cache_hit": false,
+        "embedding_cost_usd": 3.8e-07,
+        "embedding_ms": 6567.862599971704,
+        "embedding_tokens": 38,
+        "generation_ms": 0.17899996601045132,
+        "prompt_tokens": null,
+        "quality": {
+          "available": true,
+          "complete_evidence": true,
+          "evidence_coverage_fractions": [
+            [
+              1.0
+            ]
+          ],
+          "evidence_recall_at_5": 1.0,
+          "k": 5,
+          "mrr_at_k": 0.2,
+          "ndcg_at_k": 0.38685280723454163,
+          "precision_at_k": 0.2,
+          "reason": null
+        },
+        "query_cost_usd": 3.8e-07,
+        "reasoning_tokens": null,
+        "retrieval_ms": 6652.22199994605,
+        "retrieved_chunks": 5,
+        "retrieved_documents": 2,
+        "total_ms": 6749.30799996946,
+        "total_tokens": null
+      },
+      "retrieval": {
+        "configuration": {
+          "mode": "dense",
+          "top_k": 5,
+          "context_tokens": 2400,
+          "filters": {},
+          "candidate_k": 20,
+          "rrf_k": 60
+        },
+        "mode": "dense",
+        "score_type": "cosine",
+        "vector_index_id": "3f62b151ae7bfa9de093b4e202e3d8381fe58bcf3540053a5af1b0d12d982f8a",
+        "embedding_config": {
+          "model": "qwen/qwen3-embedding-8b",
+          "provider": "deepinfra/us",
+          "dimensions": 4096,
+          "cache_revision": "qwen3-retrieval-v1",
+          "max_input_bytes": 32000,
+          "max_batch_bytes": 24000,
+          "batch_size": 16,
+          "max_index_calls": 50,
+          "max_index_token_estimate": 500000,
+          "price_per_million_snapshot": 0.01,
+          "price_date": "2026-10-29"
+        },
+        "embedding": {
+          "gateway": "openrouter",
+          "model": "qwen/qwen3-embedding-8b",
+          "provider_requested": "deepinfra/us",
+          "requests_attempted": 1,
+          "input_token_upper_bound_estimate": 179,
+          "usage": {
+            "prompt_tokens": 38,
+            "total_tokens": 38,
+            "cost": 3.8e-07,
+            "is_byok": false,
+            "cost_details": {
+              "upstream_inference_cost": 3.8e-07,
+              "upstream_inference_prompt_cost": 3.8e-07,
+              "upstream_inference_completions_cost": 0
+            }
+          },
+          "cost": 3.8e-07,
+          "cache_hit": false,
+          "provider_id": "gen-emb-1793279353-U3YHG67Fl9Z7x0iYPkxM",
+          "response_model": "Qwen/Qwen3-Embedding-8B",
+          "upstream_provider": "DeepInfra",
+          "cost_currency": "USD",
+          "cost_source": "openrouter_usage",
+          "cost_note": "Riportato da OpenRouter",
+          "duration_ms": 6567.862599971704,
+          "cost_estimate_usd": 3.8e-07,
+          "cache_key": "88fca4048adf5da8242fef2a319aa1a6d775651c775563e14d1e87e277f3366b"
+        }
+      }
+    },
+    {
+      "run_id": "ee37c4b2f07f490994701271eb7c2f41",
+      "status": "completed",
+      "metrics": {
+        "abstained": false,
+        "citation_count": 1,
+        "citation_validity": 1.0,
+        "completion_tokens": 56,
+        "context_chunks": 5,
+        "context_ms": 17.896799952723086,
+        "context_tokens_e5": 1962,
+        "cost_usd": 6.812e-05,
+        "embedding_cache_hit": true,
+        "embedding_cost_usd": 0.0,
+        "embedding_ms": null,
+        "embedding_tokens": null,
+        "generation_ms": 1412.1641999809071,
+        "prompt_tokens": 2028,
+        "quality": {
+          "available": true,
+          "complete_evidence": false,
+          "evidence_coverage_fractions": [
+            [
+              0.0
+            ]
+          ],
+          "evidence_recall_at_5": 0.0,
+          "k": 5,
+          "mrr_at_k": 0.0,
+          "ndcg_at_k": 0.0,
+          "precision_at_k": 0.0,
+          "reason": null
+        },
+        "query_cost_usd": 6.812e-05,
+        "reasoning_tokens": 0,
+        "retrieval_ms": 97.51390002202243,
+        "retrieved_chunks": 5,
+        "retrieved_documents": 3,
+        "total_ms": 1613.600599928759,
+        "total_tokens": 2084
+      },
+      "retrieval": {
+        "configuration": {
+          "mode": "hybrid",
+          "top_k": 5,
+          "context_tokens": 2400,
+          "filters": {},
+          "candidate_k": 20,
+          "rrf_k": 60
+        },
+        "mode": "hybrid",
+        "score_type": "rrf",
+        "vector_index_id": "3f62b151ae7bfa9de093b4e202e3d8381fe58bcf3540053a5af1b0d12d982f8a",
+        "embedding_config": {
+          "model": "qwen/qwen3-embedding-8b",
+          "provider": "deepinfra/us",
+          "dimensions": 4096,
+          "cache_revision": "qwen3-retrieval-v1",
+          "max_input_bytes": 32000,
+          "max_batch_bytes": 24000,
+          "batch_size": 16,
+          "max_index_calls": 50,
+          "max_index_token_estimate": 500000,
+          "price_per_million_snapshot": 0.01,
+          "price_date": "2026-10-29"
+        },
+        "candidate_k": 20,
+        "rrf_k": 60,
+        "lexical_candidates": 3,
+        "semantic_candidates": 20,
+        "embedding": {
+          "cache_hit": true,
+          "requests_attempted": 0,
+          "cost": 0.0,
+          "model": "qwen/qwen3-embedding-8b",
+          "usage": null,
+          "cache_key": "88fca4048adf5da8242fef2a319aa1a6d775651c775563e14d1e87e277f3366b",
+          "cached_response": {
+            "cache_hit": false,
+            "cost": 3.8e-07,
+            "cost_currency": "USD",
+            "cost_estimate_usd": 3.8e-07,
+            "cost_note": "Riportato da OpenRouter",
+            "cost_source": "openrouter_usage",
+            "duration_ms": 6567.862599971704,
+            "gateway": "openrouter",
+            "input_token_upper_bound_estimate": 179,
+            "model": "qwen/qwen3-embedding-8b",
+            "provider_id": "gen-emb-1793279353-U3YHG67Fl9Z7x0iYPkxM",
+            "provider_requested": "deepinfra/us",
+            "requests_attempted": 1,
+            "response_model": "Qwen/Qwen3-Embedding-8B",
+            "upstream_provider": "DeepInfra",
+            "usage": {
+              "cost": 3.8e-07,
+              "cost_details": {
+                "upstream_inference_completions_cost": 0,
+                "upstream_inference_cost": 3.8e-07,
+                "upstream_inference_prompt_cost": 3.8e-07
+              },
+              "is_byok": false,
+              "prompt_tokens": 38,
+              "total_tokens": 38
+            }
+          }
+        }
+      }
+    }
+  ]
+}

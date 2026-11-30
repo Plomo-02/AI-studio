@@ -1,0 +1,8 @@
+{
+  "cancelled_without_calls": true,
+  "foreign_export_hidden": true,
+  "foreign_job_hidden": true,
+  "invalid_goal_rejected": true,
+  "unfinished_build_rejected": true,
+  "unknown_index_rejected": true
+}

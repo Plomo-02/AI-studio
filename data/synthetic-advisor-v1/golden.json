@@ -1,0 +1,977 @@
+{
+  "name": "Novera sintetico v1 — 64 domande",
+  "questions": [
+    {
+      "id": "aster-timeout",
+      "split": "dev",
+      "category": "direct",
+      "question": "Qual è il timeout di Aster, in secondi?",
+      "expected_answer": "Il timeout di Aster è 17 secondi.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/aster.md",
+          "quote": "Il timeout di Aster è 17 secondi."
+        }
+      ]
+    },
+    {
+      "id": "aster-retry",
+      "split": "dev",
+      "category": "configuration",
+      "question": "Quanti retry oltre al primo invio sono consentiti per Aster?",
+      "expected_answer": "Aster ammette al massimo 2 tentativi di retry dopo il primo invio.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/aster.md",
+          "quote": "Aster ammette al massimo 2 tentativi di retry dopo il primo invio."
+        }
+      ]
+    },
+    {
+      "id": "aster-error",
+      "split": "dev",
+      "category": "procedure",
+      "question": "Come si gestisce l'errore NV-01-Q di Aster?",
+      "expected_answer": "Per l'errore NV-01-Q di Aster, sospendere il consumer e svuotare solo la coda di quarantena.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/aster.md",
+          "quote": "Per l'errore NV-01-Q di Aster, sospendere il consumer e svuotare solo la coda di quarantena."
+        }
+      ]
+    },
+    {
+      "id": "aster-batch",
+      "split": "test",
+      "category": "table",
+      "question": "Quanti record può contenere un batch di Aster?",
+      "expected_answer": "Il batch massimo di Aster contiene 41 record.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/aster.md",
+          "quote": "Il batch massimo di Aster contiene 41 record."
+        }
+      ]
+    },
+    {
+      "id": "aster-retention",
+      "split": "test",
+      "category": "direct",
+      "question": "Per quanti minuti conserva la coda i dati di Aster?",
+      "expected_answer": "La retention della coda di Aster è 53 minuti.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/aster.md",
+          "quote": "La retention della coda di Aster è 53 minuti."
+        }
+      ]
+    },
+    {
+      "id": "aster-owner",
+      "split": "test",
+      "category": "lookup",
+      "question": "Quale team è responsabile del servizio Aster?",
+      "expected_answer": "Il team responsabile di Aster è Orione.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Aster è Orione."
+        }
+      ]
+    },
+    {
+      "id": "aster-dependency-owner",
+      "split": "dev",
+      "category": "multi_hop",
+      "question": "Da quale servizio dipende direttamente Aster e quale team gestisce quella dipendenza?",
+      "expected_answer": "Aster dipende da Boreal, gestito dal team Lince.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/aster.md",
+          "quote": "Il servizio Aster dipende direttamente dal servizio Boreal."
+        },
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Boreal è Lince."
+        }
+      ]
+    },
+    {
+      "id": "boreal-timeout",
+      "split": "dev",
+      "category": "direct",
+      "question": "Qual è il timeout di Boreal, in secondi?",
+      "expected_answer": "Il timeout di Boreal è 29 secondi.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/boreal.md",
+          "quote": "Il timeout di Boreal è 29 secondi."
+        }
+      ]
+    },
+    {
+      "id": "boreal-retry",
+      "split": "dev",
+      "category": "configuration",
+      "question": "Quanti retry oltre al primo invio sono consentiti per Boreal?",
+      "expected_answer": "Boreal ammette al massimo 4 tentativi di retry dopo il primo invio.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/boreal.md",
+          "quote": "Boreal ammette al massimo 4 tentativi di retry dopo il primo invio."
+        }
+      ]
+    },
+    {
+      "id": "boreal-error",
+      "split": "dev",
+      "category": "procedure",
+      "question": "Come si gestisce l'errore NV-02-Q di Boreal?",
+      "expected_answer": "Per l'errore NV-02-Q di Boreal, sospendere il consumer e svuotare solo la coda di quarantena.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/boreal.md",
+          "quote": "Per l'errore NV-02-Q di Boreal, sospendere il consumer e svuotare solo la coda di quarantena."
+        }
+      ]
+    },
+    {
+      "id": "boreal-batch",
+      "split": "test",
+      "category": "table",
+      "question": "Quanti record può contenere un batch di Boreal?",
+      "expected_answer": "Il batch massimo di Boreal contiene 67 record.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/boreal.md",
+          "quote": "Il batch massimo di Boreal contiene 67 record."
+        }
+      ]
+    },
+    {
+      "id": "boreal-retention",
+      "split": "test",
+      "category": "direct",
+      "question": "Per quanti minuti conserva la coda i dati di Boreal?",
+      "expected_answer": "La retention della coda di Boreal è 71 minuti.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/boreal.md",
+          "quote": "La retention della coda di Boreal è 71 minuti."
+        }
+      ]
+    },
+    {
+      "id": "boreal-owner",
+      "split": "test",
+      "category": "lookup",
+      "question": "Quale team è responsabile del servizio Boreal?",
+      "expected_answer": "Il team responsabile di Boreal è Lince.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Boreal è Lince."
+        }
+      ]
+    },
+    {
+      "id": "boreal-dependency-owner",
+      "split": "dev",
+      "category": "multi_hop",
+      "question": "Da quale servizio dipende direttamente Boreal e quale team gestisce quella dipendenza?",
+      "expected_answer": "Boreal dipende da Cobalto, gestito dal team Vela.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/boreal.md",
+          "quote": "Il servizio Boreal dipende direttamente dal servizio Cobalto."
+        },
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Cobalto è Vela."
+        }
+      ]
+    },
+    {
+      "id": "cobalto-timeout",
+      "split": "dev",
+      "category": "direct",
+      "question": "Qual è il timeout di Cobalto, in secondi?",
+      "expected_answer": "Il timeout di Cobalto è 43 secondi.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/cobalto.md",
+          "quote": "Il timeout di Cobalto è 43 secondi."
+        }
+      ]
+    },
+    {
+      "id": "cobalto-retry",
+      "split": "dev",
+      "category": "configuration",
+      "question": "Quanti retry oltre al primo invio sono consentiti per Cobalto?",
+      "expected_answer": "Cobalto ammette al massimo 3 tentativi di retry dopo il primo invio.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/cobalto.md",
+          "quote": "Cobalto ammette al massimo 3 tentativi di retry dopo il primo invio."
+        }
+      ]
+    },
+    {
+      "id": "cobalto-error",
+      "split": "dev",
+      "category": "procedure",
+      "question": "Come si gestisce l'errore NV-03-Q di Cobalto?",
+      "expected_answer": "Per l'errore NV-03-Q di Cobalto, sospendere il consumer e svuotare solo la coda di quarantena.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/cobalto.md",
+          "quote": "Per l'errore NV-03-Q di Cobalto, sospendere il consumer e svuotare solo la coda di quarantena."
+        }
+      ]
+    },
+    {
+      "id": "cobalto-batch",
+      "split": "test",
+      "category": "table",
+      "question": "Quanti record può contenere un batch di Cobalto?",
+      "expected_answer": "Il batch massimo di Cobalto contiene 89 record.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/cobalto.md",
+          "quote": "Il batch massimo di Cobalto contiene 89 record."
+        }
+      ]
+    },
+    {
+      "id": "cobalto-retention",
+      "split": "test",
+      "category": "direct",
+      "question": "Per quanti minuti conserva la coda i dati di Cobalto?",
+      "expected_answer": "La retention della coda di Cobalto è 97 minuti.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/cobalto.md",
+          "quote": "La retention della coda di Cobalto è 97 minuti."
+        }
+      ]
+    },
+    {
+      "id": "cobalto-owner",
+      "split": "test",
+      "category": "lookup",
+      "question": "Quale team è responsabile del servizio Cobalto?",
+      "expected_answer": "Il team responsabile di Cobalto è Vela.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Cobalto è Vela."
+        }
+      ]
+    },
+    {
+      "id": "cobalto-dependency-owner",
+      "split": "dev",
+      "category": "multi_hop",
+      "question": "Da quale servizio dipende direttamente Cobalto e quale team gestisce quella dipendenza?",
+      "expected_answer": "Cobalto dipende da Duna, gestito dal team Cigno.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/cobalto.md",
+          "quote": "Il servizio Cobalto dipende direttamente dal servizio Duna."
+        },
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Duna è Cigno."
+        }
+      ]
+    },
+    {
+      "id": "duna-timeout",
+      "split": "dev",
+      "category": "direct",
+      "question": "Qual è il timeout di Duna, in secondi?",
+      "expected_answer": "Il timeout di Duna è 61 secondi.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/duna.md",
+          "quote": "Il timeout di Duna è 61 secondi."
+        }
+      ]
+    },
+    {
+      "id": "duna-retry",
+      "split": "dev",
+      "category": "configuration",
+      "question": "Quanti retry oltre al primo invio sono consentiti per Duna?",
+      "expected_answer": "Duna ammette al massimo 5 tentativi di retry dopo il primo invio.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/duna.md",
+          "quote": "Duna ammette al massimo 5 tentativi di retry dopo il primo invio."
+        }
+      ]
+    },
+    {
+      "id": "duna-error",
+      "split": "dev",
+      "category": "procedure",
+      "question": "Come si gestisce l'errore NV-04-Q di Duna?",
+      "expected_answer": "Per l'errore NV-04-Q di Duna, sospendere il consumer e svuotare solo la coda di quarantena.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/duna.md",
+          "quote": "Per l'errore NV-04-Q di Duna, sospendere il consumer e svuotare solo la coda di quarantena."
+        }
+      ]
+    },
+    {
+      "id": "duna-batch",
+      "split": "test",
+      "category": "table",
+      "question": "Quanti record può contenere un batch di Duna?",
+      "expected_answer": "Il batch massimo di Duna contiene 113 record.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/duna.md",
+          "quote": "Il batch massimo di Duna contiene 113 record."
+        }
+      ]
+    },
+    {
+      "id": "duna-retention",
+      "split": "test",
+      "category": "direct",
+      "question": "Per quanti minuti conserva la coda i dati di Duna?",
+      "expected_answer": "La retention della coda di Duna è 127 minuti.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/duna.md",
+          "quote": "La retention della coda di Duna è 127 minuti."
+        }
+      ]
+    },
+    {
+      "id": "duna-owner",
+      "split": "test",
+      "category": "lookup",
+      "question": "Quale team è responsabile del servizio Duna?",
+      "expected_answer": "Il team responsabile di Duna è Cigno.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Duna è Cigno."
+        }
+      ]
+    },
+    {
+      "id": "duna-dependency-owner",
+      "split": "dev",
+      "category": "multi_hop",
+      "question": "Da quale servizio dipende direttamente Duna e quale team gestisce quella dipendenza?",
+      "expected_answer": "Duna dipende da Elio, gestito dal team Lira.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/duna.md",
+          "quote": "Il servizio Duna dipende direttamente dal servizio Elio."
+        },
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Elio è Lira."
+        }
+      ]
+    },
+    {
+      "id": "elio-timeout",
+      "split": "dev",
+      "category": "direct",
+      "question": "Qual è il timeout di Elio, in secondi?",
+      "expected_answer": "Il timeout di Elio è 73 secondi.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/elio.md",
+          "quote": "Il timeout di Elio è 73 secondi."
+        }
+      ]
+    },
+    {
+      "id": "elio-retry",
+      "split": "dev",
+      "category": "configuration",
+      "question": "Quanti retry oltre al primo invio sono consentiti per Elio?",
+      "expected_answer": "Elio ammette al massimo 1 tentativi di retry dopo il primo invio.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/elio.md",
+          "quote": "Elio ammette al massimo 1 tentativi di retry dopo il primo invio."
+        }
+      ]
+    },
+    {
+      "id": "elio-error",
+      "split": "dev",
+      "category": "procedure",
+      "question": "Come si gestisce l'errore NV-05-Q di Elio?",
+      "expected_answer": "Per l'errore NV-05-Q di Elio, sospendere il consumer e svuotare solo la coda di quarantena.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/elio.md",
+          "quote": "Per l'errore NV-05-Q di Elio, sospendere il consumer e svuotare solo la coda di quarantena."
+        }
+      ]
+    },
+    {
+      "id": "elio-batch",
+      "split": "test",
+      "category": "table",
+      "question": "Quanti record può contenere un batch di Elio?",
+      "expected_answer": "Il batch massimo di Elio contiene 139 record.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/elio.md",
+          "quote": "Il batch massimo di Elio contiene 139 record."
+        }
+      ]
+    },
+    {
+      "id": "elio-retention",
+      "split": "test",
+      "category": "direct",
+      "question": "Per quanti minuti conserva la coda i dati di Elio?",
+      "expected_answer": "La retention della coda di Elio è 149 minuti.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/elio.md",
+          "quote": "La retention della coda di Elio è 149 minuti."
+        }
+      ]
+    },
+    {
+      "id": "elio-owner",
+      "split": "test",
+      "category": "lookup",
+      "question": "Quale team è responsabile del servizio Elio?",
+      "expected_answer": "Il team responsabile di Elio è Lira.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Elio è Lira."
+        }
+      ]
+    },
+    {
+      "id": "elio-dependency-owner",
+      "split": "test",
+      "category": "multi_hop",
+      "question": "Da quale servizio dipende direttamente Elio e quale team gestisce quella dipendenza?",
+      "expected_answer": "Elio dipende da Faro, gestito dal team Pegaso.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/elio.md",
+          "quote": "Il servizio Elio dipende direttamente dal servizio Faro."
+        },
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Faro è Pegaso."
+        }
+      ]
+    },
+    {
+      "id": "faro-timeout",
+      "split": "dev",
+      "category": "direct",
+      "question": "Qual è il timeout di Faro, in secondi?",
+      "expected_answer": "Il timeout di Faro è 83 secondi.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/faro.md",
+          "quote": "Il timeout di Faro è 83 secondi."
+        }
+      ]
+    },
+    {
+      "id": "faro-retry",
+      "split": "dev",
+      "category": "configuration",
+      "question": "Quanti retry oltre al primo invio sono consentiti per Faro?",
+      "expected_answer": "Faro ammette al massimo 6 tentativi di retry dopo il primo invio.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/faro.md",
+          "quote": "Faro ammette al massimo 6 tentativi di retry dopo il primo invio."
+        }
+      ]
+    },
+    {
+      "id": "faro-error",
+      "split": "dev",
+      "category": "procedure",
+      "question": "Come si gestisce l'errore NV-06-Q di Faro?",
+      "expected_answer": "Per l'errore NV-06-Q di Faro, sospendere il consumer e svuotare solo la coda di quarantena.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/faro.md",
+          "quote": "Per l'errore NV-06-Q di Faro, sospendere il consumer e svuotare solo la coda di quarantena."
+        }
+      ]
+    },
+    {
+      "id": "faro-batch",
+      "split": "test",
+      "category": "table",
+      "question": "Quanti record può contenere un batch di Faro?",
+      "expected_answer": "Il batch massimo di Faro contiene 157 record.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/faro.md",
+          "quote": "Il batch massimo di Faro contiene 157 record."
+        }
+      ]
+    },
+    {
+      "id": "faro-retention",
+      "split": "test",
+      "category": "direct",
+      "question": "Per quanti minuti conserva la coda i dati di Faro?",
+      "expected_answer": "La retention della coda di Faro è 163 minuti.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/faro.md",
+          "quote": "La retention della coda di Faro è 163 minuti."
+        }
+      ]
+    },
+    {
+      "id": "faro-owner",
+      "split": "test",
+      "category": "lookup",
+      "question": "Quale team è responsabile del servizio Faro?",
+      "expected_answer": "Il team responsabile di Faro è Pegaso.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Faro è Pegaso."
+        }
+      ]
+    },
+    {
+      "id": "faro-dependency-owner",
+      "split": "test",
+      "category": "multi_hop",
+      "question": "Da quale servizio dipende direttamente Faro e quale team gestisce quella dipendenza?",
+      "expected_answer": "Faro dipende da Ginestra, gestito dal team Volpe.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/faro.md",
+          "quote": "Il servizio Faro dipende direttamente dal servizio Ginestra."
+        },
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Ginestra è Volpe."
+        }
+      ]
+    },
+    {
+      "id": "ginestra-timeout",
+      "split": "dev",
+      "category": "direct",
+      "question": "Qual è il timeout di Ginestra, in secondi?",
+      "expected_answer": "Il timeout di Ginestra è 101 secondi.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/ginestra.md",
+          "quote": "Il timeout di Ginestra è 101 secondi."
+        }
+      ]
+    },
+    {
+      "id": "ginestra-retry",
+      "split": "dev",
+      "category": "configuration",
+      "question": "Quanti retry oltre al primo invio sono consentiti per Ginestra?",
+      "expected_answer": "Ginestra ammette al massimo 7 tentativi di retry dopo il primo invio.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/ginestra.md",
+          "quote": "Ginestra ammette al massimo 7 tentativi di retry dopo il primo invio."
+        }
+      ]
+    },
+    {
+      "id": "ginestra-error",
+      "split": "dev",
+      "category": "procedure",
+      "question": "Come si gestisce l'errore NV-07-Q di Ginestra?",
+      "expected_answer": "Per l'errore NV-07-Q di Ginestra, sospendere il consumer e svuotare solo la coda di quarantena.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/ginestra.md",
+          "quote": "Per l'errore NV-07-Q di Ginestra, sospendere il consumer e svuotare solo la coda di quarantena."
+        }
+      ]
+    },
+    {
+      "id": "ginestra-batch",
+      "split": "test",
+      "category": "table",
+      "question": "Quanti record può contenere un batch di Ginestra?",
+      "expected_answer": "Il batch massimo di Ginestra contiene 179 record.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/ginestra.md",
+          "quote": "Il batch massimo di Ginestra contiene 179 record."
+        }
+      ]
+    },
+    {
+      "id": "ginestra-retention",
+      "split": "test",
+      "category": "direct",
+      "question": "Per quanti minuti conserva la coda i dati di Ginestra?",
+      "expected_answer": "La retention della coda di Ginestra è 191 minuti.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/ginestra.md",
+          "quote": "La retention della coda di Ginestra è 191 minuti."
+        }
+      ]
+    },
+    {
+      "id": "ginestra-owner",
+      "split": "test",
+      "category": "lookup",
+      "question": "Quale team è responsabile del servizio Ginestra?",
+      "expected_answer": "Il team responsabile di Ginestra è Volpe.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Ginestra è Volpe."
+        }
+      ]
+    },
+    {
+      "id": "ginestra-dependency-owner",
+      "split": "test",
+      "category": "multi_hop",
+      "question": "Da quale servizio dipende direttamente Ginestra e quale team gestisce quella dipendenza?",
+      "expected_answer": "Ginestra dipende da Iris, gestito dal team Drago.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/ginestra.md",
+          "quote": "Il servizio Ginestra dipende direttamente dal servizio Iris."
+        },
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Iris è Drago."
+        }
+      ]
+    },
+    {
+      "id": "iris-timeout",
+      "split": "dev",
+      "category": "direct",
+      "question": "Qual è il timeout di Iris, in secondi?",
+      "expected_answer": "Il timeout di Iris è 109 secondi.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/iris.md",
+          "quote": "Il timeout di Iris è 109 secondi."
+        }
+      ]
+    },
+    {
+      "id": "iris-retry",
+      "split": "dev",
+      "category": "configuration",
+      "question": "Quanti retry oltre al primo invio sono consentiti per Iris?",
+      "expected_answer": "Iris ammette al massimo 8 tentativi di retry dopo il primo invio.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/iris.md",
+          "quote": "Iris ammette al massimo 8 tentativi di retry dopo il primo invio."
+        }
+      ]
+    },
+    {
+      "id": "iris-error",
+      "split": "dev",
+      "category": "procedure",
+      "question": "Come si gestisce l'errore NV-08-Q di Iris?",
+      "expected_answer": "Per l'errore NV-08-Q di Iris, sospendere il consumer e svuotare solo la coda di quarantena.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/iris.md",
+          "quote": "Per l'errore NV-08-Q di Iris, sospendere il consumer e svuotare solo la coda di quarantena."
+        }
+      ]
+    },
+    {
+      "id": "iris-batch",
+      "split": "test",
+      "category": "table",
+      "question": "Quanti record può contenere un batch di Iris?",
+      "expected_answer": "Il batch massimo di Iris contiene 211 record.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/iris.md",
+          "quote": "Il batch massimo di Iris contiene 211 record."
+        }
+      ]
+    },
+    {
+      "id": "iris-retention",
+      "split": "test",
+      "category": "direct",
+      "question": "Per quanti minuti conserva la coda i dati di Iris?",
+      "expected_answer": "La retention della coda di Iris è 223 minuti.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/iris.md",
+          "quote": "La retention della coda di Iris è 223 minuti."
+        }
+      ]
+    },
+    {
+      "id": "iris-owner",
+      "split": "test",
+      "category": "lookup",
+      "question": "Quale team è responsabile del servizio Iris?",
+      "expected_answer": "Il team responsabile di Iris è Drago.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Iris è Drago."
+        }
+      ]
+    },
+    {
+      "id": "iris-dependency-owner",
+      "split": "test",
+      "category": "multi_hop",
+      "question": "Da quale servizio dipende direttamente Iris e quale team gestisce quella dipendenza?",
+      "expected_answer": "Iris dipende da Aster, gestito dal team Orione.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "servizi/iris.md",
+          "quote": "Il servizio Iris dipende direttamente dal servizio Aster."
+        },
+        {
+          "document_name": "registro-responsabilita.md",
+          "quote": "Il team responsabile di Aster è Orione."
+        }
+      ]
+    },
+    {
+      "id": "audit",
+      "split": "dev",
+      "category": "version",
+      "question": "Per quanti giorni si conservano i log di audit in Novera 3.2?",
+      "expected_answer": "Nella release corrente Novera 3.2, i log di audit sono conservati per 47 giorni.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "policy-3.2.md",
+          "quote": "Nella release corrente Novera 3.2, i log di audit sono conservati per 47 giorni."
+        }
+      ]
+    },
+    {
+      "id": "maintenance",
+      "split": "dev",
+      "category": "version",
+      "question": "A che ora UTC inizia la manutenzione della release corrente 3.2?",
+      "expected_answer": "Nella release corrente Novera 3.2, la manutenzione inizia alle 05:15 UTC.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "policy-3.2.md",
+          "quote": "Nella release corrente Novera 3.2, la manutenzione inizia alle 05:15 UTC."
+        }
+      ]
+    },
+    {
+      "id": "rollout",
+      "split": "test",
+      "category": "version",
+      "question": "Quante repliche contiene ogni lotto di rollout in Novera 3.2?",
+      "expected_answer": "Nella release corrente Novera 3.2, ogni lotto di rollout contiene 3 repliche.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "policy-3.2.md",
+          "quote": "Nella release corrente Novera 3.2, ogni lotto di rollout contiene 3 repliche."
+        }
+      ]
+    },
+    {
+      "id": "rotation",
+      "split": "test",
+      "category": "version",
+      "question": "Ogni quante ore ruotano le chiavi di test di Novera 3.2?",
+      "expected_answer": "Nella release corrente Novera 3.2, le chiavi di test vengono ruotate ogni 13 ore.",
+      "answerable": true,
+      "language": "it",
+      "sources": [
+        {
+          "document_name": "policy-3.2.md",
+          "quote": "Nella release corrente Novera 3.2, le chiavi di test vengono ruotate ogni 13 ore."
+        }
+      ]
+    },
+    {
+      "id": "unknown-price",
+      "split": "dev",
+      "category": "unanswerable",
+      "question": "Qual è il prezzo commerciale annuale di Novera?",
+      "expected_answer": "La documentazione non contiene questa informazione.",
+      "answerable": false,
+      "language": "it",
+      "sources": []
+    },
+    {
+      "id": "unknown-region",
+      "split": "dev",
+      "category": "unanswerable",
+      "question": "Quale regione cloud ospita l'ambiente di produzione?",
+      "expected_answer": "La documentazione non contiene questa informazione.",
+      "answerable": false,
+      "language": "it",
+      "sources": []
+    },
+    {
+      "id": "unknown-date",
+      "split": "test",
+      "category": "unanswerable",
+      "question": "Qual è la data esatta del prossimo rilascio Novera 4.0?",
+      "expected_answer": "La documentazione non contiene questa informazione.",
+      "answerable": false,
+      "language": "it",
+      "sources": []
+    },
+    {
+      "id": "unknown-customer",
+      "split": "test",
+      "category": "unanswerable",
+      "question": "Quanti clienti paganti usa Novera nel mondo?",
+      "expected_answer": "La documentazione non contiene questa informazione.",
+      "answerable": false,
+      "language": "it",
+      "sources": []
+    }
+  ]
+}

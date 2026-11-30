@@ -1,0 +1,7 @@
+{
+  "date": "2026-11-09",
+  "explicit_user_budget_usd": 0.3,
+  "max_calls": 160,
+  "max_estimated_tokens": 2000000,
+  "approved_scope": "One theoretical Novera dev proposal and create/improve/memory scenarios; no holdout"
+}

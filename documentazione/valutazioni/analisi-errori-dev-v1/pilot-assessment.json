@@ -1,0 +1,68 @@
+{
+  "assessment_type": "Post-run technical assessment by Codex; not human validation or pipeline benchmark",
+  "job_id": "36cfc06aeeaa43978e7e15835d0c7ff2",
+  "design_hash": "9b9382921bca3aa887896175dbf729b3d979910c503c1726229e7dd416c9816a",
+  "model_reviewer_verdict": "coherent",
+  "technical_assessment": "revise",
+  "holdout_executed": false,
+  "pipeline_executed": false,
+  "findings": [
+    {
+      "id": "pilot-01",
+      "role": "analyst",
+      "status": "confirmed",
+      "source": "pilot-result.json#/report/goal/requirements/5",
+      "observation": "Il pipeline deve gestire i nodi: query, index_ref, retrieve, context, generate.",
+      "assessment": "Il brief non richiedeva quei tipi di nodo. Il payload dell’analista li presentava come osservazione del Flowgraph corrente, promossa dal modello a requisito obbligatorio.",
+      "correction": "Rimossi i node_types dal payload teorico e dalla ripresa; vincoli originali e regole condivise preservati.",
+      "verification": "Regression tests verify context separation; no new LLM reevaluation after patch."
+    },
+    {
+      "id": "pilot-02",
+      "role": "analyst",
+      "status": "confirmed",
+      "source": "pilot-result.json#/report/goal/requirements/1",
+      "observation": "L'elaborazione dei dati e la logica di inferenza devono avvenire localmente.",
+      "assessment": "La frase colloca l’inferenza localmente mentre il requisito impone OpenRouter e la proposta genera via API remota. Calcolo locale e inferenza del modello devono essere distinti.",
+      "correction": "Regola metodologica esplicita condivisa fra analista, progettista e revisore.",
+      "verification": "Prompt/context correction only; behavioral effect not yet measured."
+    },
+    {
+      "id": "pilot-03",
+      "role": "architecture",
+      "status": "confirmed",
+      "source": "pilot-result.json#/report/pipeline_design/alternatives/0/approach",
+      "observation": "Utilizzare embedding vettoriali calcolati localmente per il recupero invece di BM25.",
+      "assessment": "L’alternativa propone embedding calcolati localmente senza dichiarare l’incompatibilita con il vincolo di usare OpenRouter per tutti i modelli. Il candidato principale resta BM25.",
+      "correction": "Regola sul gateway applicata anche alle alternative.",
+      "verification": "Prompt/context correction only; behavioral effect not yet measured."
+    },
+    {
+      "id": "pilot-04",
+      "role": "architecture",
+      "status": "confirmed",
+      "source": "pilot-result.json#/report/pipeline_design/evaluation/metrics/0",
+      "observation": "Precisione delle citazioni (precision@k)",
+      "assessment": "Precision@k misura il recupero dei chunk, non la correttezza dei riferimenti o il supporto delle affermazioni.",
+      "correction": "Definizioni distinte di precision_at_k, citation_validity e faithfulness nel contesto di progettista e revisore.",
+      "verification": "Shared context tested; semantic reviewer quality remains to evaluate."
+    },
+    {
+      "id": "pilot-05",
+      "role": "critic",
+      "status": "confirmed",
+      "source": "pilot-result.json#/report/design_review",
+      "observation": "Verdetto coherent, sei pass, nessuna issue e 15 riferimenti risolvibili.",
+      "assessment": "Il revisore non segnala le contraddizioni sopra. La risoluzione dei riferimenti non prova che le conclusioni siano corrette.",
+      "correction": "Conservare la distinzione fra controllo formale dei riferimenti e valutazione semantica; usare i controlli positivi/negativi prima di generalizzare.",
+      "verification": "One live review inspected; no aggregate false-positive rate inferred."
+    }
+  ],
+  "additional_notes": [
+    "Il percorso di preparazione dei documenti e il riuso/ricostruzione dell’indice richiedono maggiore chiarezza; non e stato eseguito alcun Flowgraph.",
+    "La soglia del 90% proposta e un criterio futuro, non un risultato misurato. La parola test non prova uso dell’holdout: il protocollo non ne includeva le domande.",
+    "Il pilota ha ricevuto stop su tutte e tre le chiamate con limite output effettivo 2500. L’adattatore diagnostico e stato poi allineato al limite 6144 del contratto PipelineDesign, con test simulati, senza ripetere il pilota.",
+    "Il protocollo originale resta immutato. I protocolli futuri includono anche le impronte di workflow, regole teoriche, trasporto e adattatore diagnostico."
+  ],
+  "trace_id": "4f5bd7fc08586b92bbf2dd05c052330a"
+}

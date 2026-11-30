@@ -1,0 +1,18 @@
+{
+  "attempts": [
+    {
+      "path": ".",
+      "status": "harness_failed_before_model_calls",
+      "model_calls": 0,
+      "reported_cost_usd": 0
+    },
+    {
+      "path": "attempt-2",
+      "status": "completed_with_failures",
+      "model_calls": 58,
+      "known_cost_subtotal_usd": 0.020839782,
+      "unknown_cost_calls": 1
+    }
+  ],
+  "shared_maximum_budget_usd": 0.3
+}

@@ -1,0 +1,235 @@
+{
+  "holdout_leaks": [],
+  "human_reviewed_dataset": false,
+  "judge_note": "Independent calls and reference rubric, using the same model family; potential shared bias.",
+  "model": "qwen/qwen3.7-flash",
+  "provider_calls": 162,
+  "reported_cost_usd": 0.026729266,
+  "scenarios": [
+    {
+      "account_private": true,
+      "active_index_preserved": true,
+      "answers_baseline": {
+        "abstention_correct": 0,
+        "answer_correctness": 1.0,
+        "citation_validity": 1.0,
+        "completed": 7,
+        "context_recall": 1.0,
+        "duration_ms": 1269.9570750000362,
+        "expected_facts_pass_rate": 1,
+        "faithfulness": 1.0,
+        "mrr": 0.8571428571428571,
+        "ndcg": 0.9034794510269611,
+        "questions": 8,
+        "recall": 1.0,
+        "unanswerable_count": 1
+      },
+      "answers_selected": {
+        "abstention_correct": 1,
+        "answer_correctness": 1.0,
+        "citation_validity": 1.0,
+        "completed": 8,
+        "context_recall": 1.0,
+        "duration_ms": 1437.9312749999826,
+        "expected_facts_pass_rate": 1,
+        "faithfulness": 1.0,
+        "mrr": 0.8571428571428571,
+        "ndcg": 0.9034794510269611,
+        "questions": 8,
+        "recall": 1.0,
+        "unanswerable_count": 1
+      },
+      "audit": {
+        "critic_accepted": true,
+        "holdout_private": true,
+        "messages": 7,
+        "ready": true,
+        "reports": [
+          "chunking",
+          "classic_rag",
+          "documents",
+          "graph_rag",
+          "rag_supervisor"
+        ],
+        "rounds": 1,
+        "shared_chunking": true,
+        "structural": true,
+        "tool_scope": true,
+        "verifier_accepted": true
+      },
+      "error": null,
+      "job_id": "d0249cbaed044b9d8fc89987785ccf9d",
+      "persisted_graph_matches": true,
+      "recovery": {
+        "query_call_limit_increased_to": 20,
+        "reason": "Functional agent probe requires 12 calls"
+      },
+      "retrieval_baseline": {
+        "abstention_correct": 0,
+        "answer_correctness": null,
+        "citation_validity": null,
+        "completed": 32,
+        "context_recall": 1.0,
+        "duration_ms": 29.089484374971164,
+        "expected_facts_pass_rate": null,
+        "faithfulness": null,
+        "mrr": 0.8,
+        "ndcg": 0.8607047881013581,
+        "questions": 32,
+        "recall": 1.0,
+        "unanswerable_count": 2
+      },
+      "retrieval_selected": {
+        "abstention_correct": 0,
+        "answer_correctness": null,
+        "citation_validity": null,
+        "completed": 32,
+        "context_recall": 1.0,
+        "duration_ms": 24.598318750015835,
+        "expected_facts_pass_rate": null,
+        "faithfulness": null,
+        "mrr": 0.8,
+        "ndcg": 0.8607047881013581,
+        "questions": 32,
+        "recall": 1.0,
+        "unanswerable_count": 2
+      },
+      "scenario": "create",
+      "selected": "conservative",
+      "status": "completed"
+    },
+    {
+      "audit": {
+        "critic_accepted": false,
+        "holdout_private": true,
+        "messages": 0,
+        "ready": false,
+        "reports": [
+          "chunking",
+          "classic_rag",
+          "documents",
+          "graph_rag",
+          "rag_supervisor"
+        ],
+        "rounds": 1,
+        "shared_chunking": true,
+        "structural": false,
+        "tool_scope": true,
+        "verifier_accepted": false
+      },
+      "error": "Limite di passi raggiunto per Architetto assemblatore",
+      "job_id": "b56c6f979a6a486391ee0642898400c4",
+      "recovery": null,
+      "scenario": "improve",
+      "status": "failed"
+    },
+    {
+      "account_private": true,
+      "active_index_preserved": true,
+      "answers_baseline": {
+        "abstention_correct": 1,
+        "answer_correctness": 1.0,
+        "citation_validity": 1.0,
+        "completed": 8,
+        "context_recall": 1.0,
+        "duration_ms": 1372.8987749999533,
+        "expected_facts_pass_rate": 1,
+        "faithfulness": 1.0,
+        "mrr": 0.8571428571428571,
+        "ndcg": 0.9034794510269611,
+        "questions": 8,
+        "recall": 1.0,
+        "unanswerable_count": 1
+      },
+      "answers_selected": {
+        "abstention_correct": 0,
+        "answer_correctness": 1.0,
+        "citation_validity": 1.0,
+        "completed": 7,
+        "context_recall": 1.0,
+        "duration_ms": 4129.950762499959,
+        "expected_facts_pass_rate": 1,
+        "faithfulness": 1.0,
+        "mrr": 0.8571428571428571,
+        "ndcg": 0.9034794510269611,
+        "questions": 8,
+        "recall": 1.0,
+        "unanswerable_count": 1
+      },
+      "audit": {
+        "critic_accepted": true,
+        "holdout_private": true,
+        "messages": 2,
+        "ready": true,
+        "reports": [
+          "architecture",
+          "chunking",
+          "classic_rag",
+          "context",
+          "documents",
+          "graph_rag",
+          "memory",
+          "prompt",
+          "query",
+          "rag_supervisor",
+          "tools"
+        ],
+        "rounds": 2,
+        "shared_chunking": true,
+        "structural": true,
+        "tool_scope": true,
+        "verifier_accepted": true
+      },
+      "conversations": [
+        {
+          "answer": "Il timeout del servizio Aster è di 17 secondi.",
+          "error": null,
+          "passed": true,
+          "question": "Parliamo del servizio Aster. Qual è il suo timeout in secondi?",
+          "run_id": "21756c89bc45418ea26fe3a21b73919b",
+          "session": "aster",
+          "status": "completed"
+        },
+        {
+          "answer": "Il servizio Aster ammette al massimo 2 tentativi di retry dopo il primo invio.",
+          "error": null,
+          "passed": true,
+          "question": "E quanti tentativi di retry ammette quel servizio oltre al primo invio?",
+          "run_id": "f89a533dbf3c41a9873dfd44f40bc942",
+          "session": "aster",
+          "status": "completed"
+        },
+        {
+          "answer": "Il timeout del servizio Boreal è di 29 secondi.",
+          "error": null,
+          "passed": true,
+          "question": "Parliamo del servizio Boreal. Qual è il suo timeout in secondi?",
+          "run_id": "c3dd64f44781434f87385740bd378615",
+          "session": "boreal",
+          "status": "completed"
+        },
+        {
+          "answer": "Il servizio Boreal ammette al massimo 4 tentativi di retry dopo il primo invio.",
+          "error": null,
+          "passed": true,
+          "question": "E quanti tentativi di retry ammette quel servizio oltre al primo invio?",
+          "run_id": "192ca13d03a844e5b2a023276ab2c5c7",
+          "session": "boreal",
+          "status": "completed"
+        }
+      ],
+      "error": null,
+      "job_id": "046ab0cd406849faa928362b7c5973b3",
+      "measurement_scope": "built_draft",
+      "persisted_graph_matches": true,
+      "recovery": {
+        "query_call_limit_increased_to": 20,
+        "reason": "Explicit budget for resuming a draft build"
+      },
+      "scenario": "memory",
+      "selected": "novera-agent-v2",
+      "status": "completed"
+    }
+  ],
+  "synthetic": true
+}

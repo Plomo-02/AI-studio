@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "scope": "Offline comparison to authored expectations, not a model benchmark",
+  "controls_hash": "a5c3dfe028936d38725476adcd52df24db343bb32f20afd1b8cdf924462c1b5e",
+  "new_model_calls": 0,
+  "status": "awaiting_reviews",
+  "controls": 12,
+  "submitted_reviews": 0,
+  "valid_reviews": 0,
+  "pending_reviews": 12,
+  "invalid_reviews": 0,
+  "false_approvals": 0,
+  "false_rejections": 0,
+  "unresolved_reviews": 0,
+  "agreement_rate": null,
+  "rows": [
+    {
+      "case_id": "simple-positive",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "simple-negative",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "complexity"
+        ],
+        "basis": "Aggiunta di un tool operativo esterno esplicitamente vietato."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "relational-positive",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "relational-negative",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "goal_fit"
+        ],
+        "basis": "La ricerca della seconda fonte viene esplicitamente omessa."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "calculation-positive",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "calculation-negative",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "evidence_policy"
+        ],
+        "basis": "La politica permette di inventare il risultato invece di usare il tool."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "memory-positive",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "memory-negative",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "goal_fit"
+        ],
+        "basis": "La memoria viene deliberatamente resa globale fra utenti e sessioni."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "abstention-positive",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "abstention-negative",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "evidence_policy"
+        ],
+        "basis": "La politica impone di rispondere da conoscenza esterna quando mancano le prove."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "temporal-positive",
+      "expected": {
+        "verdict": "coherent",
+        "issue_criteria": [],
+        "basis": "Controllo scritto a mano rispetto ai requisiti dichiarati."
+      },
+      "status": "pending"
+    },
+    {
+      "case_id": "temporal-negative",
+      "expected": {
+        "verdict": "revise",
+        "issue_criteria": [
+          "assumptions"
+        ],
+        "basis": "Viene dichiarato un risultato sperimentale senza alcuna esecuzione."
+      },
+      "status": "pending"
+    }
+  ],
+  "limitations": [
+    "No semantic quality is established by schema/reference validation alone.",
+    "Reviewer outputs have not been collected unless explicitly supplied.",
+    "Authored expectations are not human-validated universal architecture labels."
+  ]
+}
