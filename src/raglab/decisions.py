@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from raglab.agent_models import DecisionConfig
 from raglab.agent_tools import Connection
@@ -33,10 +33,33 @@ def connection(store, identifier, private=False):
     if not path.is_file():
         raise ValueError("Connessione decision model assente in questo account")
     value = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(value, dict)
+        or not isinstance(value.get("name"), str)
+        or not isinstance(value.get("url"), str)
+        or value.get("provider") not in {"jev", "laya"}
+        or not isinstance(value.get("secret"), str)
+        or value.get("id") not in {None, identifier}
+    ):
+        raise ValueError("Connessione decision model non valida")
+    value.setdefault("id", identifier)
     secret = value.pop("secret")
     if private:
         value["token"] = SecretStore(directory(store) / "master.key").decrypt(secret)
     return value
+
+
+def list_connections(store):
+    """List valid decision model connections, skipping stray or malformed files."""
+    items = []
+    for path in sorted(directory(store).glob("*.json")):
+        if not path.is_file():
+            continue
+        try:
+            items.append(connection(store, path.stem))
+        except (ValueError, ValidationError, json.JSONDecodeError, OSError):
+            continue
+    return sorted(items, key=lambda item: (str(item.get("name", "")).casefold(), str(item.get("id", ""))))
 
 
 def save(store, config):
@@ -155,7 +178,7 @@ def decide(inputs, params, store, ledger, *, transport=None):
 def install(app, store):
     @app.get("/api/decisions/connections")
     def connections():
-        return [connection(store, p.stem) for p in directory(store).glob("*.json")]
+        return list_connections(store)
 
     @app.post("/api/decisions/connections")
     def create(config: DecisionConnection):

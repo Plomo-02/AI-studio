@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validator
 
 from raglab.generation import GenerationError
 from raglab.http_client import pooled_client
@@ -117,6 +117,14 @@ def connection(store, identifier, *, private=False):
     if not path.is_file():
         raise ValueError("Connessione MCP non presente in questo account")
     value = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(value, dict)
+        or not isinstance(value.get("name"), str)
+        or not isinstance(value.get("url"), str)
+        or value.get("id") not in {None, identifier}
+    ):
+        raise ValueError("Connessione MCP non valida")
+    value.setdefault("id", identifier)
     value["authorized"] = bool(value.get("oauth_secret")) if value.get("auth") == "oauth" else True
     if private:
         value["token"] = (
@@ -133,6 +141,19 @@ def connection(store, identifier, *, private=False):
         for key, item in value.items()
         if key not in {"secret", "oauth_secret", "client_secret_encrypted"}
     }
+
+
+def list_connections(store):
+    """List valid MCP connections for the workspace, skipping stray or malformed files."""
+    items = []
+    for path in sorted(_directory(store).glob("*.json")):
+        if not path.is_file():
+            continue
+        try:
+            items.append(connection(store, path.stem))
+        except (ValueError, ValidationError, json.JSONDecodeError, OSError):
+            continue
+    return sorted(items, key=lambda item: (str(item.get("name", "")).casefold(), str(item.get("id", ""))))
 
 
 def save_connection(store, config):
@@ -295,7 +316,7 @@ def install(app, store):
 
     @app.get("/api/mcp/connections")
     def connections():
-        return [connection(store, p.stem) for p in sorted(_directory(store).glob("*.json"))]
+        return list_connections(store)
 
     @app.post("/api/mcp/connections")
     def create(config: Connection):

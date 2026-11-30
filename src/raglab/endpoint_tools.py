@@ -7,6 +7,7 @@ import httpx
 from fastapi import HTTPException
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import ValidationError as PydanticValidationError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
@@ -95,6 +96,15 @@ def endpoint(store, identifier, *, private=False):
     if not path.is_file():
         raise ValueError("Tool personalizzato non presente in questo account")
     value = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(value, dict)
+        or not isinstance(value.get("name"), str)
+        or not isinstance(value.get("url"), str)
+        or not isinstance(value.get("input_schema"), dict)
+        or value.get("id") not in {None, identifier}
+    ):
+        raise ValueError("Tool personalizzato non valido")
+    value.setdefault("id", identifier)
     secret = value.pop("secret", "")
     value["has_token"] = bool(secret)
     if private:
@@ -103,7 +113,16 @@ def endpoint(store, identifier, *, private=False):
 
 
 def list_endpoints(store):
-    return [endpoint(store, p.stem) for p in sorted(directory(store).glob("*.json"))]
+    """List valid custom endpoint tools, skipping stray or malformed files."""
+    items = []
+    for path in sorted(directory(store).glob("*.json")):
+        if not path.is_file():
+            continue
+        try:
+            items.append(endpoint(store, path.stem))
+        except (ValueError, PydanticValidationError, json.JSONDecodeError, OSError):
+            continue
+    return sorted(items, key=lambda item: (str(item.get("name", "")).casefold(), str(item.get("id", ""))))
 
 
 def save_endpoint(store, config, identifier=None):
@@ -199,6 +218,15 @@ def install(app, store):
             return save_endpoint(store, config, identifier)
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
+
+    @app.delete("/api/tools/endpoints/{identifier}")
+    def remove(identifier: str):
+        try:
+            endpoint(store, identifier)
+            (directory(store) / f"{identifier}.json").unlink()
+            return {"deleted": True}
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
 
     @app.post("/api/tools/endpoints/{identifier}/delete")
     def delete(identifier: str):
