@@ -10,16 +10,18 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from cryptography.fernet import Fernet
 from pydantic import BaseModel, ConfigDict, Field
 
 from raglab.embeddings import EmbeddingConfig
 from raglab.generation import DEFAULT_MODEL
 from raglab.pdf_models import ParsingDefaults
 from raglab.pipeline_models import ModelName
+from raglab.secrets import SecretStore
+from raglab.storage import configure_sqlite
 
 
 class UserSettings(BaseModel):
@@ -57,15 +59,8 @@ class Accounts:
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.directory = self.root / ".accounts"
-        self.directory.mkdir(parents=True, exist_ok=True)
-        key_path = self.directory / "master.key"
-        try:
-            with key_path.open("xb") as out:
-                out.write(Fernet.generate_key())
-            os.chmod(key_path, 0o600)
-        except FileExistsError:
-            pass
-        self.cipher = Fernet(key_path.read_bytes())
+        self.secrets = SecretStore(self.directory / "master.key")
+        self.cipher = self.secrets.fernet
         self.transient_keys = {}
         self.lock = threading.RLock()
         with self.db() as db:
@@ -80,8 +75,15 @@ class Accounts:
                 );
             """)
 
+    @contextmanager
     def db(self):
-        return sqlite3.connect(self.directory / "accounts.sqlite3", timeout=10)
+        connection = sqlite3.connect(self.directory / "accounts.sqlite3", timeout=10)
+        try:
+            configure_sqlite(connection)
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def has_users(self):
         with self.db() as db:
@@ -139,9 +141,11 @@ class Accounts:
         return self.root if user["owner"] else self.directory / "users" / user["id"]
 
     def key(self, user):
-        if user["id"] in self.transient_keys:
-            return self.transient_keys[user["id"]]
-        return self.cipher.decrypt(user["encrypted_key"]).decode() if user["encrypted_key"] else ""
+        with self.lock:
+            transient = self.transient_keys.get(user["id"])
+        if transient is not None:
+            return transient
+        return self.secrets.decrypt(user["encrypted_key"]) if user["encrypted_key"] else ""
 
     def public(self, user):
         return {
@@ -158,18 +162,19 @@ class Accounts:
 
     def save(self, user, config, action="keep", key="", persist=True):
         encrypted = user["encrypted_key"]
-        if action == "replace":
-            if not key.strip() or len(key) > 2048:
-                raise ValueError("Chiave API vuota o troppo lunga")
-            if persist:
-                encrypted = self.cipher.encrypt(key.strip().encode())
-                self.transient_keys.pop(user["id"], None)
-            else:
+        with self.lock:
+            if action == "replace":
+                if not key.strip() or len(key) > 2048:
+                    raise ValueError("Chiave API vuota o troppo lunga")
+                if persist:
+                    encrypted = self.secrets.encrypt(key.strip()).encode("ascii")
+                    self.transient_keys.pop(user["id"], None)
+                else:
+                    encrypted = None
+                    self.transient_keys[user["id"]] = key.strip()
+            elif action == "remove":
                 encrypted = None
-                self.transient_keys[user["id"]] = key.strip()
-        elif action == "remove":
-            encrypted = None
-            self.transient_keys.pop(user["id"], None)
+                self.transient_keys.pop(user["id"], None)
         with self.db() as db:
             db.execute(
                 "UPDATE users SET settings=?,api_key=? WHERE id=?",

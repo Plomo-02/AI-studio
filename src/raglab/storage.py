@@ -18,10 +18,13 @@ def json_text(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
 
 
-def write_json(path: Path, value: Any) -> None:
+def atomic_write(path: Path, data: bytes) -> None:
+    """Write bytes atomically with flush, fsync, and Windows-safe os.replace retries."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
-        file.write(json_text(value))
+    with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
         temporary = file.name
     try:
         for attempt in range(6):
@@ -34,6 +37,18 @@ def write_json(path: Path, value: Any) -> None:
                 time.sleep(0.01 * 2**attempt)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def write_json(path: Path, value: Any) -> None:
+    atomic_write(path, json_text(value).encode("utf-8"))
+
+
+def configure_sqlite(connection: sqlite3.Connection) -> sqlite3.Connection:
+    """Enable WAL mode, busy_timeout, and foreign_keys on a SQLite connection."""
+    connection.execute("PRAGMA busy_timeout=10000")
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA foreign_keys=ON")
+    return connection
 
 
 class Store:
@@ -98,6 +113,7 @@ class Store:
     def connection(self):
         connection = sqlite3.connect(self.root / "metadata.sqlite3", timeout=10)
         try:
+            configure_sqlite(connection)
             with connection:
                 yield connection
         finally:
@@ -107,10 +123,7 @@ class Store:
         hash_value = digest(data)
         path = self.artifacts / hash_value
         if not path.exists():
-            with tempfile.NamedTemporaryFile(dir=self.artifacts, delete=False) as file:
-                file.write(data)
-                temporary = file.name
-            os.replace(temporary, path)
+            atomic_write(path, data)
         return hash_value
 
     def read_bytes(self, hash_value: str) -> bytes:

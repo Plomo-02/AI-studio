@@ -9,11 +9,12 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
-from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from raglab.generation import GenerationError
+from raglab.http_client import pooled_client
+from raglab.secrets import SecretStore
 from raglab.storage import write_json
 
 
@@ -119,7 +120,7 @@ def connection(store, identifier, *, private=False):
     value["authorized"] = bool(value.get("oauth_secret")) if value.get("auth") == "oauth" else True
     if private:
         value["token"] = (
-            Fernet((_directory(store) / "master.key").read_bytes()).decrypt(value["secret"].encode()).decode()
+            SecretStore(_directory(store) / "master.key").decrypt(value["secret"])
             if value.get("secret")
             else ""
         )
@@ -136,12 +137,7 @@ def connection(store, identifier, *, private=False):
 
 def save_connection(store, config):
     directory = _directory(store)
-    key = directory / "master.key"
-    try:
-        with key.open("xb") as output:
-            output.write(Fernet.generate_key())
-    except FileExistsError:
-        pass
+    secret_store = SecretStore(directory / "master.key")
     identifier = uuid4().hex
     value = {
         "id": identifier,
@@ -152,10 +148,8 @@ def save_connection(store, config):
         "provider": config.provider,
         "client_id": config.client_id,
         "scope": config.scope,
-        "client_secret_encrypted": Fernet(key.read_bytes())
-        .encrypt(config.client_secret.get_secret_value().encode())
-        .decode(),
-        "secret": Fernet(key.read_bytes()).encrypt(config.token.get_secret_value().encode()).decode(),
+        "client_secret_encrypted": secret_store.encrypt(config.client_secret.get_secret_value()),
+        "secret": secret_store.encrypt(config.token.get_secret_value()),
     }
     write_json(directory / f"{identifier}.json", value)
     return connection(store, identifier)
@@ -192,7 +186,7 @@ class MCPClient:
             payload["id"] = identifier
 
         def perform():
-            with httpx.Client(
+            with pooled_client(
                 timeout=httpx.Timeout(30), follow_redirects=False, transport=self.transport
             ) as client:
                 with client.stream("POST", self.config["url"], headers=headers, json=payload) as response:

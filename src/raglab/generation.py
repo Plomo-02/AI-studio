@@ -8,6 +8,7 @@ from typing import Literal, Protocol
 import httpx
 from pydantic import Field, SecretStr
 
+from raglab.http_client import pooled_client
 from raglab.models import Answer, Citation, Contract
 from raglab.observability import traced
 from raglab.runtime import api_key, option
@@ -200,7 +201,7 @@ class OpenRouterGenerator:
                 "Budget totale conservativo superato prima della chiamata al provider", diagnostics
             )
         try:
-            with httpx.Client(
+            with pooled_client(
                 timeout=self.config.timeout_seconds, transport=self.transport, follow_redirects=False
             ) as client:
                 diagnostics["llm_requests_attempted"] = 1

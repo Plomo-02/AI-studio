@@ -4,7 +4,6 @@ import json
 from uuid import uuid4
 
 import httpx
-from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -13,6 +12,8 @@ from referencing.exceptions import Unresolvable
 
 from raglab.agent_tools import Connection
 from raglab.generation import GenerationError
+from raglab.http_client import pooled_client
+from raglab.secrets import SecretStore
 from raglab.storage import write_json
 
 MAX_BODY = 64 * 1024
@@ -97,11 +98,7 @@ def endpoint(store, identifier, *, private=False):
     secret = value.pop("secret", "")
     value["has_token"] = bool(secret)
     if private:
-        value["token"] = (
-            Fernet((directory(store) / "master.key").read_bytes()).decrypt(secret.encode()).decode()
-            if secret
-            else ""
-        )
+        value["token"] = SecretStore(directory(store) / "master.key").decrypt(secret) if secret else ""
     return value
 
 
@@ -115,17 +112,12 @@ def save_endpoint(store, config, identifier=None):
         raise ValueError("Esiste già un tool con questo nome")
     identifier = identifier or uuid4().hex
     path = directory(store)
-    key = path / "master.key"
-    try:
-        with key.open("xb") as output:
-            output.write(Fernet.generate_key())
-    except FileExistsError:
-        pass
+    secret_store = SecretStore(path / "master.key")
     token = config.token.get_secret_value() if config.token is not None else previous.get("token", "")
     value = {
         "id": identifier,
         **config.model_dump(mode="json", exclude={"token"}),
-        "secret": Fernet(key.read_bytes()).encrypt(token.encode()).decode() if token else "",
+        "secret": secret_store.encrypt(token) if token else "",
     }
     write_json(path / f"{identifier}.json", value)
     return endpoint(store, identifier)
@@ -151,7 +143,7 @@ def call_endpoint(tool, arguments, *, ledger=None, transport=None):
         if tool.get("token"):
             headers["Authorization"] = "Bearer " + tool["token"]
         try:
-            with httpx.Client(
+            with pooled_client(
                 timeout=tool["timeout_seconds"], follow_redirects=False, transport=transport
             ) as client:
                 with client.stream("POST", tool["url"], headers=headers, json=arguments) as response:
