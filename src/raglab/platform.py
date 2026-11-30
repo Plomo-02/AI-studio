@@ -6,9 +6,9 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
 
 import httpx
 from dotenv import load_dotenv
@@ -21,6 +21,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from raglab.accounts import Accounts, UserSettings
 from raglab.api import create_app as create_workspace_app
+from raglab.config import PlatformConfig
+from raglab.http_client import close_http_clients, pooled_client
 from raglab.pdf_models import ParsingDefaults
 from raglab.runtime import settings
 
@@ -43,16 +45,27 @@ class SaveSettings(BaseModel):
 
 
 def create_app(
-    workspace=Path("workspace"), tokenizer_dir=Path(".cache/e5-tokenizer"), *, workspace_factory=None
+    workspace=Path("workspace"),
+    tokenizer_dir=Path(".cache/e5-tokenizer"),
+    *,
+    workspace_factory=None,
+    config: PlatformConfig | None = None,
 ):
     load_dotenv(Path.cwd() / ".env", override=False)
+    platform_config = config or PlatformConfig.from_env()
     accounts = Accounts(workspace)
-    app = FastAPI(title="AI Studio · account personali")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        close_http_clients()
+
+    app = FastAPI(title="AI Studio · account personali", lifespan=lifespan)
     app.state.accounts = accounts
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    app.state.config = platform_config
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform_config.allowed_hosts))
     workspaces, apps_lock, attempts = {}, threading.RLock(), {}
     catalog = {"at": 0, "models": []}
-    factory = workspace_factory or create_workspace_app
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
@@ -65,7 +78,14 @@ def create_app(
     def inner(user):
         with apps_lock:
             if user["id"] not in workspaces:
-                workspaces[user["id"]] = factory(accounts.workspace(user), tokenizer_dir)
+                if workspace_factory is None:
+                    workspace_app = create_workspace_app(
+                        accounts.workspace(user), tokenizer_dir, config=platform_config
+                    )
+                else:
+                    workspace_app = workspace_factory(accounts.workspace(user), tokenizer_dir)
+                    workspace_app.state.config = platform_config
+                workspaces[user["id"]] = workspace_app
             return workspaces[user["id"]]
 
     @app.middleware("http")
@@ -73,7 +93,7 @@ def create_app(
         path = request.url.path
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = request.headers.get("origin")
-            if origin and urlsplit(origin).hostname not in {"localhost", "127.0.0.1", "testserver"}:
+            if not platform_config.is_origin_allowed(origin):
                 return JSONResponse({"detail": "Origine non consentita"}, status_code=403)
         user = accounts.session(request.cookies.get(COOKIE, ""))
         public = path in {
@@ -103,8 +123,8 @@ def create_app(
             COOKIE,
             accounts.start_session(user),
             httponly=True,
-            secure=request.url.scheme == "https",
-            samesite="strict",
+            secure=platform_config.cookie_secure,
+            samesite=platform_config.cookie_samesite,
             max_age=604800,
         )
         return response
@@ -224,7 +244,7 @@ def create_app(
         if catalog["at"] < time.monotonic() - 300:
             try:
                 models = []
-                with httpx.Client(timeout=30, follow_redirects=False) as client:
+                with pooled_client(timeout=30, follow_redirects=False) as client:
                     for kind, endpoint in (("chat", "models"), ("embedding", "embeddings/models")):
                         response = client.get("https://openrouter.ai/api/v1/" + endpoint)
                         response.raise_for_status()

@@ -5,6 +5,7 @@ import math
 import httpx
 
 from raglab.generation import OPENROUTER_BASE_URL, GenerationError, LLMConfig, response_diagnostics
+from raglab.http_client import pooled_client
 from raglab.models import Hit
 
 
@@ -34,7 +35,7 @@ class OpenRouterReranker:
             "provider": {"allow_fallbacks": False},
         }
         try:
-            with httpx.Client(transport=self.transport, timeout=60, follow_redirects=False) as client:
+            with pooled_client(transport=self.transport, timeout=60, follow_redirects=False) as client:
                 diagnostics["requests_attempted"] = 1
                 response = client.post(
                     OPENROUTER_BASE_URL + "/rerank",

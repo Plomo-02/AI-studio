@@ -5,6 +5,7 @@ import base64
 import httpx
 
 from raglab.generation import OPENROUTER_BASE_URL, GenerationError, LLMConfig, response_diagnostics
+from raglab.http_client import pooled_client
 from raglab.pdf_models import adapt_output
 from raglab.runtime import option
 
@@ -58,7 +59,7 @@ class OpenRouterParser:
 
         def request():
             try:
-                with httpx.Client(
+                with pooled_client(
                     transport=self.transport, timeout=llm.timeout_seconds, follow_redirects=False
                 ) as client:
                     diagnostics["requests_attempted"] = 1

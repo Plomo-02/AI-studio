@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -11,10 +12,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from raglab.config import PlatformConfig
 from raglab.embeddings import EmbeddingConfig, OpenRouterEmbedder, indexing_plan, prepare_vectors
 from raglab.evaluation import load_questions
 from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError, LLMConfig
 from raglab.graphs import Graph
+from raglab.http_client import close_http_clients
 from raglab.judging import judge_answer
 from raglab.metrics import run_metrics
 from raglab.models import ChunkConfig, RetrievalConfig
@@ -86,10 +89,19 @@ def create_app(
     embedder=None,
     task_generator=None,
     reranker=None,
+    config: PlatformConfig | None = None,
 ) -> FastAPI:
     load_dotenv(Path.cwd() / ".env", override=False)
-    app = FastAPI(title="AI Studio", version="0.2.0")
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    platform_config = config or PlatformConfig.from_env()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        close_http_clients()
+
+    app = FastAPI(title="AI Studio", version="0.2.0", lifespan=lifespan)
+    app.state.config = platform_config
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform_config.allowed_hosts))
     store = Store(workspace)
     from raglab.agent_tools import install as install_tools
 
@@ -107,11 +119,10 @@ def create_app(
 
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
-        if request.method == "POST":
-            from urllib.parse import urlsplit
-
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            active_config = getattr(request.app.state, "config", platform_config)
             origin = request.headers.get("origin")
-            if origin and urlsplit(origin).hostname not in {"localhost", "127.0.0.1", "testserver"}:
+            if not active_config.is_origin_allowed(origin):
                 return JSONResponse({"detail": "Origine non consentita"}, status_code=403)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"

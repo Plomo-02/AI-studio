@@ -9,10 +9,12 @@ import time
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from cryptography.fernet import Fernet
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from raglab.config import PlatformConfig
+from raglab.http_client import pooled_client
+from raglab.secrets import SecretStore
 from raglab.storage import write_json
 
 CATALOG = [
@@ -98,7 +100,7 @@ def raw_connection(store, identifier):
     return (
         json.loads(path.read_text(encoding="utf-8")),
         path,
-        Fernet((_directory(store) / "master.key").read_bytes()),
+        SecretStore(_directory(store) / "master.key").fernet,
     )
 
 
@@ -141,7 +143,7 @@ def access_token(store, value):
         if not oauth.get("refresh_token"):
             raise ValueError("Accesso MCP scaduto: accedi nuovamente al servizio")
         try:
-            with httpx.Client(timeout=20, follow_redirects=False) as client:
+            with pooled_client(timeout=20, follow_redirects=False, client_cls=httpx.Client) as client:
                 tokens = token_request(
                     client, oauth, {"grant_type": "refresh_token", "refresh_token": oauth["refresh_token"]}
                 )
@@ -201,7 +203,7 @@ def discover(client, url):
     raise ValueError("Metadati del servizio di autorizzazione non disponibili")
 
 
-def install(app, store):
+def install(app, store, *, config: PlatformConfig | None = None):
     pending = {}
 
     @app.get("/api/mcp/catalog")
@@ -214,8 +216,12 @@ def install(app, store):
             value, _, cipher = raw_connection(store, identifier)
             if value.get("auth") != "oauth":
                 raise ValueError("Questa connessione usa un token Bearer")
-            redirect = str(request.base_url).rstrip("/") + "/api/mcp/oauth/callback"
-            with httpx.Client(timeout=20, follow_redirects=False) as client:
+            platform_config = (
+                getattr(request.app.state, "config", None) or config or PlatformConfig.from_env()
+            )
+            base_url = platform_config.public_base_url or str(request.base_url).rstrip("/")
+            redirect = base_url.rstrip("/") + "/api/mcp/oauth/callback"
+            with pooled_client(timeout=20, follow_redirects=False, client_cls=httpx.Client) as client:
                 auth, resource, scope = discover(client, value["url"])
                 client_id = value.get("client_id", "")
                 client_secret = (
@@ -306,7 +312,7 @@ def install(app, store):
                 status_code=400,
             )
         try:
-            with httpx.Client(timeout=20, follow_redirects=False) as client:
+            with pooled_client(timeout=20, follow_redirects=False, client_cls=httpx.Client) as client:
                 tokens = token_request(
                     client,
                     item["oauth"],

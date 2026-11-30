@@ -5,13 +5,14 @@ import math
 from uuid import uuid4
 
 import httpx
-from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import Field
 
 from raglab.agent_models import DecisionConfig
 from raglab.agent_tools import Connection
 from raglab.generation import GenerationError
+from raglab.http_client import pooled_client
+from raglab.secrets import SecretStore
 from raglab.storage import write_json
 
 
@@ -34,25 +35,18 @@ def connection(store, identifier, private=False):
     value = json.loads(path.read_text(encoding="utf-8"))
     secret = value.pop("secret")
     if private:
-        value["token"] = (
-            Fernet((directory(store) / "master.key").read_bytes()).decrypt(secret.encode()).decode()
-        )
+        value["token"] = SecretStore(directory(store) / "master.key").decrypt(secret)
     return value
 
 
 def save(store, config):
     path = directory(store)
-    key = path / "master.key"
-    try:
-        with key.open("xb") as output:
-            output.write(Fernet.generate_key())
-    except FileExistsError:
-        pass
+    secret_store = SecretStore(path / "master.key")
     identifier = uuid4().hex
     value = config.model_dump(include={"name", "url", "provider"})
     value.update(
         id=identifier,
-        secret=Fernet(key.read_bytes()).encrypt(config.token.get_secret_value().encode()).decode(),
+        secret=secret_store.encrypt(config.token.get_secret_value()),
     )
     write_json(path / f"{identifier}.json", value)
     return connection(store, identifier)
@@ -78,7 +72,9 @@ def decide(inputs, params, store, ledger, *, transport=None):
     def perform():
         try:
             headers = {"Authorization": "Bearer " + remote["token"]} if remote["token"] else {}
-            with httpx.Client(timeout=30, follow_redirects=False, transport=transport) as client:
+            with pooled_client(
+                timeout=30, follow_redirects=False, transport=transport, client_cls=httpx.Client
+            ) as client:
                 with client.stream("POST", remote["url"], json=payload, headers=headers) as response:
                     response.raise_for_status()
                     data = bytearray()
