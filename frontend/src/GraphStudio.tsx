@@ -1038,11 +1038,7 @@ export function GraphStudio({
             : n,
         ),
       );
-      if (debounce) {
-        historyRef.current?.pushDebounced(nextGraph, `param:${selectedId}:${key}`, 400);
-      } else {
-        historyRef.current?.pushSnapshot(nextGraph);
-      }
+      historyRef.current?.pushCoalesced(nextGraph, `param:${selectedId}:${key}`, debounce, 400);
     },
     [selectedId, disabled, setNodes],
   );
@@ -1078,7 +1074,7 @@ export function GraphStudio({
   }
 
   async function chooseTemplate(id: string) {
-    if (!id || disabled || !index) return;
+    if (!id || disabled) return;
     try {
       load(arranged(await api<Graph>(`/api/graphs/template/${id}`)), definitions, {
         historyMode: 'push',
@@ -1581,11 +1577,11 @@ export function GraphStudio({
 
           <select
             aria-label="Template Flowgraph"
-            disabled={disabled || !index}
+            disabled={disabled}
             value=""
             onChange={e => chooseTemplate(e.target.value)}
           >
-            <option value="">{index ? 'Template pipeline…' : 'Template dopo il primo indice'}</option>
+            <option value="">Template pipeline…</option>
             {templates.map(t => (
               <option value={t.id} key={t.id}>
                 {t.label}

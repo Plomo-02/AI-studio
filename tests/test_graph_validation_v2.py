@@ -193,3 +193,15 @@ def test_active_execution_endpoint_exposes_running_id_and_clears_after_cancel(la
         time.sleep(0.01)
 
     assert client.get("/api/executions/active").json() == {"active_id": None}
+
+
+def test_graph_template_works_in_draft_mode_without_index(tmp_path):
+    from raglab.storage import Store
+
+    store = Store(tmp_path / "empty_ws")
+    client = TestClient(create_app(store.root))
+    resp = client.get("/api/graphs/template/baseline")
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["kind"] == "query"
+    assert len(payload["nodes"]) == 5

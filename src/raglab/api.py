@@ -300,7 +300,11 @@ def create_app(
         from raglab.graph_studio import template_graph
 
         try:
-            graph = template_graph(current_index().chunk_config, name)
+            chunk_config = store.load_index().chunk_config
+        except ValueError:
+            chunk_config = ChunkConfig()
+        try:
+            graph = template_graph(chunk_config, name)
             if rewrite and not any(n.type == "rewrite" for n in graph.nodes):
                 from raglab.graph_studio import add_rewrite
 

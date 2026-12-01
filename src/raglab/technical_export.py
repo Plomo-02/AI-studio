@@ -75,12 +75,7 @@ def _document_parse_reports(index):
 def _kg_vector_summary(store, kg_id, embedding_config):
     descriptor = store.load_vector_index(kg_id, embedding_config.semantic_hash())
     if descriptor is None:
-        with store.connection() as db:
-            row = db.execute(
-                "SELECT artifact_hash FROM vector_indexes WHERE index_id=? LIMIT 1", (kg_id,)
-            ).fetchone()
-        if row is not None:
-            descriptor = store.get_json(row[0])
+        descriptor = store.find_any_vector_index(kg_id)
     if descriptor is None:
         return {"ready": False, "embedding_config": embedding_config.model_dump(mode="json")}
     return {

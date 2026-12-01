@@ -171,7 +171,12 @@ def create_app(
     def logout(request: Request):
         accounts.logout(request.cookies.get(COOKIE, ""))
         response = JSONResponse({"status": "logged_out"})
-        response.delete_cookie(COOKIE)
+        response.delete_cookie(
+            COOKIE,
+            httponly=True,
+            secure=platform_config.cookie_secure,
+            samesite=platform_config.cookie_samesite,
+        )
         return response
 
     @app.get("/api/account")

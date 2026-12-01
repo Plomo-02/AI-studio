@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from './api';
+import { shortName } from './formatters';
 import type { Account } from './AccountGate';
 import { ChunkingPanel, chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import type { StudioIndex } from './GraphStudio';
@@ -103,9 +104,6 @@ const strategies: Record<string, string> = {
   parent_child: 'Parent–child',
   sentence_window: 'Sentence window',
 };
-
-const shortName = (name: string) =>
-  name.replace(/^documents\//, '').replace(/\.md$/i, '').replace(/__/g, ' / ');
 
 const money = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed(6)}`);
 

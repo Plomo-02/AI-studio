@@ -412,3 +412,28 @@ def test_chunking_catalog_and_report_branding(web_lab):
     ]
     html = (store.root / "runs" / f"{run_id}.html").read_text(encoding="utf-8")
     assert f"<title>AI Studio — {run_id}</title>" in html
+
+
+def test_delete_index_conflicts_when_referenced_by_conversation(web_lab):
+    index, _, _, _, _ = web_lab
+    client = _client(web_lab)
+    old_index = client.post(
+        "/api/chunking/apply",
+        json={
+            "config": {"strategy": "tokens", "max_tokens": 14, "overlap": 2},
+            "source_index_id": index.id,
+            "activate": False,
+        },
+    ).json()["index_id"]
+
+    conv_id = client.post(
+        "/api/conversations",
+        json={"index_id": old_index, "title": "Chat legata a vecchio indice"},
+    ).json()["id"]
+
+    blocked = client.delete(f"/api/indexes/{old_index}")
+    assert blocked.status_code == 409, blocked.text
+    assert "conversazioni" in blocked.json()["detail"].lower()
+
+    assert client.delete(f"/api/conversations/{conv_id}").status_code == 200
+    assert client.delete(f"/api/indexes/{old_index}").status_code == 200

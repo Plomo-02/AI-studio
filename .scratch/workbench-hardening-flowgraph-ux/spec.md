@@ -1,6 +1,6 @@
 # AI Studio — Consolidamento Workbench Locale, Affidabilità Core, Flowgraph Studio UX e Igiene Repository
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

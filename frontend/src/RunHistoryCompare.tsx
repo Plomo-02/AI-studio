@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './api';
+import { shortName } from './formatters';
 import {
   computeMetricDeltas,
   diffRunChunks,
@@ -41,9 +42,6 @@ const formatMoney = (n: number | null | undefined) => (n == null ? '—' : `$${n
 
 const formatPercent = (n: number | null | undefined) =>
   n == null ? '—' : `${formatNumber(n * 100, 1)}%`;
-
-const shortName = (name: string) =>
-  name.replace(/^documents\//, '').replace(/\.md$/i, '').replace(/__/g, ' / ');
 
 function formatDateTime(iso: string): string {
   const date = new Date(iso);

@@ -395,6 +395,11 @@ class Store:
                     "Impossibile eliminare l'indice: è utilizzato da un grafo GraphRAG. "
                     "Conservato per preservare la provenienza."
                 )
+            if db.execute("SELECT 1 FROM conversations WHERE index_id=? LIMIT 1", (index_id,)).fetchone():
+                raise ResourceConflictError(
+                    "Impossibile eliminare l'indice: è utilizzato da una o più conversazioni. "
+                    "Elimina prima le conversazioni collegate per preservare la provenienza."
+                )
             run_rows = db.execute("SELECT status, artifact_hash FROM runs").fetchall()
         for status, artifact_hash in run_rows:
             if status == "running":
@@ -842,6 +847,15 @@ class Store:
                 (index_id, config_hash),
             ).fetchone()
         return json.loads(self.read_bytes(row[0])) if row else None
+
+    def find_any_vector_index(self, index_id: str) -> dict | None:
+        """Return any stored vector index descriptor for the given index or KG id."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT artifact_hash FROM vector_indexes WHERE index_id=? LIMIT 1",
+                (index_id,),
+            ).fetchone()
+        return self.get_json(row[0]) if row is not None else None
 
     def save_vector_index(self, index_id: str, config_hash: str, data: dict) -> None:
         artifact = self.put_json(data)

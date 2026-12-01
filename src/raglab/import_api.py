@@ -254,6 +254,7 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
                         ledger,
                         parser,
                         attachments=attachments,
+                        check_cancelled=ctx.check_cancelled,
                     )
                     documents.append(doc)
                     ctx.update_progress(
@@ -331,6 +332,7 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
                         actual_embedder,
                         audit=audit,
                         budget=budget,
+                        check_cancelled=ctx.check_cancelled,
                     )
                 chunks = []
                 for idx, doc in enumerate(documents, 1):

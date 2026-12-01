@@ -796,3 +796,86 @@ def test_concurrent_models_catalog_and_oauth_pending_thread_safety(tmp_path, cou
     assert len(set(states)) == 6
     cb = client.get("/api/mcp/oauth/callback", params={"state": states[0], "code": "abc"})
     assert cb.status_code == 200
+
+
+def test_parse_document_and_prepare_semantics_check_cancellation_between_steps(lab):
+    import io
+
+    import numpy as np
+    import pytest
+    from pypdf import PdfWriter
+
+    from raglab.document_parsing import parse_document
+    from raglab.embeddings import EmbeddingConfig
+    from raglab.models import ChunkConfig, Document, TextUnit
+    from raglab.pdf_models import Element, ParseConfig
+    from raglab.pipeline import Ledger
+    from raglab.progress import ExecutionCancelledError
+    from raglab.semantic_chunking import prepare_semantics
+
+    _, store, counter, _ = lab
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.add_blank_page(width=200, height=200)
+    pdf_buf = io.BytesIO()
+    writer.write(pdf_buf)
+
+    pages_seen = 0
+
+    class FakeParser:
+        def parse(self, raw, mime, task, context, ledger):
+            return [Element(kind="text", text="Pagina valida")], None
+
+    def cancel_on_second_page():
+        nonlocal pages_seen
+        pages_seen += 1
+        if pages_seen >= 2:
+            raise ExecutionCancelledError("Parsing annullato")
+
+    with pytest.raises(ExecutionCancelledError):
+        parse_document(
+            "two-pages.pdf",
+            pdf_buf.getvalue(),
+            ParseConfig(mode="vision"),
+            store,
+            Ledger(store, "c" * 32),
+            FakeParser(),
+            check_cancelled=cancel_on_second_page,
+        )
+    assert pages_seen == 2
+
+    doc = Document(
+        id="d" * 64,
+        name="long.md",
+        raw_hash="r" * 64,
+        canonical_hash="c" * 64,
+        parser="test",
+        format="markdown",
+        text=" ".join(f"Frase numero {i} con contenuto sufficiente per batch separati." for i in range(40)),
+        units=(TextUnit(start=0, end=2000),),
+    )
+
+    class TwoDimEmbedder:
+        config = EmbeddingConfig(dimensions=2, batch_size=2, max_batch_bytes=2000)
+
+        def embed(self, texts):
+            return np.ones((len(texts), 2), dtype=np.float32), {"requests_attempted": 1, "cost": 0}
+
+    batches_seen = 0
+
+    def cancel_on_second_batch():
+        nonlocal batches_seen
+        batches_seen += 1
+        if batches_seen >= 2:
+            raise ExecutionCancelledError("Chunking semantico annullato")
+
+    with pytest.raises(ExecutionCancelledError):
+        prepare_semantics(
+            [doc],
+            ChunkConfig(strategy="semantic", max_tokens=120, semantic_min_tokens=16),
+            counter,
+            store,
+            TwoDimEmbedder(),
+            check_cancelled=cancel_on_second_batch,
+        )
+    assert batches_seen == 2

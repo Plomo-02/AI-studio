@@ -172,7 +172,16 @@ def chunk_job(
             cancel_check()
         if config.strategy == "semantic":
             # Budget verificato sull'intero corpus PRIMA della prima richiesta a pagamento.
-            prepare_semantics(documents, config, counter, store, actual_embedder, audit=audit, budget=budget)
+            prepare_semantics(
+                documents,
+                config,
+                counter,
+                store,
+                actual_embedder,
+                audit=audit,
+                budget=budget,
+                check_cancelled=cancel_check,
+            )
 
         def chunk_handler(inputs, params):
             chunks = []

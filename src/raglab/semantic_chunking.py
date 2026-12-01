@@ -55,7 +55,9 @@ def semantic_plan(documents, config, counter, store, embedding_config, budget=No
     }
 
 
-def prepare_semantics(documents, config, counter, store, embedder, *, audit=None, budget=None):
+def prepare_semantics(
+    documents, config, counter, store, embedder, *, audit=None, budget=None, check_cancelled=None
+):
     audit = audit if audit is not None else {}
     plan = semantic_plan(documents, config, counter, store, embedder.config, budget)
     audit.setdefault("plan", {k: v for k, v in plan.items() if k != "batches"})
@@ -66,6 +68,8 @@ def prepare_semantics(documents, config, counter, store, embedder, *, audit=None
     calls = audit.setdefault("calls", [])
     started = time.monotonic()
     for batch in plan["batches"]:
+        if check_cancelled is not None:
+            check_cancelled()
         if time.monotonic() - started > 300:
             raise ValueError("Tempo massimo chunking raggiunto; embedding parziali conservati in cache")
         if audit.get("job_id"):
