@@ -35,5 +35,6 @@
 .technical-dialog header { display: flex; justify-content: space-between; align-items: flex-start; }
 .technical-dialog header button { background: transparent; border: 0; color: #77809a; }
 .technical-dialog h2 { margin: 8px 0; }
+.technical-dialog .studio-checkbox { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: 13px; color: #162642; }
 .technical-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 55vh; overflow: auto; font: 12px/1.65 ui-monospace, monospace; background: #f7f6fc; border-radius: 12px; padding: 20px; margin-top: 22px; }
 @media(max-width:800px) { .experiment-panel { padding: 18px; } .experiment-columns { grid-template-columns: 1fr; gap: 10px; } .experiment-axis { grid-template-columns: 1fr 1fr; border-bottom: 1px solid #e9e5f2; padding: 10px 0; } .experiment-axis label:nth-child(3) { grid-column: 1 / -1; } .experiment-axis .studio-icon-button { grid-column: 2; margin-top: 0; justify-self: end; } .metrics-guide { overflow-x: auto; } .metrics-guide table { min-width: 550px; } .technical-dialog { padding: 17px; } }
