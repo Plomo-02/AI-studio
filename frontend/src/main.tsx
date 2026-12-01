@@ -562,7 +562,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
           </div>
         </header>
 
-        <main className="workspace-main">
+        <main className={`workspace-main ${section === 'graphs' ? 'workspace-main-studio' : ''}`}>
           {error && (
             <div role="alert" className="error-banner">
               <Activity size={17} />
@@ -573,23 +573,28 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
             </div>
           )}
 
-          <div className={section === 'graphs' ? 'workspace-heading' : 'page-heading'}>
-            <div>
-              <span className="eyebrow">
-                <span />
-                {meta.eyebrow}
+          {section !== 'graphs' && (
+            <div className="page-heading">
+              <div>
+                <span className="eyebrow">
+                  <span />
+                  {meta.eyebrow}
+                </span>
+                <h1>{meta.title}</h1>
+                <p>{meta.description}</p>
+              </div>
+              <span className="workspace-model">
+                <Sparkles size={16} />
+                {status?.model ?? 'Caricamento…'}
               </span>
-              <h1>{meta.title}</h1>
-              <p>{meta.description}</p>
             </div>
-            <span className="workspace-model">
-              <Sparkles size={16} />
-              {status?.model ?? 'Caricamento…'}
-            </span>
-          </div>
+          )}
 
           {status && !index && !['documents', 'settings', 'knowledge'].includes(section) && (
-            <section className="panel workspace-onboarding" aria-label="Avvio rapido workspace">
+            <section
+              className={`panel workspace-onboarding ${section === 'graphs' ? 'compact' : ''}`}
+              aria-label="Avvio rapido workspace"
+            >
               <div>
                 <strong>Workspace vuoto: nessun documento indicizzato.</strong>
                 <p>
@@ -620,7 +625,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
           )}
 
           {/* Flowgraph stays mounted while hidden so canvas zoom/undo state persists across sections, with keyboard shortcuts disabled when inactive */}
-          <div hidden={section !== 'graphs'}>
+          <div className="workspace-studio-host" hidden={section !== 'graphs'}>
             {status ? (
               <GraphStudio
                 active={section === 'graphs'}

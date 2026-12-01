@@ -38,10 +38,161 @@ export function duplicateNode(graph: Graph, id: string, activeIndex: string): Gr
     edges: [...graph.edges, ...graph.edges.filter(e => e.target === id).map(e => ({ ...e, target: copyId }))],
     layout: { ...graph.layout, [copyId]: { x: base.x + 70, y: base.y + 260 } } };
 }
+export const PASS_THROUGH_KINDS = new Set(['mmr', 'rerank', 'rewrite', 'multi_query', 'hyde']);
+const NODE_ID_PATTERN = /^[a-zA-Z0-9_-]{1,80}$/;
+const PASS_THROUGH_PORTS: Record<string, { inputs: Record<string, string>; outputs: Record<string, string> }> = {
+  rewrite: { inputs: { query: 'Query' }, outputs: { query: 'Query' } },
+  multi_query: { inputs: { query: 'Query' }, outputs: { query: 'Query' } },
+  hyde: { inputs: { query: 'Query' }, outputs: { query: 'Query' } },
+  mmr: { inputs: { evidence: 'Evidence[]' }, outputs: { evidence: 'Evidence[]' } },
+  rerank: { inputs: { query: 'Query', evidence: 'Evidence[]' }, outputs: { evidence: 'Evidence[]' } },
+};
+
 export function removeNode(graph: Graph, id: string): Graph {
   const layout = { ...graph.layout }; delete layout[id];
   return { ...graph, result_node: graph.result_node === id ? undefined : graph.result_node,
     nodes: graph.nodes.filter(n => n.id !== id), edges: graph.edges.filter(e => e.source !== id && e.target !== id), layout };
+}
+
+export function removeNodeWithAutoSplice(graph: Graph, nodeId: string, definitions?: NodeDefinition[]): Graph {
+  const target = graph.nodes.find(n => n.id === nodeId);
+  if (!target) return graph;
+  if (!PASS_THROUGH_KINDS.has(target.type)) return removeNode(graph, nodeId);
+
+  const byId = new Map(graph.nodes.map(n => [n.id, n]));
+  const defByType = new Map((definitions ?? []).map(d => [d.type, d]));
+  const targetPorts = defByType.get(target.type) ?? PASS_THROUGH_PORTS[target.type];
+  const incoming = graph.edges.filter(e => e.target === nodeId);
+  const outgoing = graph.edges.filter(e => e.source === nodeId);
+  const baseEdges = graph.edges.filter(e => e.source !== nodeId && e.target !== nodeId);
+  const occupiedTargets = new Set(baseEdges.map(e => `${e.target}\0${e.target_port}`));
+  const spliced: GraphEdge[] = [];
+
+  for (const outEdge of outgoing) {
+    const outType = targetPorts?.outputs[outEdge.source_port];
+    const match =
+      incoming.find(inEdge => inEdge.target_port === outEdge.source_port && (!outType || targetPorts?.inputs[inEdge.target_port] === outType)) ??
+      (outType ? incoming.find(inEdge => targetPorts?.inputs[inEdge.target_port] === outType) : undefined);
+    if (!match || match.source === outEdge.target) continue;
+
+    const srcNode = byId.get(match.source);
+    const dstNode = byId.get(outEdge.target);
+    const srcType = srcNode ? defByType.get(srcNode.type)?.outputs[match.source_port] : undefined;
+    const dstType = dstNode ? defByType.get(dstNode.type)?.inputs[outEdge.target_port] : undefined;
+    if (srcType && dstType && srcType !== dstType) continue;
+
+    const targetKey = `${outEdge.target}\0${outEdge.target_port}`;
+    if (occupiedTargets.has(targetKey)) continue;
+    occupiedTargets.add(targetKey);
+    spliced.push({
+      source: match.source,
+      source_port: match.source_port,
+      target: outEdge.target,
+      target_port: outEdge.target_port,
+    });
+  }
+
+  const layout = { ...graph.layout };
+  delete layout[nodeId];
+  return {
+    ...graph,
+    result_node: graph.result_node === nodeId ? undefined : graph.result_node,
+    nodes: graph.nodes.filter(n => n.id !== nodeId),
+    edges: [...baseEdges, ...spliced],
+    layout,
+  };
+}
+
+export function isValidNodeId(id: string): boolean {
+  return NODE_ID_PATTERN.test(id);
+}
+
+export function renameNodeId(graph: Graph, oldId: string, newId: string): Graph {
+  if (!isValidNodeId(newId)) {
+    throw new Error('ID nodo non valido: usa 1-80 caratteri tra lettere, numeri, "_" e "-".');
+  }
+  if (oldId === newId) return graph;
+  if (!graph.nodes.some(n => n.id === oldId)) return graph;
+  if (graph.nodes.some(n => n.id === newId)) {
+    throw new Error(`Esiste già un nodo con ID "${newId}".`);
+  }
+
+  const layout = { ...graph.layout };
+  if (layout[oldId]) {
+    layout[newId] = { ...layout[oldId] };
+    delete layout[oldId];
+  }
+
+  return {
+    ...graph,
+    result_node: graph.result_node === oldId ? newId : graph.result_node,
+    nodes: graph.nodes.map(n => (n.id === oldId ? { ...n, id: newId } : n)),
+    edges: graph.edges.map(e => ({
+      ...e,
+      source: e.source === oldId ? newId : e.source,
+      target: e.target === oldId ? newId : e.target,
+    })),
+    layout,
+  };
+}
+
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeValue);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      if (record[key] !== undefined) sorted[key] = canonicalizeValue(record[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function graphSignature(graph: Graph): string {
+  const normalized = normalizeGraph(graph);
+  const nodes = [...normalized.nodes]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map(n => ({ id: n.id, type: n.type, parameters: canonicalizeValue(n.parameters ?? {}) }));
+  const edges = [...normalized.edges]
+    .map(e => ({ source: e.source, source_port: e.source_port, target: e.target, target_port: e.target_port }))
+    .sort((a, b) =>
+      a.source.localeCompare(b.source) ||
+      a.source_port.localeCompare(b.source_port) ||
+      a.target.localeCompare(b.target) ||
+      a.target_port.localeCompare(b.target_port),
+    );
+  const layout: Record<string, { x: number; y: number; reverse: boolean }> = {};
+  for (const id of Object.keys(normalized.layout ?? {}).sort()) {
+    const pos = normalized.layout[id];
+    if (pos) {
+      layout[id] = {
+        x: Math.round((pos.x ?? 0) * 100) / 100,
+        y: Math.round((pos.y ?? 0) * 100) / 100,
+        reverse: Boolean(pos.reverse),
+      };
+    }
+  }
+  return JSON.stringify({
+    schema_version: normalized.schema_version,
+    kind: normalized.kind,
+    result_node: normalized.result_node || null,
+    nodes,
+    edges,
+    layout,
+  });
+}
+
+export function isGraphDirty(
+  draft: Graph,
+  saved: Graph | null,
+  options?: { draftName?: string; savedName?: string },
+): boolean {
+  if (options?.draftName !== undefined && options?.savedName !== undefined && options.draftName !== options.savedName) {
+    return true;
+  }
+  if (!saved) return draft.nodes.length > 0;
+  return graphSignature(draft) !== graphSignature(saved);
 }
 export function normalizeGraph(graph: Graph): Graph {
   const mmr = new Set(graph.nodes.filter(n => n.type === 'mmr').map(n => n.id));

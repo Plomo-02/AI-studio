@@ -1,42 +1,165 @@
-import { api } from './api';
-import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
-import { ConnectionFields } from './ConnectionFields';
-import { NodePalette } from './NodePalette';
-import { displayEdges, EdgeFlowDetails, FlowIcon, FlowLegend, stateLabels } from './GraphFlow';
-import { AgentFields, ToolFields, agentKinds } from './AgentFields';
-import { RouterFields } from './DecisionFields';
-import { LiveTrace, type LiveEvent } from './LiveTrace';
-import { ExperimentPanel } from './ExperimentPanel';
-import { TechnicalExport } from './TechnicalExport';
-import { userStorage } from './userStorage';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type ReactFlowInstance } from '@xyflow/react';
-import { Activity, ArrowDownToLine, ArrowLeftRight, ArrowRight, Check, ChevronDown, Code2, Copy, FileUp, GitBranch, Layers3, LoaderCircle, Maximize2, Play, Plus, RotateCcw, Save, Settings2, ShieldCheck, Trash2, Undo2, X } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MarkerType,
+  MiniMap,
+  ReactFlow,
+  useEdgesState,
+  useNodesState,
+  type Connection,
+  type Edge,
+  type OnConnectStartParams,
+  type ReactFlowInstance,
+} from '@xyflow/react';
+import {
+  Activity,
+  ArrowDownToLine,
+  ArrowLeftRight,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Copy,
+  FileUp,
+  FlaskConical,
+  GitBranch,
+  Layers3,
+  LoaderCircle,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  Play,
+  Redo2,
+  Save,
+  ScanSearch,
+  Settings2,
+  ShieldCheck,
+  Terminal,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './graph-studio.css';
 import './experiments.css';
-import { RewriteFields } from './MemoryFields';
-import { RewriteResult } from './RewriteResult';
-import type { Conversation } from './memoryTypes';
+import { api } from './api';
+import { AgentFields, ToolFields, agentKinds } from './AgentFields';
+import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
+import { ConnectionFields } from './ConnectionFields';
+import { RouterFields } from './DecisionFields';
+import { ExperimentPanel } from './ExperimentPanel';
 import { GraphAgentFields } from './GraphAgentFields';
 import { GraphAgentResult } from './GraphAgentResult';
+import { displayEdges, EdgeFlowDetails, FlowIcon, FlowLegend, stateLabels } from './GraphFlow';
+import { GraphHistory } from './graphHistory';
+import {
+  StudioNode,
+  portColors,
+  type ConnectingPortInfo,
+  type StudioFlowNode,
+} from './GraphNode';
+import {
+  arranged,
+  duplicateNode,
+  graphSignature,
+  insertOptional,
+  isGraphDirty,
+  isValidNodeId,
+  normalizeGraph,
+  removeNodeWithAutoSplice,
+  renameNodeId,
+  swapPostprocessors,
+  uniqueNodeId,
+  type Graph,
+  type GraphEdge,
+  type GraphPlan,
+  type GraphVersion,
+  type NodeDefinition,
+} from './graphTypes';
 import { KnowledgeFields } from './KnowledgeFields';
-import { StudioNode, portColors, type StudioFlowNode } from './GraphNode';
-import { arranged, duplicateNode, insertOptional, pipelineOrder, normalizeGraph, removeNode, swapPostprocessors, uniqueNodeId, type Graph, type GraphEdge, type GraphPlan, type GraphVersion, type NodeDefinition } from './graphTypes';
+import { LiveTrace, type LiveEvent } from './LiveTrace';
+import { RewriteFields } from './MemoryFields';
+import type { Conversation } from './memoryTypes';
+import { NodePalette } from './NodePalette';
+import { RewriteResult } from './RewriteResult';
+import { TechnicalExport } from './TechnicalExport';
 import type { Example, Run, Status } from './types';
+import { userStorage } from './userStorage';
 
-export type StudioIndex = { id: string; documents: number; chunks: number; names: string[]; chunk_config: ChunkConfig };
+export type StudioIndex = {
+  id: string;
+  documents: number;
+  chunks: number;
+  names: string[];
+  chunk_config: ChunkConfig;
+};
+
+type DockTab = 'run' | 'trace' | 'validation' | 'experiments';
+
 const nodeTypes = { studio: StudioNode };
 const draftKey = 'ragstudio.query-graph.v1';
 const emptyGraph: Graph = { schema_version: 1, kind: 'query', nodes: [], edges: [], layout: {} };
-const fmtCost = (value: number | null | undefined) => value == null ? 'non riportato' : `$${value.toFixed(6)}`;
+const fmtCost = (value: number | null | undefined) => (value == null ? 'non riportato' : `$${value.toFixed(6)}`);
 const edgeId = (e: GraphEdge) => `${e.source}.${e.source_port}-${e.target}.${e.target_port}`;
+
 type ArtifactView = { input: unknown; output: unknown; event: { error?: string }; calls: unknown[] };
 
-export function GraphStudio({ active = true, status, examples, locked, lastRun, conversation, onBusy, onRun, onOpenResult, onChunking, onPrepareDense, onKnowledge, loadRevision = 0, onDocuments, indexUpdate, experimentRevision = 0, incomingGraph = null, onGraphChange }: {
-  active?: boolean; incomingGraph?: { graph: Graph; name: string; revision: number } | null; onGraphChange?: (graph: Graph) => void; experimentRevision?: number; loadRevision?: number; onDocuments: () => void; indexUpdate?: { nodeId: string; indexId: string; revision: number } | null;
-  conversation: Conversation | null; status: Status; examples: Example[]; locked: boolean; lastRun: Run | null; onBusy: (busy: boolean) => void;
-  onRun: (run: Run) => Promise<void>; onOpenResult: () => void; onChunking: (nodeId: string, index: StudioIndex) => void; onPrepareDense: () => void; onKnowledge: () => void;
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], dialog'));
+}
+
+export function GraphStudio({
+  active = true,
+  status,
+  examples,
+  locked,
+  lastRun,
+  conversation,
+  onBusy,
+  onRun,
+  onOpenResult,
+  onChunking,
+  onPrepareDense,
+  onKnowledge,
+  loadRevision = 0,
+  onDocuments,
+  indexUpdate,
+  experimentRevision = 0,
+  incomingGraph = null,
+  onGraphChange,
+}: {
+  active?: boolean;
+  incomingGraph?: { graph: Graph; name: string; revision: number } | null;
+  onGraphChange?: (graph: Graph) => void;
+  experimentRevision?: number;
+  loadRevision?: number;
+  onDocuments: () => void;
+  indexUpdate?: { nodeId: string; indexId: string; revision: number } | null;
+  conversation: Conversation | null;
+  status: Status;
+  examples: Example[];
+  locked: boolean;
+  lastRun: Run | null;
+  onBusy: (busy: boolean) => void;
+  onRun: (run: Run) => Promise<void>;
+  onOpenResult: () => void;
+  onChunking: (nodeId: string, index: StudioIndex) => void;
+  onPrepareDense: () => void;
+  onKnowledge: () => void;
 }) {
   const [definitions, setDefinitions] = useState<NodeDefinition[]>([]);
   const [templates, setTemplates] = useState<{ id: string; label: string }[]>([]);
@@ -45,12 +168,19 @@ export function GraphStudio({ active = true, status, examples, locked, lastRun, 
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedId, setSelectedId] = useState('');
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(() => window.innerWidth > 700);
+  const [paletteOpen, setPaletteOpen] = useState(() => window.innerWidth > 900);
+  const [dockOpen, setDockOpen] = useState(true);
+  const [dockTab, setDockTab] = useState<DockTab>('run');
+  const [dockHeight, setDockHeight] = useState(250);
   const [resultNode, setResultNode] = useState('generate');
-  const [indexVersions, setIndexVersions] = useState<{ id: string; documents: number; chunks: number; config: ChunkConfig }[]>([]);
+  const [indexVersions, setIndexVersions] = useState<
+    { id: string; documents: number; chunks: number; config: ChunkConfig }[]
+  >([]);
   const [indexDetails, setIndexDetails] = useState<Record<string, StudioIndex>>({});
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [connectingPort, setConnectingPort] = useState<ConnectingPortInfo | null>(null);
   const [name, setName] = useState('La mia pipeline');
+  const [savedBaseline, setSavedBaseline] = useState<{ graph: Graph; name: string } | null>(null);
   const [versions, setVersions] = useState<GraphVersion[]>([]);
   const [plan, setPlan] = useState<GraphPlan | null>(null);
   const [planBody, setPlanBody] = useState('');
@@ -66,123 +196,372 @@ export function GraphStudio({ active = true, status, examples, locked, lastRun, 
   const [running, setRunning] = useState(false);
   const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
   const [executionId, setExecutionId] = useState('');
-  useEffect(() => {
-    if (running) return;
-    const identifier = lastRun?.execution_id;
-    if (!identifier) { setLiveEvents([]); setExecutionId(''); return; }
-    if (identifier === executionId) return;
-    let cancelled = false;
-    const controller = new AbortController();
-    api.text(`/api/executions/${identifier}/logs`, {
-      signal: controller.signal,
-      fallbackMessage: 'Registro della run non disponibile.',
-    }).then(raw => {
-      const events = raw.trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as LiveEvent);
-      if (!cancelled) { setExecutionId(identifier); setLiveEvents(events); }
-    }).catch(e => {
-      if (!cancelled && !(e instanceof Error && e.name === 'AbortError')) setError((e as Error).message);
-    });
-    return () => { cancelled = true; controller.abort(); };
-  }, [lastRun?.run_id]);
   const [saving, setSaving] = useState(false);
   const [artifacts, setArtifacts] = useState<ArtifactView | null>(null);
   const [artifactTab, setArtifactTab] = useState('output');
   const [artifactExpanded, setArtifactExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [showExperiments, setShowExperiments] = useState(false);
-  useEffect(() => { if (experimentRevision > 0) setShowExperiments(true); }, [experimentRevision]);
-  const [undoCount, setUndoCount] = useState(0);
+  const [nodeIdDraft, setNodeIdDraft] = useState('');
+  const [renameError, setRenameError] = useState('');
+  const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
+
   const rf = useRef<ReactFlowInstance<StudioFlowNode, Edge> | null>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const upload = useRef<HTMLInputElement>(null);
-  const undo = useRef<Graph[]>([]);
-  const index = status.index;
-  const graph = useMemo<Graph>(() => ({ schema_version: 1, kind: 'query', result_node: resultNode || undefined, nodes: nodes.map(n => ({ id: n.id, type: n.data.kind, parameters: n.data.parameters })), edges: edges.map(e => ({ source: e.source, source_port: e.sourceHandle ?? '', target: e.target, target_port: e.targetHandle ?? '' })), layout: Object.fromEntries(nodes.map(n => [n.id, { ...n.position, reverse: n.data.reverse ?? false }])) }), [nodes, edges, resultNode]);
-  useEffect(() => { if (graph.nodes.length) onGraphChange?.(graph); }, [JSON.stringify(graph)]);
-  const graphRef = useRef(graph); graphRef.current = graph;
-  const body = JSON.stringify({ graph, index_id: index?.id ?? null, generate, max_api_calls: maxCalls, conversation_id: conversation?.id ?? null, conversation_revision: conversation?.revision ?? null });
-  const selected = nodes.find(n => n.id === selectedId);
-  const activePlan = planBody === body ? plan : null;
-  const matchingRun = !running && lastRun && lastRun.flow && activePlan && lastRun.graph_hash === activePlan.graph_hash
-    && (lastRun.generation_enabled == null || lastRun.generation_enabled === generate)
-    && Object.entries(activePlan?.index_refs ?? {}).every(([node, id]) => (lastRun.flow?.index_refs?.[node] ?? lastRun.index_id) === id) ? lastRun : null;
-  const renderedEdges = displayEdges(edges, matchingRun, activePlan);
-  const disabled = locked || running || saving;
-  const openSettings = (id: string) => {
-    setSelectedId(id); setSelectedEdge(null);
-    setInspectorOpen(true);
-  };
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  const historyRef = useRef<GraphHistory<Graph> | null>(null);
+  if (!historyRef.current) {
+    historyRef.current = new GraphHistory<Graph>(emptyGraph, {
+      maxSize: 50,
+      isEqual: (a, b) => graphSignature(a) === graphSignature(b),
+      onChange: () => {
+        const h = historyRef.current;
+        if (h) setHistoryState({ canUndo: h.canUndo, canRedo: h.canRedo });
+      },
+    });
+  }
+
   useEffect(() => {
-    if (!active || !inspectorOpen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setInspectorOpen(false); setSelectedEdge(null); } };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
-  }, [active, inspectorOpen]);
-  const renderedNodes: StudioFlowNode[] = nodes.map(n => {
-    const event = matchingRun?.trace.find(e => e.node_id === n.id);
-    const liveNode = running ? liveEvents.filter(e => e.node_id === n.id && ['node_started', 'node_finished'].includes(e.kind)).at(-1) : undefined;
-    return { ...n, selected: n.id === selectedId, data: { ...n.data, status: liveNode ? liveNode.kind === 'node_started' ? 'running' : liveNode.status : matchingRun?.flow?.node_states[n.id] ?? event?.status ?? (activePlan && !activePlan.order.includes(n.id) ? 'excluded' : undefined), order: event ? event.sequence : undefined, reason: event?.error ?? (typeof event?.diagnostics?.reason === 'string' ? event.diagnostics.reason : undefined), availableTools: Array.isArray(event?.diagnostics?.available_tools) ? event.diagnostics.available_tools as string[] : undefined, runtimeSummary: event?.diagnostics?.configuration ? JSON.stringify(event.diagnostics.configuration) : undefined, duration: event?.duration_ms, disabled, indexSummary: n.data.kind === 'index_ref' ? (() => { const source = indexDetails[String(n.data.parameters.index_id ?? index?.id ?? '')] ?? (n.data.parameters.index_id ? null : index); return source ? { id: source.id, documents: source.documents, chunks: source.chunks, strategy: chunkingLabel(source.chunk_config.strategy), chunkTokens: source.chunk_config.max_tokens, pinned: !!n.data.parameters.index_id } : undefined; })() : undefined, onDuplicate: () => duplicate(n.id), onRemove: () => remove(n.id),
-      onSettings: () => openSettings(n.id), onQuickChange: (key: string, value: unknown) => {
-        if (disabled) return;
-        remember(); setNodes(previous => previous.map(item => item.id === n.id ? { ...item, data: { ...item.data, parameters: { ...item.data.parameters, [key]: value } } } : item));
-      } } };
+    return () => {
+      historyRef.current?.dispose();
+      resizeCleanupRef.current?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (experimentRevision > 0) {
+      setDockTab('experiments');
+      setDockOpen(true);
+    }
+  }, [experimentRevision]);
+
+  useEffect(() => {
+    if (running) return;
+    const identifier = lastRun?.execution_id;
+    if (!identifier) {
+      setLiveEvents([]);
+      setExecutionId('');
+      return;
+    }
+    if (identifier === executionId) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    api
+      .text(`/api/executions/${identifier}/logs`, {
+        signal: controller.signal,
+        fallbackMessage: 'Registro della run non disponibile.',
+      })
+      .then(raw => {
+        const events = raw
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map(line => JSON.parse(line) as LiveEvent);
+        if (!cancelled) {
+          setExecutionId(identifier);
+          setLiveEvents(events);
+        }
+      })
+      .catch(e => {
+        if (!cancelled && !(e instanceof Error && e.name === 'AbortError')) {
+          setError((e as Error).message);
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [lastRun?.run_id]);
+
+  const index = status.index;
+  const graph = useMemo<Graph>(
+    () => ({
+      schema_version: 1,
+      kind: 'query',
+      result_node: resultNode || undefined,
+      nodes: nodes.map(n => ({ id: n.id, type: n.data.kind, parameters: n.data.parameters })),
+      edges: edges.map(e => ({
+        source: e.source,
+        source_port: e.sourceHandle ?? '',
+        target: e.target,
+        target_port: e.targetHandle ?? '',
+      })),
+      layout: Object.fromEntries(
+        nodes.map(n => [n.id, { ...n.position, reverse: n.data.reverse ?? false }]),
+      ),
+    }),
+    [nodes, edges, resultNode],
+  );
+
+  const graphSig = useMemo(() => graphSignature(graph), [graph]);
+  useEffect(() => {
+    if (graph.nodes.length) onGraphChange?.(graph);
+  }, [graphSig]);
+
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const definitionsRef = useRef(definitions);
+  definitionsRef.current = definitions;
+
+  const isDirty = useMemo(() => {
+    if (!editorLoaded) return false;
+    return isGraphDirty(graph, savedBaseline?.graph ?? null, {
+      draftName: name,
+      savedName: savedBaseline?.name,
+    });
+  }, [editorLoaded, graph, savedBaseline, name]);
+
+  const body = JSON.stringify({
+    graph,
+    index_id: index?.id ?? null,
+    generate,
+    max_api_calls: maxCalls,
+    conversation_id: conversation?.id ?? null,
+    conversation_revision: conversation?.revision ?? null,
   });
-  const referencedIndexes = JSON.stringify(nodes.filter(n => n.data.kind === 'index_ref').map(n => String(n.data.parameters.index_id ?? index?.id ?? '')).filter(Boolean));
+
+  const selected = nodes.find(n => n.id === selectedId);
+  useEffect(() => {
+    setNodeIdDraft(selected?.id ?? '');
+    setRenameError('');
+  }, [selected?.id]);
+
+  const activePlan = planBody === body ? plan : null;
+  const matchingRun =
+    !running &&
+    lastRun &&
+    lastRun.flow &&
+    activePlan &&
+    lastRun.graph_hash === activePlan.graph_hash &&
+    (lastRun.generation_enabled == null || lastRun.generation_enabled === generate) &&
+    Object.entries(activePlan?.index_refs ?? {}).every(
+      ([node, id]) => (lastRun.flow?.index_refs?.[node] ?? lastRun.index_id) === id,
+    )
+      ? lastRun
+      : null;
+
+  const renderedEdges = useMemo(
+    () => displayEdges(edges, matchingRun, activePlan),
+    [edges, matchingRun, activePlan],
+  );
+  const disabled = locked || running || saving;
+
+  const openSettings = useCallback((id: string) => {
+    setSelectedId(id);
+    setSelectedEdge(null);
+    setInspectorOpen(true);
+  }, []);
+
+  const fitCanvasView = useCallback((targetNodes?: StudioFlowNode[]) => {
+    window.setTimeout(() => {
+      const list = targetNodes ?? [];
+      const focus = list.find(n => ['retrieve', 'graph_retrieve'].includes(n.data.kind)) ?? list[0];
+      if (window.innerWidth < 700 && focus) {
+        rf.current?.setCenter(focus.position.x + 115, focus.position.y + 80, { zoom: 0.85, duration: 200 });
+      } else {
+        rf.current?.fitView({ minZoom: window.innerWidth < 700 ? 0.65 : 0.25, padding: 0.16, duration: 220 });
+      }
+    }, 60);
+  }, []);
+
+  const load = useCallback(
+    (
+      value: Graph,
+      catalog: NodeDefinition[],
+      options: { historyMode?: 'push' | 'reset' | 'none'; fitView?: boolean } = {},
+    ): Graph => {
+      const normalized = normalizeGraph(value);
+      if (
+        normalized.kind !== 'query' ||
+        !Array.isArray(normalized.nodes) ||
+        !Array.isArray(normalized.edges) ||
+        normalized.nodes.length > 64 ||
+        normalized.edges.length > 192
+      ) {
+        throw new Error('Importa un Flowgraph query con massimo 64 nodi e 192 archi.');
+      }
+      if (normalized.nodes.some(n => !catalog.some(d => d.type === n.type))) {
+        throw new Error('Il Flowgraph contiene un tipo di nodo non supportato.');
+      }
+
+      const positioned = Object.keys(normalized.layout ?? {}).length ? normalized : arranged(normalized);
+      const nextNodes: StudioFlowNode[] = positioned.nodes.map((n, i) => {
+        const layout = positioned.layout?.[n.id];
+        const position =
+          layout && Number.isFinite(layout.x) && Number.isFinite(layout.y)
+            ? { x: layout.x, y: layout.y }
+            : { x: i * 240, y: 60 };
+        return {
+          id: n.id,
+          type: 'studio',
+          position,
+          deletable: false,
+          data: {
+            kind: n.type,
+            parameters: n.parameters,
+            definition: catalog.find(d => d.type === n.type)!,
+            reverse: layout?.reverse,
+          },
+        };
+      });
+
+      const nextResultNode =
+        positioned.result_node ??
+        positioned.nodes.find(n => n.type === 'generate')?.id ??
+        positioned.nodes.find(n => agentKinds.includes(n.type))?.id ??
+        '';
+      const canonicalGraph: Graph = {
+        ...positioned,
+        result_node: nextResultNode || undefined,
+      };
+      graphRef.current = canonicalGraph;
+
+      setResultNode(nextResultNode);
+      setNodes(nextNodes);
+      setEdges(
+        canonicalGraph.edges.map(e => ({
+          id: edgeId(e),
+          source: e.source,
+          target: e.target,
+          sourceHandle: e.source_port,
+          targetHandle: e.target_port,
+          type: 'smoothstep',
+          markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+          style: {
+            stroke:
+              portColors[
+                catalog.find(d => d.type === canonicalGraph.nodes.find(n => n.id === e.source)?.type)?.outputs[
+                  e.source_port
+                ] ?? ''
+              ] ?? '#a0b4ae',
+            strokeWidth: 1.6,
+          },
+        })),
+      );
+      setSelectedId(prev => (canonicalGraph.nodes.some(n => n.id === prev) ? prev : ''));
+      setSelectedEdge(null);
+      setError('');
+
+      const historyMode = options.historyMode ?? 'none';
+      if (historyMode === 'reset') {
+        historyRef.current?.reset(canonicalGraph);
+      } else if (historyMode === 'push') {
+        historyRef.current?.pushSnapshot(canonicalGraph);
+      }
+
+      if (options.fitView) {
+        fitCanvasView(nextNodes);
+      }
+
+      return canonicalGraph;
+    },
+    [setNodes, setEdges, fitCanvasView],
+  );
+
+  const renderedNodes: StudioFlowNode[] = useMemo(
+    () =>
+      nodes.map(n => {
+        const event = matchingRun?.trace.find(e => e.node_id === n.id);
+        const liveNode = running
+          ? liveEvents.filter(e => e.node_id === n.id && ['node_started', 'node_finished'].includes(e.kind)).at(-1)
+          : undefined;
+        const sourceIndex =
+          n.data.kind === 'index_ref'
+            ? indexDetails[String(n.data.parameters.index_id ?? index?.id ?? '')] ??
+              (n.data.parameters.index_id ? null : index)
+            : null;
+        return {
+          ...n,
+          selected: n.id === selectedId,
+          data: {
+            ...n.data,
+            status: liveNode
+              ? liveNode.kind === 'node_started'
+                ? 'running'
+                : liveNode.status
+              : matchingRun?.flow?.node_states[n.id] ??
+                event?.status ??
+                (activePlan && !activePlan.order.includes(n.id) ? 'excluded' : undefined),
+            order: event ? event.sequence : undefined,
+            reason:
+              event?.error ??
+              (typeof event?.diagnostics?.reason === 'string' ? event.diagnostics.reason : undefined),
+            duration: event?.duration_ms,
+            disabled,
+            connectingPort,
+            indexSummary: sourceIndex
+              ? {
+                  id: sourceIndex.id,
+                  documents: sourceIndex.documents,
+                  chunks: sourceIndex.chunks,
+                  strategy: chunkingLabel(sourceIndex.chunk_config.strategy),
+                  chunkTokens: sourceIndex.chunk_config.max_tokens,
+                  pinned: !!n.data.parameters.index_id,
+                }
+              : undefined,
+            onSettings: openSettings,
+          },
+        };
+      }),
+    [nodes, matchingRun, running, liveEvents, selectedId, activePlan, disabled, connectingPort, indexDetails, index, openSettings],
+  );
+
+  const referencedIndexes = JSON.stringify(
+    nodes
+      .filter(n => n.data.kind === 'index_ref')
+      .map(n => String(n.data.parameters.index_id ?? index?.id ?? ''))
+      .filter(Boolean),
+  );
+
   useEffect(() => {
     let cancelled = false;
-    api<{ versions: typeof indexVersions }>('/api/indexes').then(v => { if (!cancelled) setIndexVersions(v.versions); }).catch(e => setError(e.message));
+    api<{ versions: typeof indexVersions }>('/api/indexes')
+      .then(v => {
+        if (!cancelled) setIndexVersions(v.versions);
+      })
+      .catch(e => setError(e.message));
     const ids = [...new Set(JSON.parse(referencedIndexes) as string[])];
-    Promise.all(ids.map(id => api<StudioIndex>(`/api/indexes/${id}`))).then(values => { if (!cancelled) setIndexDetails(previous => ({ ...previous, ...Object.fromEntries(values.map(v => [v.id, v])) })); }).catch(e => { if (!cancelled) setError(e.message); });
-    return () => { cancelled = true; };
+    Promise.all(ids.map(id => api<StudioIndex>(`/api/indexes/${id}`)))
+      .then(values => {
+        if (!cancelled) {
+          setIndexDetails(previous => ({
+            ...previous,
+            ...Object.fromEntries(values.map(v => [v.id, v])),
+          }));
+        }
+      })
+      .catch(e => {
+        if (!cancelled) setError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [referencedIndexes, indexUpdate?.revision]);
+
   useEffect(() => {
     if (!indexUpdate) return;
-    remember(); setNodes(previous => previous.map(n => n.id === indexUpdate.nodeId ? { ...n, data: { ...n.data, parameters: { ...n.data.parameters, index_id: indexUpdate.indexId } } } : n));
-    setMessage('Nuova versione collegata a questo nodo indice. Gli altri indici mantengono le loro impostazioni.');
-  }, [indexUpdate?.revision]);
-  function duplicate(id: string) {
-    if (disabled) return;
-    if (nodes.length >= 64) { setError('Limite di 64 nodi raggiunto.'); return; }
-    const next = duplicateNode(graph, id, index?.id ?? '');
-    if (next.edges.length > 192) { setError('Limite di 192 collegamenti raggiunto.'); return; }
-    load(next, definitions, true);
-    setSelectedId(next.nodes[next.nodes.length - 1].id);
-  }
-  function remove(id: string) { if (!disabled) { load(removeNode(graph, id), definitions, true); setInspectorOpen(false); } }
-  useEffect(() => {
-    if (!active) return;
-    const removeSelection = (event: KeyboardEvent) => {
-      if (!['Delete', 'Backspace'].includes(event.key) || disabled || (event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]')) return;
-      if (selectedEdge) { event.preventDefault(); remember(); setEdges(previous => previous.filter(e => e.id !== selectedEdge)); setSelectedEdge(null); }
-      else if (selectedId) { event.preventDefault(); remove(selectedId); }
+    const nextGraph: Graph = {
+      ...graphRef.current,
+      nodes: graphRef.current.nodes.map(n =>
+        n.id === indexUpdate.nodeId
+          ? { ...n, parameters: { ...n.parameters, index_id: indexUpdate.indexId } }
+          : n,
+      ),
     };
-    window.addEventListener('keydown', removeSelection); return () => window.removeEventListener('keydown', removeSelection);
-  }, [active, selectedEdge, selectedId, disabled, graph]);
-
-  function remember() { undo.current = [...undo.current.slice(-29), graphRef.current]; setUndoCount(undo.current.length); }
-  const load = useCallback((value: Graph, catalog: NodeDefinition[], rememberCurrent = false) => {
-    value = normalizeGraph(value);
-    if (value.kind !== 'query' || !Array.isArray(value.nodes) || !Array.isArray(value.edges) || value.nodes.length > 64 || value.edges.length > 192) throw new Error('Importa un Flowgraph query con massimo 64 nodi e 192 archi.');
-    if (value.nodes.some(n => !catalog.some(d => d.type === n.type))) throw new Error('Il Flowgraph contiene un tipo di nodo non supportato.');
-    if (rememberCurrent) { undo.current = [...undo.current.slice(-29), graphRef.current]; setUndoCount(undo.current.length); }
-    const positioned = Object.keys(value.layout ?? {}).length ? value : arranged(value);
-    const nextNodes: StudioFlowNode[] = positioned.nodes.map((n, i) => {
-      const layout = positioned.layout?.[n.id];
-      const position = layout && Number.isFinite(layout.x) && Number.isFinite(layout.y) ? { x: layout.x, y: layout.y } : { x: i * 230, y: 60 };
-      return { id: n.id, type: 'studio', position, deletable: false, data: { kind: n.type, parameters: n.parameters, definition: catalog.find(d => d.type === n.type)!, reverse: layout?.reverse } };
-    });
-    setResultNode(positioned.result_node ?? positioned.nodes.find(n => n.type === 'generate')?.id ?? positioned.nodes.find(n => agentKinds.includes(n.type))?.id ?? '');
-    setNodes(nextNodes);
-    setEdges(positioned.edges.map(e => ({ id: edgeId(e), source: e.source, target: e.target, sourceHandle: e.source_port, targetHandle: e.target_port, type: 'smoothstep', markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 }, style: { stroke: portColors[catalog.find(d => d.type === positioned.nodes.find(n => n.id === e.source)?.type)?.outputs[e.source_port] ?? ''] ?? '#a0b4ae', strokeWidth: 1.6 } })));
-    setSelectedId(positioned.nodes.find(n => n.id === selectedId)?.id ?? '');
-    setSelectedEdge(null); setError('');
-    window.setTimeout(() => { const focus = nextNodes.find(n => ['retrieve', 'graph_retrieve'].includes(n.data.kind)) ?? nextNodes[0]; if (window.innerWidth < 700 && focus) rf.current?.setCenter(focus.position.x + 115, focus.position.y + 80, { zoom: .85, duration: 200 }); else rf.current?.fitView({ padding: .16, duration: 250 }); }, 100);
-  }, [setNodes, setEdges, selectedId]);
+    load(nextGraph, definitionsRef.current, { historyMode: 'push' });
+    setMessage('Nuova versione collegata a questo nodo indice. Gli altri indici mantengono le loro impostazioni.');
+  }, [indexUpdate?.revision, load]);
 
   useEffect(() => {
     if (!incomingGraph || !definitions.length) return;
-    load(incomingGraph.graph, definitions, true); setName(incomingGraph.name);
-    api<GraphVersion[]>('/api/graphs').then(setVersions).catch(e => setError(e.message));
-  }, [incomingGraph?.revision, definitions.length]);
+    load(incomingGraph.graph, definitions, { historyMode: 'push', fitView: true });
+    setName(incomingGraph.name);
+    api<GraphVersion[]>('/api/graphs')
+      .then(setVersions)
+      .catch(e => setError(e.message));
+  }, [incomingGraph?.revision, definitions.length, load]);
+
   useEffect(() => {
     let cancelled = false;
     setEditorLoaded(false);
@@ -190,172 +569,1933 @@ export function GraphStudio({ active = true, status, examples, locked, lastRun, 
       api<{ nodes: NodeDefinition[]; templates: { id: string; label: string }[] }>('/api/graphs/catalog'),
       status.index ? api<Graph>('/api/graphs/template/baseline') : Promise.resolve(emptyGraph),
       api<GraphVersion[]>('/api/graphs'),
-    ]).then(([catalog, base, saved]) => {
-      if (cancelled) return;
-      setDefinitions(catalog.nodes); setTemplates(catalog.templates); setVersions(saved);
-      let initial = base;
-      try { const stored = JSON.parse(userStorage.getItem(draftKey) ?? 'null'); if (stored?.graph) {
-        initial = stored.graph; setName(stored.name ?? 'La mia pipeline');
-        if (typeof stored.generate === 'boolean') setGenerate(stored.generate);
-        if (Number.isInteger(stored.maxCalls) && stored.maxCalls >= 1 && stored.maxCalls <= 30) setMaxCalls(stored.maxCalls);
-        if (Number.isInteger(stored.maxTokens) && stored.maxTokens >= 1000 && stored.maxTokens <= 500000) setMaxTokens(stored.maxTokens);
-        if (typeof stored.question === 'string' && stored.question.length <= 4000) setQuestion(stored.question);
-        if (typeof stored.exampleId === 'string') setExampleId(stored.exampleId);
-      } } catch { /* Il template resta disponibile se la bozza locale è corrotta. */ }
-      try { load(initial, catalog.nodes); } catch { load(base, catalog.nodes); }
-      setEditorLoaded(true);
-    }).catch(e => { if (!cancelled) { setError(e.message); setEditorLoaded(true); } });
-    return () => { cancelled = true; };
-  }, [loadRevision, status.index?.id]);
+    ])
+      .then(([catalog, base, saved]) => {
+        if (cancelled) return;
+        setDefinitions(catalog.nodes);
+        setTemplates(catalog.templates);
+        setVersions(saved);
+        let initial = base;
+        let restoredDraft = false;
+        const defaultName = 'La mia pipeline';
+        try {
+          const stored = JSON.parse(userStorage.getItem(draftKey) ?? 'null');
+          if (stored?.graph) {
+            initial = stored.graph;
+            restoredDraft = true;
+            setName(stored.name ?? defaultName);
+            if (typeof stored.generate === 'boolean') setGenerate(stored.generate);
+            if (Number.isInteger(stored.maxCalls) && stored.maxCalls >= 1 && stored.maxCalls <= 30) {
+              setMaxCalls(stored.maxCalls);
+            }
+            if (Number.isInteger(stored.maxTokens) && stored.maxTokens >= 1000 && stored.maxTokens <= 500000) {
+              setMaxTokens(stored.maxTokens);
+            }
+            if (typeof stored.question === 'string' && stored.question.length <= 4000) {
+              setQuestion(stored.question);
+            }
+            if (typeof stored.exampleId === 'string') setExampleId(stored.exampleId);
+          }
+        } catch {
+          /* Il template resta disponibile se la bozza locale è corrotta. */
+        }
+
+        let loadedGraph: Graph;
+        try {
+          loadedGraph = load(initial, catalog.nodes, { historyMode: 'reset', fitView: true });
+        } catch {
+          loadedGraph = load(base, catalog.nodes, { historyMode: 'reset', fitView: true });
+          restoredDraft = false;
+        }
+
+        const baselineGraph = restoredDraft
+          ? (() => {
+              const normBase = normalizeGraph(base);
+              return Object.keys(normBase.layout ?? {}).length ? normBase : arranged(normBase);
+            })()
+          : loadedGraph;
+        setSavedBaseline({ graph: baselineGraph, name: defaultName });
+        setEditorLoaded(true);
+      })
+      .catch(e => {
+        if (!cancelled) {
+          setError(e.message);
+          setEditorLoaded(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadRevision, status.index?.id, load]);
+
   useEffect(() => {
     if (!editorLoaded) return;
-    try { userStorage.setItem(draftKey, JSON.stringify({ name, graph, generate, maxCalls, maxTokens, question, exampleId })); } catch { /* Salvataggio server disponibile anche senza userStorage. */ }
+    try {
+      userStorage.setItem(
+        draftKey,
+        JSON.stringify({ name, graph, generate, maxCalls, maxTokens, question, exampleId }),
+      );
+    } catch {
+      /* Salvataggio server disponibile anche senza userStorage. */
+    }
   }, [editorLoaded, graph, name, generate, maxCalls, maxTokens, question, exampleId]);
+
   useEffect(() => {
-    if (!index || !nodes.length) { setPlan(null); setPlanBody(''); setValidationError(''); return; }
-    let cancelled = false; setValidationError('');
+    if (!index || !nodes.length) {
+      setPlan(null);
+      setPlanBody('');
+      setValidationError('');
+      return;
+    }
+    let cancelled = false;
+    setValidationError('');
     const timer = window.setTimeout(() => {
-      api<GraphPlan>('/api/graphs/validate', JSON.parse(body)).then(value => { if (!cancelled) { setPlan(value); setPlanBody(body); } }).catch(e => { if (!cancelled) { setPlan(null); setValidationError(e.message); setPlanBody(body); } });
+      api<GraphPlan>('/api/graphs/validate', JSON.parse(body))
+        .then(value => {
+          if (!cancelled) {
+            setPlan(value);
+            setPlanBody(body);
+          }
+        })
+        .catch(e => {
+          if (!cancelled) {
+            setPlan(null);
+            setValidationError(e.message);
+            setPlanBody(body);
+          }
+        });
     }, 350);
-    return () => { cancelled = true; window.clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [body, nodes.length, conversation?.revision, toolRevision, index?.id]);
+
   useEffect(() => {
     setArtifacts(null);
     if (!matchingRun || !selectedId || !matchingRun.trace.some(e => e.node_id === selectedId)) return;
     let cancelled = false;
-    api<ArtifactView>(`/api/runs/${matchingRun.run_id}/nodes/${encodeURIComponent(selectedId)}`).then(data => { if (!cancelled) setArtifacts(data); }).catch(e => { if (!cancelled) setError(e.message); });
-    return () => { cancelled = true; };
+    api<ArtifactView>(`/api/runs/${matchingRun.run_id}/nodes/${encodeURIComponent(selectedId)}`)
+      .then(data => {
+        if (!cancelled) setArtifacts(data);
+      })
+      .catch(e => {
+        if (!cancelled) setError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [matchingRun?.run_id, selectedId]);
 
-  function changeParam(key: string, value: unknown) {
-    if (!selected || disabled) return;
-    remember(); setNodes(previous => previous.map(n => n.id === selected.id ? { ...n, data: { ...n.data, parameters: { ...n.data.parameters, [key]: value } } } : n));
-  }
+  const handleUndo = useCallback(() => {
+    if (disabled) return;
+    const previous = historyRef.current?.undo();
+    if (previous) {
+      load(previous, definitionsRef.current, { historyMode: 'none', fitView: false });
+    }
+  }, [disabled, load]);
+
+  const handleRedo = useCallback(() => {
+    if (disabled) return;
+    const next = historyRef.current?.redo();
+    if (next) {
+      load(next, definitionsRef.current, { historyMode: 'none', fitView: false });
+    }
+  }, [disabled, load]);
+
+  const duplicate = useCallback(
+    (id: string) => {
+      if (disabled) return;
+      const current = graphRef.current;
+      if (current.nodes.length >= 64) {
+        setError('Limite di 64 nodi raggiunto.');
+        return;
+      }
+      const next = duplicateNode(current, id, index?.id ?? '');
+      if (next.edges.length > 192) {
+        setError('Limite di 192 collegamenti raggiunto.');
+        return;
+      }
+      load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+      const copyId = next.nodes[next.nodes.length - 1]?.id ?? '';
+      setSelectedId(copyId);
+      setInspectorOpen(true);
+    },
+    [disabled, index?.id, load],
+  );
+
+  const remove = useCallback(
+    (id: string) => {
+      if (disabled) return;
+      const current = graphRef.current;
+      const next = removeNodeWithAutoSplice(current, id, definitionsRef.current);
+      load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+      if (selectedId === id) {
+        setSelectedId('');
+        setInspectorOpen(false);
+      }
+    },
+    [disabled, load, selectedId],
+  );
+
+  const deleteSelectedEdge = useCallback(() => {
+    if (!selectedEdge || disabled) return;
+    const edgeToDelete = selectedEdge;
+    setSelectedEdge(null);
+    setInspectorOpen(false);
+    const next: Graph = {
+      ...graphRef.current,
+      edges: graphRef.current.edges.filter(e => edgeId(e) !== edgeToDelete),
+    };
+    load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+  }, [selectedEdge, disabled, load]);
+
+  const getViewportCenterFlowPosition = useCallback((): { x: number; y: number } => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect && rf.current) {
+      const center = rf.current.screenToFlowPosition({
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      });
+      const base = { x: Math.round(center.x - 115), y: Math.round(center.y - 68) };
+      let offset = 0;
+      while (
+        Object.values(graphRef.current.layout).some(
+          pos => Math.abs(pos.x - (base.x + offset)) < 28 && Math.abs(pos.y - (base.y + offset)) < 28,
+        )
+      ) {
+        offset += 36;
+      }
+      return { x: base.x + offset, y: base.y + offset };
+    }
+    return { x: 120, y: 120 };
+  }, []);
+
+  const addAtPosition = useCallback(
+    (kind: string, position?: { x: number; y: number }, allowAutoWire = false) => {
+      if (disabled) return;
+      const current = graphRef.current;
+      if (current.nodes.length >= 64) {
+        setError('Limite di 64 nodi raggiunto.');
+        return;
+      }
+      const definition = definitionsRef.current.find(d => d.type === kind);
+      if (!definition) return;
+
+      const targetPos = position ?? getViewportCenterFlowPosition();
+
+      if (
+        allowAutoWire &&
+        ['rewrite', 'multi_query', 'hyde', 'graph_agent', 'mmr', 'rerank'].includes(kind) &&
+        !current.nodes.some(n => n.type === kind)
+      ) {
+        try {
+          const inserted = insertOptional(current, kind, definition);
+          const nextLayout = Object.keys(current.layout).length
+            ? { ...current.layout, [kind]: { ...targetPos } }
+            : inserted.layout;
+          const next = { ...inserted, layout: nextLayout };
+          load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+          setSelectedId(kind);
+          setSelectedEdge(null);
+          setInspectorOpen(true);
+          return;
+        } catch {
+          /* Complete partially edited graphs using manual connections. */
+        }
+      }
+
+      const id = uniqueNodeId(current, kind);
+      const next: Graph = {
+        ...current,
+        nodes: [...current.nodes, { id, type: kind, parameters: structuredClone(definition.defaults) }],
+        layout: { ...current.layout, [id]: { x: Math.round(targetPos.x), y: Math.round(targetPos.y) } },
+      };
+      load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+      setSelectedId(id);
+      setSelectedEdge(null);
+      setInspectorOpen(true);
+    },
+    [disabled, getViewportCenterFlowPosition, load],
+  );
+
+  const add = useCallback((kind: string) => addAtPosition(kind, undefined, true), [addAtPosition]);
+
+  const handleCanvasDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  }, []);
+
+  const handleCanvasDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      if (disabled) return;
+      const kind =
+        event.dataTransfer.getData('application/reactflow') ||
+        event.dataTransfer.getData('text/plain');
+      if (!kind || !rf.current) return;
+      const flowPos = rf.current.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      addAtPosition(kind, { x: flowPos.x - 115, y: flowPos.y - 68 }, false);
+    },
+    [disabled, addAtPosition],
+  );
+
+  const validConnection = useCallback(
+    (connection: Connection | Edge) => {
+      if (!connection.source || !connection.target || connection.source === connection.target) return false;
+      const currentNodes = graphRef.current.nodes;
+      const source = currentNodes.find(n => n.id === connection.source);
+      const target = currentNodes.find(n => n.id === connection.target);
+      const sourceDef = source ? definitionsRef.current.find(d => d.type === source.type) : undefined;
+      const targetDef = target ? definitionsRef.current.find(d => d.type === target.type) : undefined;
+      const type = sourceDef?.outputs[connection.sourceHandle ?? ''];
+      return !!type && type === targetDef?.inputs[connection.targetHandle ?? ''];
+    },
+    [],
+  );
+
+  const connect = useCallback(
+    (connection: Connection) => {
+      if (disabled || !validConnection(connection)) return;
+      const current = graphRef.current;
+      const edge: GraphEdge = {
+        source: connection.source,
+        target: connection.target,
+        source_port: connection.sourceHandle ?? '',
+        target_port: connection.targetHandle ?? '',
+      };
+      const next: Graph = {
+        ...current,
+        edges: [
+          ...current.edges.filter(e => !(e.target === edge.target && e.target_port === edge.target_port)),
+          edge,
+        ],
+      };
+      if (next.edges.length > 192) {
+        setError('Limite di 192 collegamenti raggiunto.');
+        return;
+      }
+      load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+    },
+    [disabled, validConnection, load],
+  );
+
+  const handleConnectStart = useCallback(
+    (_: unknown, params: OnConnectStartParams) => {
+      if (!params.nodeId || !params.handleId || !params.handleType) return;
+      const node = graphRef.current.nodes.find(n => n.id === params.nodeId);
+      const def = node ? definitionsRef.current.find(d => d.type === node.type) : undefined;
+      const portType =
+        params.handleType === 'source'
+          ? def?.outputs[params.handleId]
+          : def?.inputs[params.handleId];
+      if (!portType) return;
+      setConnectingPort({
+        nodeId: params.nodeId,
+        handleId: params.handleId,
+        handleType: params.handleType,
+        portType,
+      });
+    },
+    [],
+  );
+
+  const changeParam = useCallback(
+    (key: string, value: unknown, debounce = typeof value === 'string' || typeof value === 'number') => {
+      if (!selectedId || disabled) return;
+      const nextGraph: Graph = {
+        ...graphRef.current,
+        nodes: graphRef.current.nodes.map(n =>
+          n.id === selectedId
+            ? { ...n, parameters: { ...n.parameters, [key]: value } }
+            : n,
+        ),
+      };
+      graphRef.current = nextGraph;
+      setNodes(previous =>
+        previous.map(n =>
+          n.id === selectedId
+            ? { ...n, data: { ...n.data, parameters: { ...n.data.parameters, [key]: value } } }
+            : n,
+        ),
+      );
+      if (debounce) {
+        historyRef.current?.pushDebounced(nextGraph, `param:${selectedId}:${key}`, 400);
+      } else {
+        historyRef.current?.pushSnapshot(nextGraph);
+      }
+    },
+    [selectedId, disabled, setNodes],
+  );
+
   function changeFilter(key: string, value: string) {
     const filters = { ...((selected?.data.parameters.filters ?? {}) as Record<string, string>) };
-    if (value) filters[key] = value; else delete filters[key];
-    changeParam('filters', filters);
+    if (value) filters[key] = value;
+    else delete filters[key];
+    changeParam('filters', filters, false);
   }
-  function add(kind: string) {
-    if (disabled) return;
-    if (nodes.length >= 64) { setError('Limite di 64 nodi raggiunto.'); return; }
-    const definition = definitions.find(d => d.type === kind)!;
-    const id = uniqueNodeId(graph, kind);
-    if (['rewrite', 'multi_query', 'hyde', 'graph_agent', 'mmr', 'rerank'].includes(kind) && !nodes.some(n => n.data.kind === kind)) {
-      try { const next = insertOptional(graph, kind, definition); load(next, definitions, true); setSelectedId(kind); return; } catch { /* Complete partially edited graphs using manual connections. */ }
+
+  function applyNodeRename(rawValue = nodeIdDraft) {
+    if (!selected || disabled) return;
+    const trimmed = rawValue.trim();
+    if (trimmed === selected.id) {
+      setNodeIdDraft(selected.id);
+      setRenameError('');
+      return;
     }
-    const at = selected?.position ?? { x: 0, y: 0 };
-    const next = { ...graph, nodes: [...graph.nodes, { id, type: kind, parameters: structuredClone(definition.defaults) }], layout: { ...graph.layout, [id]: { x: at.x + 350, y: at.y + 230 } } };
-    load(next, definitions, true); setSelectedId(id); setInspectorOpen(true);
+    if (!isValidNodeId(trimmed)) {
+      setRenameError('Usa 1-80 caratteri validi: lettere, numeri, "_" o "-".');
+      return;
+    }
+    try {
+      const next = renameNodeId(graphRef.current, selected.id, trimmed);
+      setRenameError('');
+      load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+      setSelectedId(trimmed);
+      setMessage(`Nodo rinominato in "${trimmed}".`);
+    } catch (e) {
+      setRenameError((e as Error).message);
+    }
   }
-  function validConnection(connection: Connection | Edge) {
-    if (!connection.source || !connection.target || connection.source === connection.target) return false;
-    const source = nodes.find(n => n.id === connection.source), target = nodes.find(n => n.id === connection.target);
-    const type = source?.data.definition.outputs[connection.sourceHandle ?? ''];
-    return !!type && type === target?.data.definition.inputs[connection.targetHandle ?? ''];
-  }
-  function connect(connection: Connection) {
-    if (disabled || !validConnection(connection)) return;
-    remember();
-    const edge: GraphEdge = { source: connection.source, target: connection.target, source_port: connection.sourceHandle ?? '', target_port: connection.targetHandle ?? '' };
-    const next = { ...graph, edges: [...graph.edges.filter(e => !(e.target === edge.target && e.target_port === edge.target_port)), edge] };
-    if (next.edges.length > 192) { setError('Limite di 192 collegamenti raggiunto.'); return; }
-    load(next, definitions);
-  }
+
   async function chooseTemplate(id: string) {
     if (!id || disabled || !index) return;
-    try { load(arranged(await api<Graph>(`/api/graphs/template/${id}`)), definitions, true); setMessage('Template caricato. Puoi modificare nodi, collegamenti e parametri.'); } catch (e) { setError((e as Error).message); }
+    try {
+      load(arranged(await api<Graph>(`/api/graphs/template/${id}`)), definitions, {
+        historyMode: 'push',
+        fitView: true,
+      });
+      setMessage('Template caricato. Puoi modificare nodi, collegamenti e parametri.');
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
-  async function save() {
-    setSaving(true); setError('');
-    try { const result = await api<{ id: string }>('/api/graphs', { name, graph }); setVersions(await api<GraphVersion[]>('/api/graphs')); setMessage(`Versione salvata ${result.id.slice(0, 8)}. La bozza locale continua ad aggiornarsi automaticamente.`); }
-    catch (e) { setError((e as Error).message); } finally { setSaving(false); }
-  }
+
+  const save = useCallback(async () => {
+    if (disabled || !nodes.length) return;
+    historyRef.current?.commitPending(false);
+    setSaving(true);
+    setError('');
+    try {
+      const current = graphRef.current;
+      const result = await api<{ id: string }>('/api/graphs', { name, graph: current });
+      setVersions(await api<GraphVersion[]>('/api/graphs'));
+      setSavedBaseline({ graph: structuredClone(current), name });
+      setMessage(`Versione salvata ${result.id.slice(0, 8)}. La bozza locale continua ad aggiornarsi automaticamente.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }, [disabled, nodes.length, name]);
+
   async function chooseVersion(id: string) {
     if (!id || disabled) return;
-    try { const saved = await api<{ name: string; graph: Graph }>(`/api/graphs/${id}`); load(saved.graph, definitions, true); setName(saved.name); setMessage('Versione del Flowgraph caricata.'); } catch (e) { setError((e as Error).message); }
+    try {
+      const saved = await api<{ name: string; graph: Graph }>(`/api/graphs/${id}`);
+      const loaded = load(saved.graph, definitions, { historyMode: 'push', fitView: true });
+      setName(saved.name);
+      setSavedBaseline({ graph: structuredClone(loaded), name: saved.name });
+      setMessage('Versione del Flowgraph caricata.');
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
+
   async function importFile(file?: File) {
     if (!file) return;
     try {
       if (file.size > 200000) throw new Error('Il JSON deve essere più piccolo di 200 KB.');
-      const value = JSON.parse(await file.text()); load(value.graph ?? value, definitions, true); setMessage('Flowgraph importato. Controlla la validazione prima di eseguirlo.');
-    } catch (e) { setError((e as Error).message); }
+      const value = JSON.parse(await file.text());
+      load(value.graph ?? value, definitions, { historyMode: 'push', fitView: true });
+      setMessage('Flowgraph importato. Controlla la validazione prima di eseguirlo.');
+    } catch (e) {
+      setError((e as Error).message);
+    }
     if (upload.current) upload.current.value = '';
   }
+
   function exportFile() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(graph, null, 2)], { type: 'application/json' }));
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'pipeline-query.json'; anchor.click(); URL.revokeObjectURL(url);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'pipeline-query.json';
+    anchor.click();
+    URL.revokeObjectURL(url);
   }
-  async function execute(event: React.FormEvent) {
-    event.preventDefault(); if (!index) { setError('Prepara il laboratorio e indicizza i documenti prima di eseguire il Flowgraph.'); return; }
+
+  const canRunNow =
+    !!index &&
+    Boolean(question.trim()) &&
+    !disabled &&
+    Boolean(activePlan?.can_run) &&
+    !((activePlan?.requires_llm ?? (activePlan?.max_api_calls_estimate ?? 0) > 0) && !status.llm_configured);
+
+  const runExecution = useCallback(async () => {
+    if (!index) {
+      setError('Prepara il laboratorio e indicizza i documenti prima di eseguire il Flowgraph.');
+      return;
+    }
     if (!question.trim() || disabled || !activePlan?.can_run) return;
-    setRunning(true); onBusy(true); setError(''); setMessage(''); setLiveEvents([]); setExecutionId('');
+    if ((activePlan.requires_llm ?? activePlan.max_api_calls_estimate > 0) && !status.llm_configured) return;
+    historyRef.current?.commitPending(false);
+    setRunning(true);
+    onBusy(true);
+    setError('');
+    setMessage('');
+    setLiveEvents([]);
+    setExecutionId('');
+    setDockOpen(true);
     try {
-      const started = await api<{ id: string }>('/api/executions', { question, benchmark_id: exampleId || null, graph, index_id: index.id, generate, max_api_calls: maxCalls, max_estimated_tokens: maxTokens, conversation_id: conversation?.id ?? null, conversation_revision: conversation?.revision ?? null });
+      const started = await api<{ id: string }>('/api/executions', {
+        question,
+        benchmark_id: exampleId || null,
+        graph: graphRef.current,
+        index_id: index.id,
+        generate,
+        max_api_calls: maxCalls,
+        max_estimated_tokens: maxTokens,
+        conversation_id: conversation?.id ?? null,
+        conversation_revision: conversation?.revision ?? null,
+      });
       setExecutionId(started.id);
       let cursor = 0;
       while (true) {
-        const update = await api<{ status: string; events: LiveEvent[]; result: Run | null; error: string | null }>(`/api/executions/${started.id}?after=${cursor}`);
-        cursor += update.events.length; setLiveEvents(events => [...events, ...update.events]);
+        const update = await api<{ status: string; events: LiveEvent[]; result: Run | null; error: string | null }>(
+          `/api/executions/${started.id}?after=${cursor}`,
+        );
+        cursor += update.events.length;
+        setLiveEvents(events => [...events, ...update.events]);
         if (update.status !== 'running') {
           if (!update.result) throw new Error(update.error ?? 'Esecuzione interrotta senza risultato.');
           await onRun(update.result);
-          if (!['completed', 'retrieval_only'].includes(update.result.status)) setError(update.result.error ?? 'Esecuzione non completata. Seleziona il nodo fallito per i dettagli.');
+          if (!['completed', 'retrieval_only'].includes(update.result.status)) {
+            setError(update.result.error ?? 'Esecuzione non completata. Seleziona il nodo fallito per i dettagli.');
+          }
           break;
         }
         await new Promise(resolve => window.setTimeout(resolve, 350));
       }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRunning(false);
+      onBusy(false);
     }
-    catch (e) { setError((e as Error).message); } finally { setRunning(false); onBusy(false); }
+  }, [
+    index,
+    question,
+    disabled,
+    activePlan,
+    status.llm_configured,
+    onBusy,
+    exampleId,
+    generate,
+    maxCalls,
+    maxTokens,
+    conversation?.id,
+    conversation?.revision,
+    onRun,
+  ]);
+
+  function execute(event: FormEvent) {
+    event.preventDefault();
+    void runExecution();
   }
+
+  // Scoped keyboard shortcuts: ONLY active when Flowgraph is active view and focus is not in editable fields or open dialog
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableElement(event.target) || document.querySelector('dialog[open]')) return;
+
+      if (event.key === 'Escape') {
+        if (inspectorOpen || selectedEdge) {
+          setInspectorOpen(false);
+          setSelectedEdge(null);
+        }
+        return;
+      }
+
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'z' && event.shiftKey) {
+          event.preventDefault();
+          handleRedo();
+          return;
+        }
+        if (key === 'y' && !event.shiftKey && !event.metaKey) {
+          event.preventDefault();
+          handleRedo();
+          return;
+        }
+        if (key === 'z' && !event.shiftKey) {
+          event.preventDefault();
+          handleUndo();
+          return;
+        }
+        if (key === 's') {
+          event.preventDefault();
+          void save();
+          return;
+        }
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          if (canRunNow) void runExecution();
+          return;
+        }
+      }
+
+      if (!mod && (event.key === 'Delete' || event.key === 'Backspace')) {
+        if (disabled) return;
+        if (selectedEdge) {
+          event.preventDefault();
+          deleteSelectedEdge();
+        } else if (selectedId) {
+          event.preventDefault();
+          remove(selectedId);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    active,
+    inspectorOpen,
+    selectedEdge,
+    selectedId,
+    disabled,
+    canRunNow,
+    handleUndo,
+    handleRedo,
+    save,
+    runExecution,
+    deleteSelectedEdge,
+    remove,
+  ]);
+
+  function startDockResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!dockOpen) return;
+    event.preventDefault();
+    resizeCleanupRef.current?.();
+    const startY = event.clientY;
+    const startHeight = dockHeight;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const delta = startY - moveEvent.clientY;
+      const max = Math.max(220, Math.min(540, window.innerHeight - 250));
+      setDockHeight(Math.max(150, Math.min(max, startHeight + delta)));
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      resizeCleanupRef.current = null;
+    };
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+  }
+
   const value = (key: string) => selected?.data.parameters[key] ?? selected?.data.definition.defaults[key];
-  const text = (key: string, label: string, placeholder?: string) => <label>{label}<input disabled={disabled} aria-label={label} value={String(value(key) ?? '')} placeholder={placeholder} onChange={e => changeParam(key, e.target.value || null)}/></label>;
-  const numeric = (key: string, label: string, min: number, max?: number, step = 1, optional = false) => <label>{label}<input disabled={disabled} type="number" aria-label={label} min={min} max={max} step={step} value={value(key) == null ? '' : Number(value(key))} placeholder={optional ? 'Nessun limite' : ''} onChange={e => changeParam(key, e.target.value === '' && optional ? null : Number(e.target.value))}/></label>;
-  const choice = (key: string, label: string, options: [string, string][]) => <label>{label}<select disabled={disabled} aria-label={label} value={String(value(key) ?? '')} onChange={e => changeParam(key, e.target.value)}>{options.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>;
+  const text = (key: string, label: string, placeholder?: string) => (
+    <label>
+      {label}
+      <input
+        disabled={disabled}
+        aria-label={label}
+        value={String(value(key) ?? '')}
+        placeholder={placeholder}
+        onChange={e => changeParam(key, e.target.value || null, true)}
+      />
+    </label>
+  );
+  const numeric = (key: string, label: string, min: number, max?: number, step = 1, optional = false) => (
+    <label>
+      {label}
+      <input
+        disabled={disabled}
+        type="number"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={value(key) == null ? '' : Number(value(key))}
+        placeholder={optional ? 'Nessun limite' : ''}
+        onChange={e => changeParam(key, e.target.value === '' && optional ? null : Number(e.target.value), true)}
+      />
+    </label>
+  );
+  const choice = (key: string, label: string, options: [string, string][]) => (
+    <label>
+      {label}
+      <select
+        disabled={disabled}
+        aria-label={label}
+        value={String(value(key) ?? '')}
+        onChange={e => changeParam(key, e.target.value, false)}
+      >
+        {options.map(([id, optLabel]) => (
+          <option key={id} value={id}>
+            {optLabel}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   const kind = selected?.data.kind;
-  const selectedIndex = selected && kind === 'index_ref' ? indexDetails[String(selected.data.parameters.index_id ?? index?.id ?? '')] ?? (selected.data.parameters.index_id ? null : index) : null;
+  const selectedIndex =
+    selected && kind === 'index_ref'
+      ? indexDetails[String(selected.data.parameters.index_id ?? index?.id ?? '')] ??
+        (selected.data.parameters.index_id ? null : index)
+      : null;
   const sourceEdge = selected && graph.edges.find(e => e.target === selected.id && e.target_port === 'index');
   const sourceNode = nodes.find(n => n.id === sourceEdge?.source);
   const sourceIndexId = sourceNode ? String(sourceNode.data.parameters.index_id ?? index?.id ?? '') : null;
-  const sourceIndex = sourceIndexId ? indexDetails[sourceIndexId] ?? (sourceIndexId === index?.id ? index : null) : null;
+  const sourceIndex = sourceIndexId
+    ? indexDetails[sourceIndexId] ?? (sourceIndexId === index?.id ? index : null)
+    : null;
 
-  return <div className={`graph-studio ${fullscreen ? 'studio-fullscreen' : ''}`}>
-    <section className="panel studio-toolbar"><div className="studio-name"><GitBranch size={20}/><label>FLOWGRAPH<input aria-label="Nome pipeline" value={name} maxLength={80} disabled={disabled} onChange={e => setName(e.target.value)}/></label></div><div className="studio-file-actions"><select aria-label="Carica versione Flowgraph" value="" disabled={disabled} onChange={e => chooseVersion(e.target.value)}><option value="">Versioni salvate ({versions.length})</option>{versions.map(v => <option key={v.id} value={v.id}>{v.name} · {v.id.slice(0, 8)}</option>)}</select><TechnicalExport graph={graph} indexId={index?.id ?? null} name={name} conversationId={conversation?.id} runId={lastRun?.run_id ?? null} generate={generate} maxCalls={maxCalls} maxTokens={maxTokens} disabled={disabled || !nodes.length}/><button className="secondary-button" disabled={disabled || !nodes.length} onClick={save}>{saving ? <LoaderCircle size={14} className="spin"/> : <Save size={14}/>}Salva versione</button><button className="studio-icon-button" aria-label="Importa Flowgraph JSON" title="Importa JSON" disabled={disabled} onClick={() => upload.current?.click()}><FileUp size={17}/></button><button className="studio-icon-button" aria-label="Esporta Flowgraph JSON" title="Esporta JSON" disabled={!nodes.length} onClick={exportFile}><ArrowDownToLine size={17}/></button><input ref={upload} type="file" accept=".json,application/json" hidden onChange={e => importFile(e.target.files?.[0])}/></div></section>
-    <div className="studio-tools"><button className="secondary-button" aria-expanded={showExperiments} disabled={disabled || !index} onClick={() => setShowExperiments(!showExperiments)}><Activity size={15}/>Sperimenta parametri</button><button className="secondary-button" aria-expanded={paletteOpen} onClick={() => setPaletteOpen(!paletteOpen)}><Plus size={15}/>Libreria nodi</button><label>Parti da un template<select aria-label="Template Flowgraph" disabled={disabled || !index} value="" onChange={e => chooseTemplate(e.target.value)}><option value="">{index ? 'Scegli una pipeline…' : 'Template dopo il primo indice'}</option>{templates.map(t => <option value={t.id} key={t.id}>{t.label}</option>)}</select><ChevronDown size={13}/></label><div><button disabled={disabled || !undoCount} className="studio-icon-button" aria-label="Annulla modifica Flowgraph" title="Annulla modifica" onClick={() => { const previous = undo.current.pop(); setUndoCount(undo.current.length); if (previous) load(previous, definitions); }}><Undo2 size={16}/></button><button disabled={disabled} className="studio-icon-button" aria-label="Disponi nodi" title="Disponi nodi" onClick={() => load(arranged(graph), definitions, true)}><Layers3 size={16}/></button><button className="studio-icon-button" aria-label="Schermo intero Flowgraph" title="Schermo intero" onClick={() => { setFullscreen(!fullscreen); window.setTimeout(() => rf.current?.fitView({ minZoom: window.innerWidth < 700 ? .7 : .25, padding: .16 }), 100); }}>{fullscreen ? <X size={17}/> : <Maximize2 size={17}/>}</button></div></div>
-    {(error || message) && <div role={error ? 'alert' : 'status'} className={error ? 'studio-alert error' : 'studio-alert'}>{error ? <Activity size={16}/> : <Check size={16}/>}<span>{error || message}</span><button aria-label="Chiudi messaggio Flowgraph" onClick={() => { setError(''); setMessage(''); }}><X size={14}/></button></div>}
-    <section className={`studio-board panel ${paletteOpen ? 'with-palette' : ''} ${inspectorOpen ? 'with-inspector' : ''}`}>{paletteOpen && <NodePalette definitions={definitions} nodes={nodes} disabled={disabled} onAdd={add}/>}
-      <div className="studio-canvas"><div className="canvas-caption"><span className="eyebrow">FLOWGRAPH</span><span>Trascina fra le porte per collegare · seleziona una freccia e premi Canc per rimuoverla</span></div><ReactFlow<StudioFlowNode, Edge> nodes={renderedNodes} edges={renderedEdges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeDragStart={remember} onNodeClick={(_, node) => { setSelectedId(node.id); setSelectedEdge(null); setInspectorOpen(false); if (window.innerWidth < 700) window.setTimeout(() => rf.current?.setCenter(node.position.x + 138, node.position.y + 150, { zoom: .85, duration: 200 }), 100); }} onEdgeClick={(_, edge) => { setSelectedEdge(edge.id); setInspectorOpen(true); }} onPaneClick={() => { setSelectedEdge(null); setSelectedId(''); setInspectorOpen(false); }} onConnect={connect} isValidConnection={validConnection} onInit={instance => { rf.current = instance; }} nodesDraggable={!disabled} nodesConnectable={!disabled} edgesReconnectable={!disabled} onReconnect={(old, connection) => { if (validConnection(connection)) { const base = { ...graph, edges: graph.edges.filter(e => edgeId(e) !== old.id) }; const edge = { source: connection.source, target: connection.target, source_port: connection.sourceHandle ?? '', target_port: connection.targetHandle ?? '' }; load({ ...base, edges: [...base.edges.filter(e => !(e.target === edge.target && e.target_port === edge.target_port)), edge] }, definitions, true); } }} deleteKeyCode={null} minZoom={.25} maxZoom={1.6} fitView fitViewOptions={{ minZoom: window.innerWidth < 700 ? .7 : .25 }} attributionPosition="bottom-right" aria-label="Editor della pipeline RAG"><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#d9dcef"/><Controls showInteractive={false}/><MiniMap pannable zoomable nodeColor={n => portColors[['retrieve', 'graph_retrieve'].includes(String(n.data.kind)) ? 'Evidence[]' : n.data.kind === 'index_ref' ? 'IndexRef' : 'Query']} maskColor="#f4f6fcbb"/></ReactFlow>{!editorLoaded ? <div className="studio-loading"><LoaderCircle className="spin" size={24}/>Caricamento dell’editor…</div> : !nodes.length && <div className="studio-loading">Canvas vuoto. Aggiungi i moduli dalla Libreria nodi.</div>}</div>
-      <aside className="studio-inspector" hidden={!inspectorOpen} aria-label="Impostazioni complete del nodo"><div className="studio-inspector-title"><Settings2 size={16}/><h2>{selectedEdge ? 'Collegamento' : (kind === 'index_ref' ? 'Indice attivo' : selected?.data.definition.label) ?? 'Seleziona un nodo'}</h2><button aria-label="Chiudi impostazioni nodo" className="studio-icon-button" onClick={() => setInspectorOpen(false)}><X size={17}/></button></div>{selectedEdge ? <div className="studio-parameter-fields"><p><strong>{edges.find(e => e.id === selectedEdge)?.source}</strong> · {edges.find(e => e.id === selectedEdge)?.sourceHandle} → <strong>{edges.find(e => e.id === selectedEdge)?.target}</strong> · {edges.find(e => e.id === selectedEdge)?.targetHandle}</p><EdgeFlowDetails edge={matchingRun?.flow?.edges.find(e => edgeId(e) === selectedEdge)} onInspect={() => { const edge = edges.find(e => e.id === selectedEdge); if (edge) { setSelectedId(edge.target); setSelectedEdge(null); setArtifactTab('input'); setArtifactExpanded(true); } }}/><p>Puoi rimuovere o ricollegare questa freccia.</p><button className="studio-remove" disabled={disabled} onClick={() => { remember(); setEdges(previous => previous.filter(e => e.id !== selectedEdge)); setSelectedEdge(null); }}><Trash2 size={14}/>Rimuovi collegamento</button></div> : selected && <><p className="studio-node-description">{selected.data.definition.description}</p><div className="studio-parameter-fields">
-        {kind === 'query' && <p>La domanda si inserisce sotto il canvas. Ogni nodo usa la versione ricevuta dalla propria freccia: collega Query Rewrite ai nodi che devono ricevere la domanda riscritta.</p>}
-        {kind === 'index_ref' && <><label>Versione dell’indice<select aria-label="Versione indice del nodo" disabled={disabled} value={String(value('index_id') ?? '')} onChange={e => changeParam('index_id', e.target.value || null)}><option value="">Segui l’indice attivo del laboratorio</option>{indexVersions.map(v => <option key={v.id} value={v.id}>{chunkingLabel(v.config.strategy)} · {v.config.max_tokens} token · {v.chunks} chunk · {v.id.slice(0, 8)}</option>)}</select></label>{selectedIndex && <><dl className="index-snapshot"><div><dt>Documenti</dt><dd>{selectedIndex.documents}</dd></div><div><dt>Chunk</dt><dd>{selectedIndex.chunks}</dd></div><div><dt>Chunking</dt><dd>{chunkingLabel(selectedIndex.chunk_config.strategy)} · {selectedIndex.chunk_config.max_tokens} token</dd></div></dl><button className="secondary-button" disabled={disabled} onClick={() => onChunking(selected!.id, selectedIndex)}>Modifica chunking<Layers3 size={13}/></button></>}<button className="secondary-button" onClick={onDocuments}>Apri documenti indicizzati<ArrowRight size={13}/></button><small>Ogni nodo indice può usare una versione diversa. Duplicandolo, le due copie fissano la versione attuale; puoi poi modificarle separatamente.</small></>}
-        {agentKinds.includes(kind ?? '') && selected && <AgentFields key={selected.id} kind={kind!} value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} disabled={disabled} model={status.model}/>}
-        {['router', 'complexity_router', 'decision'].includes(kind ?? '') && selected && <RouterFields key={selected.id} kind={kind!} value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} disabled={disabled} model={status.model} onRegistryChange={() => { setPlanBody(''); setToolRevision(v => v + 1); }}/>}
-        {['tools', 'mcp_tools', 'tools_merge'].includes(kind ?? '') && selected && <ToolFields key={selected.id} kind={kind!} value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} onRegistryChange={() => { setPlanBody(''); setToolRevision(v => v + 1); }} disabled={disabled}/>}
-        {kind === 'evidence_merge' && numeric('top_k', 'Massimo risultati uniti', 1, 200)}
-        {kind === 'answer_merge' && <small>Se entrambi i rami producono una risposta, viene scelta A. Con un router soltanto il ramo selezionato produce una risposta.</small>}
-        {kind === 'retrieve' && <><small>Indice collegato: {sourceIndex ? `${sourceIndex.id.slice(0, 8)} · ${sourceIndex.chunks} chunk` : 'collega un nodo Indice'}</small>{choice('mode', 'Metodo di retrieval', [['bm25', 'Lessicale BM25'], ['dense', 'Semantica densa'], ['hybrid', 'Ibrida RRF']])}{numeric('top_k', 'Top-k retrieval', 1, 100)}{numeric('candidate_k', 'Candidati per ricerca', 1, 200)}{numeric('rrf_k', 'Costante RRF', 1, 1000)}{numeric('min_score', 'Score minimo', -1, undefined, .01, true)}<small>La soglia usa la scala del metodo: BM25, coseno o RRF. Multi-query filtra prima della fusione tra query.</small>{numeric('max_per_document', 'Massimo chunk per documento', 1, 100, 1, true)}<label>Filtro documento<select aria-label="Filtro documento Flowgraph" disabled={disabled} value={((value('filters') ?? {}) as Record<string, string>).name ?? ''} onChange={e => changeFilter('name', e.target.value)}><option value="">Tutti i documenti</option>{(sourceIndex?.names ?? []).map(n => <option key={n} value={n}>{n.replace(/^documents\//, '')}</option>)}</select></label><label>Formato<select aria-label="Filtro formato Flowgraph" disabled={disabled} value={((value('filters') ?? {}) as Record<string, string>).format ?? ''} onChange={e => changeFilter('format', e.target.value)}><option value="">Tutti</option><option value="markdown">Markdown</option><option value="pdf">PDF</option></select></label><label>Lingua documento<select aria-label="Filtro lingua Flowgraph" disabled={disabled} value={((value('filters') ?? {}) as Record<string, string>).language ?? ''} onChange={e => changeFilter('language', e.target.value)}><option value="">Tutte</option><option value="en">Inglese</option><option value="it">Italiano</option></select></label>{text('section_contains', 'La sezione contiene', 'Nessun filtro')}</>}
-        {kind === 'graph_retrieve' && <>{graph.edges.some(e => e.target === selected.id && e.target_port === 'plan') && <small>Agent Graph guida questa ricerca. Il piano determina i parametri effettivi; li trovi nei dettagli della run.</small>}<KnowledgeFields value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} indexId={sourceIndex?.id ?? index?.id ?? ''} documentNames={sourceIndex?.names ?? []} disabled={disabled || !index} compact/><button className="secondary-button" disabled={disabled} onClick={onKnowledge}>Costruisci o esplora il Flowgraph<ArrowRight size={13}/></button></>}
-        {kind === 'graph_agent' && <GraphAgentFields value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} disabled={disabled} model={status.model} compact/>}
-        {kind === 'rewrite' && <RewriteFields value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} disabled={disabled} model={status.model}/>}
-        {kind === 'multi_query' && <>{numeric('count', 'Varianti generate', 1, 4)}<label className="studio-checkbox"><input type="checkbox" disabled={disabled} aria-label="Includi query originale" checked={value('include_original') !== false} onChange={e => changeParam('include_original', e.target.checked)}/>Includi domanda originale</label>{choice('language', 'Lingua delle varianti', [['en', 'Inglese'], ['it', 'Italiano'], ['auto', 'Come la domanda']])}{text('model', 'Modello multi-query', status.model)}<small>Campo vuoto: modello configurato nel backend. Le varianti sono fuse con la costante RRF del retrieval.</small></>}
-        {kind === 'hyde' && <>{numeric('max_words', 'Lunghezza richiesta in parole', 40, 250)}{choice('language', 'Lingua dei passaggi HyDE', [['en', 'Inglese'], ['it', 'Italiano'], ['auto', 'Come la domanda']])}{text('model', 'Modello HyDE', status.model)}<small>I testi ipotetici guidano solo la ricerca densa. Le fonti della risposta restano i documenti reali.</small></>}
-        {kind === 'mmr' && <>{numeric('top_k', 'Top-k MMR', 1, 20)}{numeric('lambda_mult', 'Peso rilevanza MMR', 0, 1, .05)}<small>λ alto privilegia la rilevanza in ingresso; λ basso aumenta la diversità. Gli score in ingresso sono normalizzati min–max sui candidati. Nessuna chiamata AI aggiuntiva.</small></>}
-        {kind === 'rerank' && <>{text('model', 'Modello reranker', 'qwen/qwen3-reranker-8b')}{numeric('top_k', 'Top-k reranking', 1, 20)}{numeric('max_documents', 'Budget documenti rerank', 1, 100)}{numeric('max_input_bytes', 'Budget input rerank (byte)', 1000, 200000, 1000)}<small>Endpoint rerank OpenRouter, senza retry o fallback automatici. Il costo effettivo viene registrato.</small></>}
-        {['mmr', 'rerank'].includes(kind ?? '') && nodes.some(n => n.data.kind === 'mmr') && nodes.some(n => n.data.kind === 'rerank') && <button className="secondary-button" disabled={disabled || swapPostprocessors(graph, selected?.id) === graph} title="Scambia solo due nodi consecutivi dello stesso ramo" onClick={() => load(swapPostprocessors(graph, selected?.id), definitions, true)}><ArrowLeftRight size={14}/>Scambia MMR e reranking</button>}
-        {kind === 'context' && <>{numeric('context_tokens', 'Budget contesto Flowgraph', 128, 8000, 128)}{numeric('evidence_top_k', 'Top-k evidenze nel contesto', 1, 100, 1, true)}<small>Il retrieval decide quanti candidati recuperare. Qui puoi limitare quante evidenze distinte entrano nel prompt; vuoto significa nessun limite aggiuntivo. Il budget usa il conteggio E5 e include etichette, deduplica e contesto parent/window.</small></>}
-        {kind === 'generate' && <>{text('model', 'Modello risposta', status.model)}{numeric('max_output_tokens', 'Token massimi risposta', 128, 2048, 128)}<small>Campo modello vuoto: configurazione del backend. In modalità solo retrieval questo nodo non chiama il modello.</small></>}
-        <div className="studio-node-actions"><button className="secondary-button" disabled={disabled} onClick={() => duplicate(selected.id)}><Copy size={14}/>Duplica nodo</button><button className="studio-remove" disabled={disabled} onClick={() => remove(selected.id)}><Trash2 size={14}/>Rimuovi nodo</button></div>
+  const boardClass = [
+    'studio-board panel',
+    paletteOpen ? 'with-palette' : '',
+    inspectorOpen ? 'with-inspector' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
-      </div>{artifacts && <details className="studio-artifacts" open={artifactExpanded} onToggle={e => setArtifactExpanded(e.currentTarget.open)}><summary><Code2 size={14}/>Input e output della run</summary><div className="studio-artifact-tabs">{['input', 'output', 'calls'].map(t => <button key={t} className={artifactTab === t ? 'selected' : ''} onClick={() => setArtifactTab(t)}>{t === 'calls' ? 'API' : t}</button>)}</div>{artifacts.event.error && <p>{artifacts.event.error}</p>}<pre>{JSON.stringify(artifactTab === 'input' ? artifacts.input : artifactTab === 'calls' ? artifacts.calls : artifacts.output, null, 2)}</pre></details>}</>}</aside>
-    </section>
-    <FlowLegend run={matchingRun}/>
-    <ConnectionFields nodes={nodes} disabled={disabled} onConnect={connect}/>
-    <label className="studio-result-selector">Risultato della pipeline<select aria-label="Nodo risultato della pipeline" disabled={disabled} value={resultNode} onChange={e => { remember(); setResultNode(e.target.value); }}><option value="">Scegli l’uscita…</option>{nodes.filter(n => n.data.definition.outputs.answer === 'Answer').map(n => <option key={n.id} value={n.id}>{n.data.definition.label} · {n.id}</option>)}</select><small>Vengono eseguiti soltanto questo nodo e i suoi predecessori collegati.</small></label>
-    <section className="studio-validation"><div className={validationError ? 'invalid' : activePlan ? 'valid' : 'pending'}>{validationError ? <X size={16}/> : activePlan ? <ShieldCheck size={16}/> : !index ? <GitBranch size={16}/> : <LoaderCircle size={15} className="spin"/>}<strong>{validationError ? 'Flowgraph da correggere' : activePlan ? 'Collegamenti validi' : !index ? 'Bozza Flowgraph' : 'Validazione in corso…'}</strong><span>{validationError || (activePlan ? `${graph.nodes.length} nodi · fino a ${activePlan.max_api_calls_estimate} richieste API · ${activePlan.max_search_queries} query di ricerca` : !index ? 'Aggiungi e collega i moduli dalla libreria. Per validare ed eseguire, indicizza i documenti quando vuoi.' : '')}</span></div>{activePlan && <p>Ordine previsto: {activePlan.order.map(id => nodes.find(n => n.id === id)?.data.definition.label ?? id).join(' → ')}</p>}{activePlan?.warnings.map((warning, i) => <p className="studio-warning" key={i}>{warning}</p>)}{activePlan && !activePlan.dense_ready && <button className="secondary-button" disabled={disabled} onClick={onPrepareDense}>Apri preparazione embedding<ArrowRight size={13}/></button>}{activePlan && (!activePlan.knowledge_ready || !activePlan.knowledge_vectors_ready) && <button className="secondary-button" disabled={disabled} onClick={onKnowledge}>Apri preparazione GraphRAG<ArrowRight size={13}/></button>}</section>
-    {showExperiments && index && <ExperimentPanel graph={graph} indexId={index.id} documentNames={index.names} definitions={definitions} disabled={disabled} configured={status.llm_configured} onBusy={onBusy} onApply={next => { load(next, definitions, true); setMessage('Configurazione proposta applicata alla bozza. Puoi annullare o salvarla come versione.'); }} onInspect={id => { api<Run>(`/api/runs/${id}`).then(onRun).then(onOpenResult).catch(e => setError(e.message)); }}/>}
-    <form className="studio-execution panel" onSubmit={execute}><fieldset disabled={!index} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><div className="studio-execution-heading"><div><span className="eyebrow">ESEGUI LA PIPELINE</span><h2>Metti alla prova il tuo Flowgraph.</h2></div><select aria-label="Domanda Flowgraph di esempio" value={exampleId} disabled={disabled} onChange={e => { setExampleId(e.target.value); setQuestion(examples.find(q => q.id === e.target.value)?.question ?? question); }}><option value="">Scegli una domanda annotata</option>{examples.map(q => <option value={q.id} key={q.id}>{q.id} · {q.question}</option>)}</select></div><textarea aria-label="Domanda del Flowgraph" placeholder="Fai una domanda ai tuoi documenti…" value={question} disabled={disabled} maxLength={4000} onChange={e => { setQuestion(e.target.value); setExampleId(''); }}/><div className="studio-run-settings"><label className="studio-checkbox"><input type="checkbox" aria-label="Genera risposta del Flowgraph" checked={generate} disabled={disabled} onChange={e => setGenerate(e.target.checked)}/>Esegui nodi Risposta</label><label>Massimo richieste API<input aria-label="Massimo richieste API Flowgraph" type="number" min="1" max="30" disabled={disabled} value={maxCalls} onChange={e => setMaxCalls(Number(e.target.value))}/></label><label>Budget token stimati<input aria-label="Budget token stimati Flowgraph" type="number" min="1000" max="500000" step="1000" disabled={disabled} value={maxTokens} onChange={e => setMaxTokens(Number(e.target.value))}/></label><button className="primary-button" type="submit" disabled={disabled || !question.trim() || !activePlan?.can_run || ((activePlan.requires_llm ?? activePlan.max_api_calls_estimate > 0) && !status.llm_configured)}>{running ? <LoaderCircle size={15} className="spin"/> : <Play size={15}/>} {running ? 'Esecuzione del Flowgraph…' : 'Esegui Flowgraph'}</button></div><p className="studio-budget-note">Nessuna chiamata quando modifichi il Flowgraph. Eseguire avvia i nodi selezionati; cache e contesto vuoto possono ridurre le richieste. Disattivare la risposta finale mantiene attivi gli altri nodi del Flowgraph. Il limite token è una stima conservativa, distinta dai consumi fatturati.</p></fieldset></form>
-    {(executionId || running) && <LiveTrace events={liveEvents} running={running} executionId={executionId} onNode={openSettings} onCancel={() => { api(`/api/executions/${executionId}/cancel`, {}).then(() => setMessage('Interruzione richiesta: attendo il completamento dell’azione in corso.')).catch(e => setError(e.message)); }}/>}
-    {matchingRun && <section className="panel studio-run-result"><div className="studio-result-heading"><div><span className={`tag ${['completed', 'retrieval_only'].includes(matchingRun.status) ? 'green' : 'orange'}`}>{matchingRun.status === 'completed' ? 'Risposta completata' : matchingRun.status === 'retrieval_only' ? 'Solo retrieval' : 'Esecuzione non completata'}</span><h2>Risultato della pipeline</h2></div><button className="secondary-button" onClick={onOpenResult}>Apri risposta, chunk e metriche<ArrowRight size={14}/></button></div><RewriteResult value={matchingRun.rewrite}/><GraphAgentResult decision={matchingRun.agent_decision}/><p>{matchingRun.answer?.text ?? matchingRun.error ?? 'Recupero completato. Apri i risultati per leggere i passaggi selezionati.'}</p><div className="studio-result-metrics"><span>{matchingRun.retrieved.length} chunk finali</span><span>{matchingRun.pipeline?.requests_attempted ?? 0} richieste API</span><span>{matchingRun.metrics.api_total_tokens?.toLocaleString('it-IT') ?? '—'} token API</span><span>{fmtCost(matchingRun.metrics.query_cost_usd)} USD riportati</span><span>{((matchingRun.metrics.total_ms ?? 0) / 1000).toFixed(2)} s</span></div><div className="studio-run-steps">{matchingRun.trace.map(e => <button key={e.sequence} onClick={() => { setSelectedId(e.node_id ?? ''); setSelectedEdge(null); setInspectorOpen(true); }} className={e.status} title={String(e.diagnostics?.reason ?? stateLabels[e.status] ?? e.status)}><FlowIcon state={e.status}/><span>{e.sequence}. {definitions.find(d => d.type === e.node_type)?.label ?? e.node_type}</span><small>{stateLabels[e.status] ?? e.status} · {e.duration_ms.toFixed(0)} ms</small></button>)}</div><small className="studio-budget-note">Seleziona un nodo per ispezionare input, output e chiamate reali della run {matchingRun.run_id.slice(0, 8)}.</small></section>}
-  </div>;
+  return (
+    <div className={`graph-studio ${fullscreen ? 'studio-fullscreen' : ''}`}>
+      <header className="panel studio-toolbar">
+        <div className="studio-name">
+          <GitBranch size={18} />
+          <label>
+            FLOWGRAPH
+            <input
+              aria-label="Nome pipeline"
+              value={name}
+              maxLength={80}
+              disabled={disabled}
+              onChange={e => setName(e.target.value)}
+            />
+          </label>
+          {isDirty && (
+            <span
+              className="studio-dirty-badge"
+              role="status"
+              title="La bozza ha modifiche non ancora salvate in una versione"
+            >
+              Modifiche non salvate
+            </span>
+          )}
+        </div>
+
+        <div className="studio-file-actions">
+          <button
+            type="button"
+            className="secondary-button studio-compact-btn"
+            aria-expanded={paletteOpen}
+            onClick={() => setPaletteOpen(!paletteOpen)}
+          >
+            <PanelLeft size={14} />
+            Libreria nodi
+          </button>
+
+          <select
+            aria-label="Template Flowgraph"
+            disabled={disabled || !index}
+            value=""
+            onChange={e => chooseTemplate(e.target.value)}
+          >
+            <option value="">{index ? 'Template pipeline…' : 'Template dopo il primo indice'}</option>
+            {templates.map(t => (
+              <option value={t.id} key={t.id}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Carica versione Flowgraph"
+            value=""
+            disabled={disabled}
+            onChange={e => chooseVersion(e.target.value)}
+          >
+            <option value="">Versioni salvate ({versions.length})</option>
+            {versions.map(v => (
+              <option key={v.id} value={v.id}>
+                {v.name} · {v.id.slice(0, 8)}
+              </option>
+            ))}
+          </select>
+
+          <div className="studio-tool-cluster" role="group" aria-label="Azioni canvas">
+            <button
+              type="button"
+              disabled={disabled || !historyState.canUndo}
+              className="studio-icon-button"
+              aria-label="Annulla modifica Flowgraph"
+              title="Annulla (Cmd/Ctrl+Z)"
+              onClick={handleUndo}
+            >
+              <Undo2 size={16} />
+            </button>
+            <button
+              type="button"
+              disabled={disabled || !historyState.canRedo}
+              className="studio-icon-button"
+              aria-label="Ripristina modifica Flowgraph"
+              title="Ripristina (Cmd/Ctrl+Shift+Z)"
+              onClick={handleRedo}
+            >
+              <Redo2 size={16} />
+            </button>
+            <button
+              type="button"
+              disabled={disabled || !nodes.length}
+              className="studio-icon-button"
+              aria-label="Disponi nodi"
+              title="Auto-layout nodi"
+              onClick={() => load(arranged(graphRef.current), definitions, { historyMode: 'push', fitView: true })}
+            >
+              <Layers3 size={16} />
+            </button>
+            <button
+              type="button"
+              disabled={!nodes.length}
+              className="studio-icon-button"
+              aria-label="Adatta vista canvas"
+              title="Adatta vista (Fit View)"
+              onClick={() => fitCanvasView(nodes)}
+            >
+              <ScanSearch size={16} />
+            </button>
+          </div>
+
+          <TechnicalExport
+            graph={graph}
+            indexId={index?.id ?? null}
+            name={name}
+            conversationId={conversation?.id}
+            runId={lastRun?.run_id ?? null}
+            generate={generate}
+            maxCalls={maxCalls}
+            maxTokens={maxTokens}
+            disabled={disabled || !nodes.length}
+          />
+
+          <button
+            type="button"
+            className="studio-icon-button"
+            aria-label="Importa Flowgraph JSON"
+            title="Importa JSON"
+            disabled={disabled}
+            onClick={() => upload.current?.click()}
+          >
+            <FileUp size={16} />
+          </button>
+          <button
+            type="button"
+            className="studio-icon-button"
+            aria-label="Esporta Flowgraph JSON"
+            title="Esporta JSON"
+            disabled={!nodes.length}
+            onClick={exportFile}
+          >
+            <ArrowDownToLine size={16} />
+          </button>
+          <input
+            ref={upload}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={e => importFile(e.target.files?.[0])}
+          />
+
+          <button
+            type="button"
+            className={`secondary-button studio-save-btn ${isDirty ? 'is-dirty' : ''}`}
+            disabled={disabled || !nodes.length}
+            title="Salva versione (Cmd/Ctrl+S)"
+            onClick={() => void save()}
+          >
+            {saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
+            Salva versione
+          </button>
+
+          <button
+            type="button"
+            className="studio-icon-button"
+            aria-label="Schermo intero Flowgraph"
+            title={fullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
+            onClick={() => {
+              setFullscreen(!fullscreen);
+              fitCanvasView(nodes);
+            }}
+          >
+            {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+        </div>
+      </header>
+
+      {(error || message) && (
+        <div role={error ? 'alert' : 'status'} className={error ? 'studio-alert error' : 'studio-alert'}>
+          {error ? <Activity size={15} /> : <Check size={15} />}
+          <span>{error || message}</span>
+          <button
+            type="button"
+            aria-label="Chiudi messaggio Flowgraph"
+            onClick={() => {
+              setError('');
+              setMessage('');
+            }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <section className={boardClass}>
+        {paletteOpen && (
+          <NodePalette definitions={definitions} nodes={nodes} disabled={disabled} onAdd={add} />
+        )}
+
+        <div
+          ref={canvasRef}
+          className={`studio-canvas ${connectingPort ? 'is-connecting' : ''}`}
+          onDragOver={handleCanvasDragOver}
+          onDrop={handleCanvasDrop}
+        >
+          <div className="canvas-caption">
+            <span className="eyebrow">CANVAS</span>
+            <span>
+              Trascina i nodi o clicca per inserire · collega porte dello stesso colore · Canc rimuove
+            </span>
+          </div>
+          <ReactFlow<StudioFlowNode, Edge>
+            nodes={renderedNodes}
+            edges={renderedEdges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onNodeDragStart={() => {
+              historyRef.current?.beginBatch();
+            }}
+            onNodeDragStop={(_, draggedNode) => {
+              const current = graphRef.current;
+              const updated: Graph = {
+                ...current,
+                layout: {
+                  ...current.layout,
+                  [draggedNode.id]: {
+                    x: draggedNode.position.x,
+                    y: draggedNode.position.y,
+                    reverse: draggedNode.data.reverse ?? false,
+                  },
+                },
+              };
+              historyRef.current?.pushSnapshot(updated);
+              historyRef.current?.endBatch();
+            }}
+            onNodeClick={(_, node) => {
+              setSelectedId(node.id);
+              setSelectedEdge(null);
+              setInspectorOpen(true);
+            }}
+            onEdgeClick={(_, edge) => {
+              setSelectedEdge(edge.id);
+              setSelectedId('');
+              setInspectorOpen(true);
+            }}
+            onPaneClick={() => {
+              setSelectedEdge(null);
+              setSelectedId('');
+              setInspectorOpen(false);
+            }}
+            onConnect={connect}
+            onConnectStart={handleConnectStart}
+            onConnectEnd={() => setConnectingPort(null)}
+            isValidConnection={validConnection}
+            onInit={instance => {
+              rf.current = instance;
+            }}
+            nodesDraggable={!disabled}
+            nodesConnectable={!disabled}
+            edgesReconnectable={!disabled}
+            onReconnect={(old, connection) => {
+              if (!validConnection(connection)) return;
+              const base = {
+                ...graphRef.current,
+                edges: graphRef.current.edges.filter(e => edgeId(e) !== old.id),
+              };
+              const edge: GraphEdge = {
+                source: connection.source,
+                target: connection.target,
+                source_port: connection.sourceHandle ?? '',
+                target_port: connection.targetHandle ?? '',
+              };
+              load(
+                {
+                  ...base,
+                  edges: [
+                    ...base.edges.filter(e => !(e.target === edge.target && e.target_port === edge.target_port)),
+                    edge,
+                  ],
+                },
+                definitions,
+                { historyMode: 'push', fitView: false },
+              );
+            }}
+            deleteKeyCode={null}
+            minZoom={0.25}
+            maxZoom={1.6}
+            attributionPosition="bottom-right"
+            aria-label="Editor della pipeline RAG"
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#d9dcef" />
+            <Controls showInteractive={false} />
+            <MiniMap
+              pannable
+              zoomable
+              nodeColor={n =>
+                portColors[
+                  ['retrieve', 'graph_retrieve'].includes(String(n.data.kind))
+                    ? 'Evidence[]'
+                    : n.data.kind === 'index_ref'
+                      ? 'IndexRef'
+                      : 'Query'
+                ]
+              }
+              maskColor="#f4f6fcbb"
+            />
+          </ReactFlow>
+          {!editorLoaded ? (
+            <div className="studio-loading">
+              <LoaderCircle className="spin" size={24} />
+              Caricamento dell’editor…
+            </div>
+          ) : (
+            !nodes.length && (
+              <div className="studio-loading">Canvas vuoto. Trascina o aggiungi i moduli dalla Libreria nodi.</div>
+            )
+          )}
+        </div>
+
+        <aside
+          className="studio-inspector"
+          hidden={!inspectorOpen}
+          aria-label="Impostazioni complete del nodo"
+        >
+          <div className="studio-inspector-title">
+            <Settings2 size={16} />
+            <h2>
+              {selectedEdge
+                ? 'Collegamento'
+                : (kind === 'index_ref' ? 'Indice attivo' : selected?.data.definition.label) ??
+                  'Seleziona un nodo'}
+            </h2>
+            <button
+              type="button"
+              aria-label="Chiudi impostazioni nodo"
+              className="studio-icon-button"
+              onClick={() => setInspectorOpen(false)}
+            >
+              <X size={17} />
+            </button>
+          </div>
+
+          {selectedEdge ? (
+            <div className="studio-parameter-fields">
+              <p>
+                <strong>{edges.find(e => e.id === selectedEdge)?.source}</strong> ·{' '}
+                {edges.find(e => e.id === selectedEdge)?.sourceHandle} →{' '}
+                <strong>{edges.find(e => e.id === selectedEdge)?.target}</strong> ·{' '}
+                {edges.find(e => e.id === selectedEdge)?.targetHandle}
+              </p>
+              <EdgeFlowDetails
+                edge={matchingRun?.flow?.edges.find(e => edgeId(e) === selectedEdge)}
+                onInspect={() => {
+                  const edge = edges.find(e => e.id === selectedEdge);
+                  if (edge) {
+                    setSelectedId(edge.target);
+                    setSelectedEdge(null);
+                    setArtifactTab('input');
+                    setArtifactExpanded(true);
+                  }
+                }}
+              />
+              <p>Puoi rimuovere o ricollegare questa freccia.</p>
+              <button
+                type="button"
+                className="studio-remove"
+                disabled={disabled}
+                onClick={deleteSelectedEdge}
+              >
+                <Trash2 size={14} />
+                Rimuovi collegamento
+              </button>
+            </div>
+          ) : (
+            selected && (
+              <>
+                <p className="studio-node-description">{selected.data.definition.description}</p>
+                <div className="studio-parameter-fields">
+                  <div className="studio-id-field">
+                    <label>
+                      ID nodo
+                      <div className="studio-id-row">
+                        <input
+                          aria-label="ID nodo"
+                          value={nodeIdDraft}
+                          maxLength={80}
+                          disabled={disabled}
+                          onChange={e => {
+                            setNodeIdDraft(e.target.value);
+                            setRenameError('');
+                          }}
+                          onBlur={() => applyNodeRename(nodeIdDraft)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              applyNodeRename(nodeIdDraft);
+                            } else if (e.key === 'Escape') {
+                              setNodeIdDraft(selected.id);
+                              setRenameError('');
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={disabled || nodeIdDraft.trim() === selected.id}
+                          onClick={() => applyNodeRename(nodeIdDraft)}
+                        >
+                          Rinomina
+                        </button>
+                      </div>
+                    </label>
+                    {renameError && (
+                      <small className="studio-field-error" role="alert">
+                        {renameError}
+                      </small>
+                    )}
+                  </div>
+
+                  {kind === 'query' && (
+                    <p>
+                      La domanda si inserisce nel dock inferiore. Ogni nodo usa la versione ricevuta dalla
+                      propria freccia: collega Query Rewrite ai nodi che devono ricevere la domanda riscritta.
+                    </p>
+                  )}
+
+                  {kind === 'index_ref' && (
+                    <>
+                      <label>
+                        Versione dell’indice
+                        <select
+                          aria-label="Versione indice del nodo"
+                          disabled={disabled}
+                          value={String(value('index_id') ?? '')}
+                          onChange={e => changeParam('index_id', e.target.value || null, false)}
+                        >
+                          <option value="">Segui l’indice attivo del laboratorio</option>
+                          {indexVersions.map(v => (
+                            <option key={v.id} value={v.id}>
+                              {chunkingLabel(v.config.strategy)} · {v.config.max_tokens} token · {v.chunks}{' '}
+                              chunk · {v.id.slice(0, 8)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {selectedIndex && (
+                        <>
+                          <dl className="index-snapshot">
+                            <div>
+                              <dt>Documenti</dt>
+                              <dd>{selectedIndex.documents}</dd>
+                            </div>
+                            <div>
+                              <dt>Chunk</dt>
+                              <dd>{selectedIndex.chunks}</dd>
+                            </div>
+                            <div>
+                              <dt>Chunking</dt>
+                              <dd>
+                                {chunkingLabel(selectedIndex.chunk_config.strategy)} ·{' '}
+                                {selectedIndex.chunk_config.max_tokens} token
+                              </dd>
+                            </div>
+                          </dl>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={disabled}
+                            onClick={() => onChunking(selected.id, selectedIndex)}
+                          >
+                            Modifica chunking
+                            <Layers3 size={13} />
+                          </button>
+                        </>
+                      )}
+                      <button type="button" className="secondary-button" onClick={onDocuments}>
+                        Apri documenti indicizzati
+                        <ArrowRight size={13} />
+                      </button>
+                      <small>
+                        Ogni nodo indice può usare una versione diversa. Duplicandolo, le due copie fissano la
+                        versione attuale; puoi poi modificarle separatamente.
+                      </small>
+                    </>
+                  )}
+
+                  {agentKinds.includes(kind ?? '') && (
+                    <AgentFields
+                      key={selected.id}
+                      kind={kind!}
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      onChange={(k, v) => changeParam(k, v)}
+                      disabled={disabled}
+                      model={status.model}
+                    />
+                  )}
+
+                  {['router', 'complexity_router', 'decision'].includes(kind ?? '') && (
+                    <RouterFields
+                      key={selected.id}
+                      kind={kind!}
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      onChange={(k, v) => changeParam(k, v)}
+                      disabled={disabled}
+                      model={status.model}
+                      onRegistryChange={() => {
+                        setPlanBody('');
+                        setToolRevision(v => v + 1);
+                      }}
+                    />
+                  )}
+
+                  {['tools', 'mcp_tools', 'tools_merge'].includes(kind ?? '') && (
+                    <ToolFields
+                      key={selected.id}
+                      kind={kind!}
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      onChange={(k, v) => changeParam(k, v)}
+                      onRegistryChange={() => {
+                        setPlanBody('');
+                        setToolRevision(v => v + 1);
+                      }}
+                      disabled={disabled}
+                    />
+                  )}
+
+                  {kind === 'evidence_merge' && numeric('top_k', 'Massimo risultati uniti', 1, 200)}
+
+                  {kind === 'answer_merge' && (
+                    <small>
+                      Se entrambi i rami producono una risposta, viene scelta A. Con un router soltanto il ramo
+                      selezionato produce una risposta.
+                    </small>
+                  )}
+
+                  {kind === 'retrieve' && (
+                    <>
+                      <small>
+                        Indice collegato:{' '}
+                        {sourceIndex
+                          ? `${sourceIndex.id.slice(0, 8)} · ${sourceIndex.chunks} chunk`
+                          : 'collega un nodo Indice'}
+                      </small>
+                      {choice('mode', 'Metodo di retrieval', [
+                        ['bm25', 'Lessicale BM25'],
+                        ['dense', 'Semantica densa'],
+                        ['hybrid', 'Ibrida RRF'],
+                      ])}
+                      {numeric('top_k', 'Top-k retrieval', 1, 100)}
+                      {numeric('candidate_k', 'Candidati per ricerca', 1, 200)}
+                      {numeric('rrf_k', 'Costante RRF', 1, 1000)}
+                      {numeric('min_score', 'Score minimo', -1, undefined, 0.01, true)}
+                      <small>
+                        La soglia usa la scala del metodo: BM25, coseno o RRF. Multi-query filtra prima della
+                        fusione tra query.
+                      </small>
+                      {numeric('max_per_document', 'Massimo chunk per documento', 1, 100, 1, true)}
+                      <label>
+                        Filtro documento
+                        <select
+                          aria-label="Filtro documento Flowgraph"
+                          disabled={disabled}
+                          value={((value('filters') ?? {}) as Record<string, string>).name ?? ''}
+                          onChange={e => changeFilter('name', e.target.value)}
+                        >
+                          <option value="">Tutti i documenti</option>
+                          {(sourceIndex?.names ?? []).map(n => (
+                            <option key={n} value={n}>
+                              {n.replace(/^documents\//, '')}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Formato
+                        <select
+                          aria-label="Filtro formato Flowgraph"
+                          disabled={disabled}
+                          value={((value('filters') ?? {}) as Record<string, string>).format ?? ''}
+                          onChange={e => changeFilter('format', e.target.value)}
+                        >
+                          <option value="">Tutti</option>
+                          <option value="markdown">Markdown</option>
+                          <option value="pdf">PDF</option>
+                        </select>
+                      </label>
+                      <label>
+                        Lingua documento
+                        <select
+                          aria-label="Filtro lingua Flowgraph"
+                          disabled={disabled}
+                          value={((value('filters') ?? {}) as Record<string, string>).language ?? ''}
+                          onChange={e => changeFilter('language', e.target.value)}
+                        >
+                          <option value="">Tutte</option>
+                          <option value="en">Inglese</option>
+                          <option value="it">Italiano</option>
+                        </select>
+                      </label>
+                      {text('section_contains', 'La sezione contiene', 'Nessun filtro')}
+                    </>
+                  )}
+
+                  {kind === 'graph_retrieve' && (
+                    <>
+                      {graph.edges.some(e => e.target === selected.id && e.target_port === 'plan') && (
+                        <small>
+                          Agent Graph guida questa ricerca. Il piano determina i parametri effettivi; li trovi
+                          nei dettagli della run.
+                        </small>
+                      )}
+                      <KnowledgeFields
+                        value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                        onChange={(k, v) => changeParam(k, v)}
+                        indexId={sourceIndex?.id ?? index?.id ?? ''}
+                        documentNames={sourceIndex?.names ?? []}
+                        disabled={disabled || !index}
+                        compact
+                      />
+                      <button type="button" className="secondary-button" disabled={disabled} onClick={onKnowledge}>
+                        Costruisci o esplora GraphRAG
+                        <ArrowRight size={13} />
+                      </button>
+                    </>
+                  )}
+
+                  {kind === 'graph_agent' && (
+                    <GraphAgentFields
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      onChange={(k, v) => changeParam(k, v)}
+                      disabled={disabled}
+                      model={status.model}
+                      compact
+                    />
+                  )}
+
+                  {kind === 'rewrite' && (
+                    <RewriteFields
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      onChange={(k, v) => changeParam(k, v)}
+                      disabled={disabled}
+                      model={status.model}
+                    />
+                  )}
+
+                  {kind === 'multi_query' && (
+                    <>
+                      {numeric('count', 'Varianti generate', 1, 4)}
+                      <label className="studio-checkbox">
+                        <input
+                          type="checkbox"
+                          disabled={disabled}
+                          aria-label="Includi query originale"
+                          checked={value('include_original') !== false}
+                          onChange={e => changeParam('include_original', e.target.checked, false)}
+                        />
+                        Includi domanda originale
+                      </label>
+                      {choice('language', 'Lingua delle varianti', [
+                        ['en', 'Inglese'],
+                        ['it', 'Italiano'],
+                        ['auto', 'Come la domanda'],
+                      ])}
+                      {text('model', 'Modello multi-query', status.model)}
+                      <small>
+                        Campo vuoto: modello configurato nel backend. Le varianti sono fuse con la costante RRF
+                        del retrieval.
+                      </small>
+                    </>
+                  )}
+
+                  {kind === 'hyde' && (
+                    <>
+                      {numeric('max_words', 'Lunghezza richiesta in parole', 40, 250)}
+                      {choice('language', 'Lingua dei passaggi HyDE', [
+                        ['en', 'Inglese'],
+                        ['it', 'Italiano'],
+                        ['auto', 'Come la domanda'],
+                      ])}
+                      {text('model', 'Modello HyDE', status.model)}
+                      <small>
+                        I testi ipotetici guidano solo la ricerca densa. Le fonti della risposta restano i
+                        documenti reali.
+                      </small>
+                    </>
+                  )}
+
+                  {kind === 'mmr' && (
+                    <>
+                      {numeric('top_k', 'Top-k MMR', 1, 20)}
+                      {numeric('lambda_mult', 'Peso rilevanza MMR', 0, 1, 0.05)}
+                      <small>
+                        λ alto privilegia la rilevanza in ingresso; λ basso aumenta la diversità. Gli score in
+                        ingresso sono normalizzati min–max sui candidati. Nessuna chiamata AI aggiuntiva.
+                      </small>
+                    </>
+                  )}
+
+                  {kind === 'rerank' && (
+                    <>
+                      {text('model', 'Modello reranker', 'qwen/qwen3-reranker-8b')}
+                      {numeric('top_k', 'Top-k reranking', 1, 20)}
+                      {numeric('max_documents', 'Budget documenti rerank', 1, 100)}
+                      {numeric('max_input_bytes', 'Budget input rerank (byte)', 1000, 200000, 1000)}
+                      <small>
+                        Endpoint rerank OpenRouter, senza retry o fallback automatici. Il costo effettivo viene
+                        registrato.
+                      </small>
+                    </>
+                  )}
+
+                  {['mmr', 'rerank'].includes(kind ?? '') &&
+                    nodes.some(n => n.data.kind === 'mmr') &&
+                    nodes.some(n => n.data.kind === 'rerank') && (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={disabled || swapPostprocessors(graph, selected?.id) === graph}
+                        title="Scambia solo due nodi consecutivi dello stesso ramo"
+                        onClick={() =>
+                          load(swapPostprocessors(graphRef.current, selected?.id), definitions, {
+                            historyMode: 'push',
+                            fitView: false,
+                          })
+                        }
+                      >
+                        <ArrowLeftRight size={14} />
+                        Scambia MMR e reranking
+                      </button>
+                    )}
+
+                  {kind === 'context' && (
+                    <>
+                      {numeric('context_tokens', 'Budget contesto Flowgraph', 128, 8000, 128)}
+                      {numeric('evidence_top_k', 'Top-k evidenze nel contesto', 1, 100, 1, true)}
+                      <small>
+                        Il retrieval decide quanti candidati recuperare. Qui puoi limitare quante evidenze
+                        distinte entrano nel prompt; vuoto significa nessun limite aggiuntivo. Il budget usa
+                        il conteggio E5 e include etichette, deduplica e contesto parent/window.
+                      </small>
+                    </>
+                  )}
+
+                  {kind === 'generate' && (
+                    <>
+                      {text('model', 'Modello risposta', status.model)}
+                      {numeric('max_output_tokens', 'Token massimi risposta', 128, 2048, 128)}
+                      <small>
+                        Campo modello vuoto: configurazione del backend. In modalità solo retrieval questo nodo
+                        non chiama il modello.
+                      </small>
+                    </>
+                  )}
+
+                  <div className="studio-node-actions">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={disabled}
+                      onClick={() => duplicate(selected.id)}
+                    >
+                      <Copy size={14} />
+                      Duplica nodo
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-remove"
+                      disabled={disabled}
+                      onClick={() => remove(selected.id)}
+                    >
+                      <Trash2 size={14} />
+                      Rimuovi nodo
+                    </button>
+                  </div>
+                </div>
+
+                {artifacts && (
+                  <details
+                    className="studio-artifacts"
+                    open={artifactExpanded}
+                    onToggle={e => setArtifactExpanded(e.currentTarget.open)}
+                  >
+                    <summary>
+                      <Code2 size={14} />
+                      Input e output della run
+                    </summary>
+                    <div className="studio-artifact-tabs">
+                      {(['input', 'output', 'calls'] as const).map(t => (
+                        <button
+                          key={t}
+                          type="button"
+                          className={artifactTab === t ? 'selected' : ''}
+                          onClick={() => setArtifactTab(t)}
+                        >
+                          {t === 'calls' ? 'API' : t}
+                        </button>
+                      ))}
+                    </div>
+                    {artifacts.event.error && <p>{artifacts.event.error}</p>}
+                    <pre>
+                      {JSON.stringify(
+                        artifactTab === 'input'
+                          ? artifacts.input
+                          : artifactTab === 'calls'
+                            ? artifacts.calls
+                            : artifacts.output,
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  </details>
+                )}
+              </>
+            )
+          )}
+        </aside>
+      </section>
+
+      <section
+        className={`panel studio-dock ${dockOpen ? 'open' : 'collapsed'}`}
+        aria-label="Dock inferiore Flowgraph"
+      >
+        {dockOpen && (
+          <div
+            className="studio-dock-resizer"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Ridimensiona pannello inferiore"
+            onPointerDown={startDockResize}
+          />
+        )}
+
+        <div className="studio-dock-bar">
+          <div className="studio-dock-tabs" role="tablist" aria-label="Sezioni operative Flowgraph">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={dockOpen && dockTab === 'run'}
+              className={dockOpen && dockTab === 'run' ? 'selected' : ''}
+              onClick={() => {
+                setDockTab('run');
+                setDockOpen(true);
+              }}
+            >
+              <Play size={13} />
+              Esegui &amp; Risultato
+              {running && <LoaderCircle size={12} className="spin" />}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={dockOpen && dockTab === 'trace'}
+              className={dockOpen && dockTab === 'trace' ? 'selected' : ''}
+              onClick={() => {
+                setDockTab('trace');
+                setDockOpen(true);
+              }}
+            >
+              <Terminal size={13} />
+              Live Trace
+              {(liveEvents.length > 0 || running) && (
+                <span className="count-pill">{liveEvents.length}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={dockOpen && dockTab === 'validation'}
+              className={dockOpen && dockTab === 'validation' ? 'selected' : ''}
+              onClick={() => {
+                setDockTab('validation');
+                setDockOpen(true);
+              }}
+            >
+              <ShieldCheck size={13} />
+              Validazione
+              {validationError ? (
+                <span className="dock-dot error" />
+              ) : activePlan ? (
+                <span className="dock-dot valid" />
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={dockOpen && dockTab === 'experiments'}
+              className={dockOpen && dockTab === 'experiments' ? 'selected' : ''}
+              onClick={() => {
+                setDockTab('experiments');
+                setDockOpen(true);
+              }}
+            >
+              <FlaskConical size={13} />
+              Esperimenti
+            </button>
+          </div>
+
+          <div className="studio-dock-meta">
+            <span className={`dock-status-pill ${validationError ? 'invalid' : activePlan ? 'valid' : 'draft'}`}>
+              {validationError
+                ? 'Da correggere'
+                : activePlan
+                  ? `Valido · ${activePlan.max_api_calls_estimate} API max`
+                  : 'Bozza'}
+            </span>
+            <button
+              type="button"
+              className="studio-icon-button"
+              aria-expanded={dockOpen}
+              aria-label={dockOpen ? 'Comprimi pannello inferiore' : 'Espandi pannello inferiore'}
+              title={dockOpen ? 'Comprimi pannello inferiore' : 'Espandi pannello inferiore'}
+              onClick={() => setDockOpen(!dockOpen)}
+            >
+              {dockOpen ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+            </button>
+          </div>
+        </div>
+
+        {dockOpen && (
+          <div className="studio-dock-body" style={{ height: dockHeight }}>
+            {dockTab === 'run' && (
+              <div role="tabpanel" aria-label="Esegui & Risultato" className="studio-dock-pane">
+                <FlowLegend run={matchingRun} />
+                <form className="studio-execution" onSubmit={execute}>
+                  <fieldset disabled={!index} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                    <div className="studio-execution-heading">
+                      <div>
+                        <span className="eyebrow">ESEGUI LA PIPELINE</span>
+                        <h2>Metti alla prova il tuo Flowgraph</h2>
+                      </div>
+                      <select
+                        aria-label="Domanda Flowgraph di esempio"
+                        value={exampleId}
+                        disabled={disabled}
+                        onChange={e => {
+                          setExampleId(e.target.value);
+                          setQuestion(examples.find(q => q.id === e.target.value)?.question ?? question);
+                        }}
+                      >
+                        <option value="">Scegli una domanda annotata</option>
+                        {examples.map(q => (
+                          <option value={q.id} key={q.id}>
+                            {q.id} · {q.question}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <textarea
+                      aria-label="Domanda del Flowgraph"
+                      placeholder="Fai una domanda ai tuoi documenti…"
+                      value={question}
+                      disabled={disabled}
+                      maxLength={4000}
+                      onChange={e => {
+                        setQuestion(e.target.value);
+                        setExampleId('');
+                      }}
+                    />
+                    <div className="studio-run-settings">
+                      <label className="studio-checkbox">
+                        <input
+                          type="checkbox"
+                          aria-label="Genera risposta del Flowgraph"
+                          checked={generate}
+                          disabled={disabled}
+                          onChange={e => setGenerate(e.target.checked)}
+                        />
+                        Esegui nodi Risposta
+                      </label>
+                      <label>
+                        Massimo richieste API
+                        <input
+                          aria-label="Massimo richieste API Flowgraph"
+                          type="number"
+                          min="1"
+                          max="30"
+                          disabled={disabled}
+                          value={maxCalls}
+                          onChange={e => setMaxCalls(Number(e.target.value))}
+                        />
+                      </label>
+                      <label>
+                        Budget token stimati
+                        <input
+                          aria-label="Budget token stimati Flowgraph"
+                          type="number"
+                          min="1000"
+                          max="500000"
+                          step="1000"
+                          disabled={disabled}
+                          value={maxTokens}
+                          onChange={e => setMaxTokens(Number(e.target.value))}
+                        />
+                      </label>
+                      <button
+                        className="primary-button"
+                        type="submit"
+                        disabled={!canRunNow}
+                        title="Esegui Flowgraph (Cmd/Ctrl+Enter)"
+                      >
+                        {running ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
+                        {running ? 'Esecuzione del Flowgraph…' : 'Esegui Flowgraph'}
+                      </button>
+                    </div>
+                    <p className="studio-budget-note">
+                      Nessuna chiamata quando modifichi il Flowgraph. Disattivare la risposta finale mantiene
+                      attivi gli altri nodi. Il limite token è una stima conservativa.
+                    </p>
+                  </fieldset>
+                </form>
+
+                {matchingRun && (
+                  <section className="studio-run-result">
+                    <div className="studio-result-heading">
+                      <div>
+                        <span
+                          className={`tag ${['completed', 'retrieval_only'].includes(matchingRun.status) ? 'green' : 'orange'}`}
+                        >
+                          {matchingRun.status === 'completed'
+                            ? 'Risposta completata'
+                            : matchingRun.status === 'retrieval_only'
+                              ? 'Solo retrieval'
+                              : 'Esecuzione non completata'}
+                        </span>
+                        <h2>Risultato della pipeline</h2>
+                      </div>
+                      <button type="button" className="secondary-button" onClick={onOpenResult}>
+                        Apri risposta, chunk e metriche
+                        <ArrowRight size={14} />
+                      </button>
+                    </div>
+                    <RewriteResult value={matchingRun.rewrite} />
+                    <GraphAgentResult decision={matchingRun.agent_decision} />
+                    <p>
+                      {matchingRun.answer?.text ??
+                        matchingRun.error ??
+                        'Recupero completato. Apri i risultati per leggere i passaggi selezionati.'}
+                    </p>
+                    <div className="studio-result-metrics">
+                      <span>{matchingRun.retrieved.length} chunk finali</span>
+                      <span>{matchingRun.pipeline?.requests_attempted ?? 0} richieste API</span>
+                      <span>{matchingRun.metrics.api_total_tokens?.toLocaleString('it-IT') ?? '—'} token API</span>
+                      <span>{fmtCost(matchingRun.metrics.query_cost_usd)} USD riportati</span>
+                      <span>{((matchingRun.metrics.total_ms ?? 0) / 1000).toFixed(2)} s</span>
+                    </div>
+                    <div className="studio-run-steps">
+                      {matchingRun.trace.map(e => (
+                        <button
+                          key={e.sequence}
+                          type="button"
+                          onClick={() => openSettings(e.node_id ?? '')}
+                          className={e.status}
+                          title={String(e.diagnostics?.reason ?? stateLabels[e.status] ?? e.status)}
+                        >
+                          <FlowIcon state={e.status} />
+                          <span>
+                            {e.sequence}. {definitions.find(d => d.type === e.node_type)?.label ?? e.node_type}
+                          </span>
+                          <small>
+                            {stateLabels[e.status] ?? e.status} · {e.duration_ms.toFixed(0)} ms
+                          </small>
+                        </button>
+                      ))}
+                    </div>
+                    <small className="studio-budget-note">
+                      Seleziona un nodo per ispezionare input, output e chiamate reali della run{' '}
+                      {matchingRun.run_id.slice(0, 8)}.
+                    </small>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {dockTab === 'trace' && (
+              <div role="tabpanel" aria-label="Live Trace" className="studio-dock-pane">
+                {executionId || running || liveEvents.length > 0 ? (
+                  <LiveTrace
+                    events={liveEvents}
+                    running={running}
+                    executionId={executionId}
+                    onNode={openSettings}
+                    onCancel={() => {
+                      api(`/api/executions/${executionId}/cancel`, {})
+                        .then(() =>
+                          setMessage('Interruzione richiesta: attendo il completamento dell’azione in corso.'),
+                        )
+                        .catch(e => setError(e.message));
+                    }}
+                  />
+                ) : (
+                  <div className="studio-dock-empty">
+                    <Terminal size={20} />
+                    <p>Nessuna trace disponibile. Avvia una run da Esegui &amp; Risultato per osservare gli eventi.</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {dockTab === 'validation' && (
+              <div role="tabpanel" aria-label="Validazione" className="studio-dock-pane">
+                <section className="studio-validation">
+                  <div className={validationError ? 'invalid' : activePlan ? 'valid' : 'pending'}>
+                    {validationError ? (
+                      <X size={16} />
+                    ) : activePlan ? (
+                      <ShieldCheck size={16} />
+                    ) : !index ? (
+                      <GitBranch size={16} />
+                    ) : (
+                      <LoaderCircle size={15} className="spin" />
+                    )}
+                    <strong>
+                      {validationError
+                        ? 'Flowgraph da correggere'
+                        : activePlan
+                          ? 'Collegamenti validi'
+                          : !index
+                            ? 'Bozza Flowgraph'
+                            : 'Validazione in corso…'}
+                    </strong>
+                    <span>
+                      {validationError ||
+                        (activePlan
+                          ? `${graph.nodes.length} nodi · fino a ${activePlan.max_api_calls_estimate} richieste API · ${activePlan.max_search_queries} query di ricerca`
+                          : !index
+                            ? 'Aggiungi e collega i moduli dalla libreria. Per validare ed eseguire, indicizza i documenti quando vuoi.'
+                            : '')}
+                    </span>
+                  </div>
+                  {activePlan && (
+                    <p>
+                      Ordine previsto:{' '}
+                      {activePlan.order
+                        .map(id => nodes.find(n => n.id === id)?.data.definition.label ?? id)
+                        .join(' → ')}
+                    </p>
+                  )}
+                  {activePlan?.warnings.map((warning, i) => (
+                    <p className="studio-warning" key={i}>
+                      {warning}
+                    </p>
+                  ))}
+                  {activePlan && !activePlan.dense_ready && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={disabled}
+                      onClick={onPrepareDense}
+                    >
+                      Apri preparazione embedding
+                      <ArrowRight size={13} />
+                    </button>
+                  )}
+                  {activePlan && (!activePlan.knowledge_ready || !activePlan.knowledge_vectors_ready) && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={disabled}
+                      onClick={onKnowledge}
+                    >
+                      Apri preparazione GraphRAG
+                      <ArrowRight size={13} />
+                    </button>
+                  )}
+                </section>
+
+                <label className="studio-result-selector">
+                  Risultato della pipeline
+                  <select
+                    aria-label="Nodo risultato della pipeline"
+                    disabled={disabled}
+                    value={resultNode}
+                    onChange={e => {
+                      const nextResult = e.target.value;
+                      setResultNode(nextResult);
+                      historyRef.current?.pushSnapshot({
+                        ...graphRef.current,
+                        result_node: nextResult || undefined,
+                      });
+                    }}
+                  >
+                    <option value="">Scegli l’uscita…</option>
+                    {nodes
+                      .filter(n => n.data.definition.outputs.answer === 'Answer')
+                      .map(n => (
+                        <option key={n.id} value={n.id}>
+                          {n.data.definition.label} · {n.id}
+                        </option>
+                      ))}
+                  </select>
+                  <small>Vengono eseguiti soltanto questo nodo e i suoi predecessori collegati.</small>
+                </label>
+
+                <ConnectionFields nodes={nodes} disabled={disabled} onConnect={connect} />
+              </div>
+            )}
+
+            {dockTab === 'experiments' && (
+              <div role="tabpanel" aria-label="Esperimenti" className="studio-dock-pane">
+                {index ? (
+                  <ExperimentPanel
+                    graph={graph}
+                    indexId={index.id}
+                    documentNames={index.names}
+                    definitions={definitions}
+                    disabled={disabled}
+                    configured={status.llm_configured}
+                    onBusy={onBusy}
+                    onApply={next => {
+                      load(next, definitions, { historyMode: 'push', fitView: true });
+                      setMessage(
+                        'Configurazione proposta applicata alla bozza. Puoi annullare o salvarla come versione.',
+                      );
+                    }}
+                    onInspect={id => {
+                      api<Run>(`/api/runs/${id}`)
+                        .then(onRun)
+                        .then(onOpenResult)
+                        .catch(e => setError(e.message));
+                    }}
+                  />
+                ) : (
+                  <div className="studio-dock-empty">
+                    <FlaskConical size={20} />
+                    <p>Indicizza almeno un documento per configurare ed eseguire esperimenti grid-search.</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
 }
