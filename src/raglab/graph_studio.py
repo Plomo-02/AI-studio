@@ -130,27 +130,27 @@ CATEGORIES = {
 }
 
 
+def node_model(kind: str):
+    if kind == "graph_agent":
+        return GraphAgentConfig
+    if kind == "graph_retrieve":
+        return GraphRetrievalConfig
+    if kind == "retrieve":
+        return RetrievalConfig
+    if kind == "context":
+        return ContextConfig
+    return NEW_PARAMETERS.get(kind, PARAMETERS.get(kind))
+
+
 def node_catalog():
     result = []
     for kind, (inputs, outputs) in QUERY.items():
-        model = (
-            GraphAgentConfig
-            if kind == "graph_agent"
-            else GraphRetrievalConfig
-            if kind == "graph_retrieve"
-            else RetrievalConfig
-            if kind == "retrieve"
-            else ContextConfig
-            if kind == "context"
-            else NEW_PARAMETERS.get(kind, PARAMETERS.get(kind))
-        )
+        model = node_model(kind)
         defaults = model().model_dump(mode="json") if model else {}
         if kind == "self_rag":
             defaults["require_sources"] = True
         if kind == "context":
             defaults = {"context_tokens": 2400}
-        if kind == "retrieve":
-            defaults["top_k"] = 20
         label, description, cost = DESCRIPTIONS[kind]
         category = next(key for key, (_, kinds) in CATEGORIES.items() if kind in kinds)
         result.append(
