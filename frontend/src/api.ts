@@ -32,9 +32,28 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 const NETWORK_UNREACHABLE_MESSAGE =
   'Server locale non raggiungibile. Verifica che il backend sia avviato.';
 
-function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+/** Check whether a caught error represents an aborted fetch/timer operation. */
+export function isAbortError(error: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true;
   return error instanceof Error && error.name === 'AbortError';
+}
+
+/** Wait up to `ms` milliseconds unless `signal` aborts early. */
+export function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function formatValidationDetail(items: unknown[]): string {

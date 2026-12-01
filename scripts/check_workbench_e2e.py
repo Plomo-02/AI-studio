@@ -172,6 +172,11 @@ def run_empty_workspace_checks(browser, output: Path):
             validation_items.first.click()
             expect(page.locator("aside.studio-inspector")).to_be_visible()
 
+            # Templates load in draft mode even without any index in workspace
+            page.get_by_label("Template Flowgraph", exact=True).select_option("baseline")
+            expect(page.locator(".studio-node")).to_have_count(5, timeout=15000)
+            expect(page.get_by_text("Bozza valida", exact=True)).to_be_visible(timeout=15000)
+
             # Import a wired 5-node draft pipeline (no index) for draft Technical Export
             draft_graph = {
                 "schema_version": 1,

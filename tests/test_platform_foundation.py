@@ -531,3 +531,29 @@ def test_outbound_modules_reuse_shared_http_client_without_spawning_new_clients(
     assert all(c is shared for c in seen_clients)
     assert get_http_client() is shared
     close_http_clients()
+
+
+def test_logout_preserves_platform_cookie_flags(lab):
+    from raglab.config import PlatformConfig
+
+    cfg = PlatformConfig(
+        allowed_hosts=("127.0.0.1", "testserver"),
+        allowed_origins=("https://testserver",),
+        public_base_url="https://app.example.com",
+        cookie_samesite="none",
+        cookie_secure=True,
+    )
+    app = _platform_app(lab, config=cfg)
+    client = TestClient(app, base_url="https://testserver")
+    reg = client.post(
+        "/api/auth/register",
+        json={"username": "alice", "password": PASSWORD, "claim_existing": True},
+        headers={"Origin": "https://testserver"},
+    )
+    assert reg.status_code == 200
+    resp = client.post("/api/account/logout", headers={"Origin": "https://testserver"})
+    assert resp.status_code == 200
+    cookie_header = resp.headers.get("set-cookie", "").lower()
+    assert "httponly" in cookie_header
+    assert "samesite=none" in cookie_header
+    assert "secure" in cookie_header

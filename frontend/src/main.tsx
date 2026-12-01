@@ -37,6 +37,7 @@ import './workspace.css';
 import './experiments.css';
 import { AccountGate, type Account } from './AccountGate';
 import { api } from './api';
+import { shortName } from './formatters';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConversationTopbar } from './ConversationTopbar';
 import { FlowIcon, stateLabels } from './GraphFlow';
@@ -84,8 +85,6 @@ const time = (ms: number | null | undefined) =>
   ms == null ? '—' : ms < 1000 ? `${number(ms, 1)} ms` : `${number(ms / 1000, 2)} s`;
 const money = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed(6)}`);
 const percent = (n: number | null | undefined) => (n == null ? '—' : `${number(n * 100, 1)}%`);
-const shortName = (name: string) =>
-  name.replace(/^documents\//, '').replace(/\.md$/i, '').replace(/__/g, ' / ');
 const unicodeSlice = (value: string, start: number, end?: number) =>
   Array.from(value).slice(start, end).join('');
 const errorText = (error: unknown) =>

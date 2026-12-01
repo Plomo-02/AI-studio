@@ -11,6 +11,23 @@ from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.models import ChunkConfig, Contract, RetrievalConfig, digest
 from raglab.pipeline_models import PARAMETERS, ContextConfig
 
+NODE_PARAMETER_MODELS = {
+    "chunk": ChunkConfig,
+    "context": ContextConfig,
+    "retrieve": RetrievalConfig,
+    "graph_retrieve": GraphRetrievalConfig,
+    "graph_agent": GraphAgentConfig,
+}
+
+
+def node_parameter_model(kind: str):
+    """Resolve the Pydantic parameter model class for any Flowgraph node type."""
+    if kind in NODE_PARAMETER_MODELS:
+        return NODE_PARAMETER_MODELS[kind]
+    if kind in NEW_PARAMETERS:
+        return NEW_PARAMETERS[kind]
+    return PARAMETERS.get(kind)
+
 
 class Node(Contract):
     id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
@@ -137,36 +154,15 @@ class Graph(Contract):
                 by_id[node.id] = node
 
         def validate_node_params(node: Node) -> None:
-            model = None
-            if node.type in NEW_PARAMETERS:
-                model = NEW_PARAMETERS[node.type]
-                if model is None:
-                    if node.parameters:
-                        add_error(
-                            "invalid_parameters",
-                            f"{node.id}: il nodo {node.type} non accetta parametri",
-                            node.id,
-                        )
-                    return
-            elif node.type == "chunk":
-                model = ChunkConfig
-            elif node.type == "context":
-                model = ContextConfig
-            elif node.type == "retrieve":
-                model = RetrievalConfig
-            elif node.type == "graph_retrieve":
-                model = GraphRetrievalConfig
-            elif node.type == "graph_agent":
-                model = GraphAgentConfig
-            elif node.type in PARAMETERS:
-                model = PARAMETERS[node.type]
-            else:
+            model = node_parameter_model(node.type)
+            if model is None:
                 if node.parameters:
-                    add_error(
-                        "invalid_parameters",
-                        f"{node.id}: il nodo {node.type} non accetta parametri in questa versione",
-                        node.id,
+                    message = (
+                        f"{node.id}: il nodo {node.type} non accetta parametri"
+                        if node.type in NEW_PARAMETERS
+                        else f"{node.id}: il nodo {node.type} non accetta parametri in questa versione"
                     )
+                    add_error("invalid_parameters", message, node.id)
                 return
             try:
                 model.model_validate(node.parameters)

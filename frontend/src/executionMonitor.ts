@@ -1,4 +1,4 @@
-import { api, ApiError } from './api';
+import { api, ApiError, isAbortError, waitAbortable } from './api';
 import type { LiveEvent } from './LiveTrace';
 import type { Run } from './types';
 import { userStorage } from './userStorage';
@@ -48,28 +48,6 @@ export function clearActiveExecution(): void {
   } catch {
     /* Ignore storage errors during cleanup. */
   }
-}
-
-function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(new DOMException('Aborted', 'AbortError'));
-  }
-  return new Promise((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      globalThis.clearTimeout(timer);
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-function isAbortError(error: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted) return true;
-  return error instanceof Error && error.name === 'AbortError';
 }
 
 function isTransientPollError(error: unknown): boolean {

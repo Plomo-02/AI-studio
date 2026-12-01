@@ -134,11 +134,15 @@ def inside(obj, box):
     return box[0] <= x <= box[2] and box[1] <= y <= box[3]
 
 
-def parse_document(name, raw, config: ParseConfig, store, ledger, parser=None, *, attachments=None):
+def parse_document(
+    name, raw, config: ParseConfig, store, ledger, parser=None, *, attachments=None, check_cancelled=None
+):
     if not name.lower().endswith(".pdf"):
         from raglab.markdown_parsing import parse_markdown
 
-        return parse_markdown(name, raw, config, store, ledger, parser, attachments)
+        return parse_markdown(
+            name, raw, config, store, ledger, parser, attachments, check_cancelled=check_cancelled
+        )
     if len(raw) > MAX_FILE_BYTES:
         raise ValueError("File oltre 20 MiB")
     reader = inspect_pdf(raw, config)
@@ -198,6 +202,8 @@ def parse_document(name, raw, config: ParseConfig, store, ledger, parser=None, *
 
     with pdfplumber.open(io.BytesIO(raw)) as pdf:
         for number, page in enumerate(pdf.pages, 1):
+            if check_cancelled is not None:
+                check_cancelled()
             plain = page.extract_text() or ""
             entry = {"page": number, "input_text_chars": len(plain), "status": "completed", "elements": 0}
             before = len(units)
@@ -265,6 +271,8 @@ def parse_document(name, raw, config: ParseConfig, store, ledger, parser=None, *
                         )
                     images = image_candidates(page, tables, config)
                     for i, (box, kind) in enumerate(images, 1):
+                        if check_cancelled is not None:
+                            check_cancelled()
                         media = raster(raw, number, box, config)
                         artifact = store.put_bytes(media)
                         context = plain[: config.image_context_chars]

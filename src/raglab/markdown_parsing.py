@@ -152,7 +152,9 @@ def markdown_plan(name, raw, config, store, attachments=None):
     }
 
 
-def parse_markdown(name, raw, config, store, ledger, parser=None, attachments=None):
+def parse_markdown(
+    name, raw, config, store, ledger, parser=None, attachments=None, *, check_cancelled=None
+):
     original = parse_bytes(name, raw)
     attachments = attachments or {}
     planned = markdown_plan(name, raw, config, store, attachments)
@@ -213,6 +215,8 @@ def parse_markdown(name, raw, config, store, ledger, parser=None, attachments=No
 
     cursor = 0
     for number, event in enumerate(scan(original.text), 1):
+        if check_cancelled is not None:
+            check_cancelled()
         a, b = event["start"], event["end"]
         copy(cursor, a)
         cursor = b

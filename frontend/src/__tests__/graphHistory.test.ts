@@ -160,4 +160,34 @@ describe('GraphHistory', () => {
     vi.advanceTimersByTime(500);
     expect(history.present).toEqual(g0);
   });
+
+  it('coalesces synchronous pushCoalesced updates into one atomic undo step while preserving single-key debounce', async () => {
+    const g0 = makeGraph(10);
+    const g1 = makeGraph(20);
+    const g2 = makeGraph(30, ['decision']);
+    const g3 = makeGraph(40, ['decision', 'laya']);
+
+    const history = new GraphHistory(g0, {
+      isEqual: (a, b) => graphSignature(a) === graphSignature(b),
+    });
+
+    // Multi-field synchronous change (mixed debounce flags) collapses to 1 Undo entry
+    history.pushCoalesced(g1, 'param:d:mode', false, 400);
+    history.pushCoalesced(g2, 'param:d:connection_id', false, 400);
+    history.pushCoalesced(g3, 'param:d:decision_model', true, 400);
+
+    await Promise.resolve();
+    expect(history.present).toEqual(g3);
+    expect(history.undoCount).toBe(1);
+    expect(history.undo()).toEqual(g0);
+
+    // Single debounced pushCoalesced per tick still debounces rapid edits on the same key
+    history.pushCoalesced(makeGraph(50), 'param:r:top_k', true, 400);
+    await Promise.resolve();
+    history.pushCoalesced(makeGraph(60), 'param:r:top_k', true, 400);
+    await Promise.resolve();
+    vi.advanceTimersByTime(400);
+    expect(history.present.nodes[0].parameters.top_k).toBe(60);
+    expect(history.undoCount).toBe(1);
+  });
 });

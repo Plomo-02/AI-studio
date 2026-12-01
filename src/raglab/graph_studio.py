@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from raglab.agent_models import NEW_PARAMETERS, OPTIONAL_INPUTS, is_composable
-from raglab.graphs import QUERY, Edge, Graph, Node, default_graphs
+from raglab.agent_models import OPTIONAL_INPUTS, is_composable
+from raglab.graphs import QUERY, Edge, Graph, Node, default_graphs, node_parameter_model
 from raglab.knowledge.agent import GraphAgentConfig, capabilities
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.knowledge.retrieval import knowledge_requirements, validate_knowledge_query
 from raglab.knowledge.vectors import descriptor_for
 from raglab.models import RetrievalConfig
 from raglab.pipeline import dense_descriptor
-from raglab.pipeline_models import PARAMETERS, ContextConfig, MultiQueryConfig, RewriteConfig
+from raglab.pipeline_models import PARAMETERS, MultiQueryConfig, RewriteConfig
 
 DESCRIPTIONS = {
     "rewrite": ("Query Rewrite", "Rende autonoma la domanda usando la memoria della conversazione.", "llm"),
@@ -131,15 +131,7 @@ CATEGORIES = {
 
 
 def node_model(kind: str):
-    if kind == "graph_agent":
-        return GraphAgentConfig
-    if kind == "graph_retrieve":
-        return GraphRetrievalConfig
-    if kind == "retrieve":
-        return RetrievalConfig
-    if kind == "context":
-        return ContextConfig
-    return NEW_PARAMETERS.get(kind, PARAMETERS.get(kind))
+    return node_parameter_model(kind)
 
 
 def node_catalog():

@@ -1,4 +1,4 @@
-import { api, ApiError } from './api';
+import { api, ApiError, waitAbortable } from './api';
 
 export type AsyncJobStatus = 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
 
@@ -24,23 +24,6 @@ export interface JobPollOptions<T> {
 export function withBackgroundQuery(path: string): string {
   if (/[?&]background=true\b/.test(path)) return path;
   return `${path}${path.includes('?') ? '&' : '?'}background=true`;
-}
-
-function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(new DOMException('Aborted', 'AbortError'));
-  }
-  return new Promise((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      globalThis.clearTimeout(timer);
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 export async function pollJob<T = unknown>(

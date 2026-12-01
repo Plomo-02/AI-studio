@@ -10,6 +10,11 @@ interface PendingDebounce<T> {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
+interface TickBatch<T> {
+  entries: { key: string; debounce: boolean; delayMs: number }[];
+  snapshot: T;
+}
+
 /**
  * Undo/Redo history manager with debounced text/numeric merging
  * and atomic multi-step batching.
@@ -22,6 +27,7 @@ export class GraphHistory<T> {
   private readonly isEqual: (a: T, b: T) => boolean;
   private readonly onChange?: () => void;
   private pending: PendingDebounce<T> | null = null;
+  private tickBatch: TickBatch<T> | null = null;
   private batchDepth = 0;
   private batchStart: T | undefined;
   private batchHasStart = false;
@@ -38,7 +44,10 @@ export class GraphHistory<T> {
   }
 
   private hasPendingChange(): boolean {
-    return this.pending !== null && !this.isEqual(this._present, this.pending.snapshot);
+    return (
+      (this.pending !== null && !this.isEqual(this._present, this.pending.snapshot)) ||
+      (this.tickBatch !== null && !this.isEqual(this._present, this.tickBatch.snapshot))
+    );
   }
 
   get undoCount(): number {
@@ -60,6 +69,7 @@ export class GraphHistory<T> {
   reset(initial: T): void {
     this.clearPendingTimer();
     this.pending = null;
+    this.tickBatch = null;
     this.batchDepth = 0;
     this.batchStart = undefined;
     this.batchHasStart = false;
@@ -76,6 +86,7 @@ export class GraphHistory<T> {
       return;
     }
 
+    this.flushTickBatch();
     this.commitPending(false);
     if (this.isEqual(this._present, snapshot)) {
       return;
@@ -93,6 +104,7 @@ export class GraphHistory<T> {
       return;
     }
 
+    this.flushTickBatch();
     if (this.pending && this.pending.key !== key) {
       this.commitPending(false);
     }
@@ -111,7 +123,38 @@ export class GraphHistory<T> {
     }
   }
 
+  /** Coalesce synchronous multi-field updates in one microtask into one atomic Undo snapshot. */
+  pushCoalesced(snapshot: T, key: string, debounce: boolean, delayMs = 400): void {
+    if (this.batchDepth > 0) {
+      this.pushSnapshot(snapshot);
+      return;
+    }
+
+    if (!this.tickBatch) {
+      this.tickBatch = { entries: [{ key, debounce, delayMs }], snapshot };
+      this._future = [];
+      this.onChange?.();
+      queueMicrotask(() => this.flushTickBatch());
+      return;
+    }
+
+    this.tickBatch.entries.push({ key, debounce, delayMs });
+    this.tickBatch.snapshot = snapshot;
+  }
+
+  private flushTickBatch(): void {
+    if (!this.tickBatch) return;
+    const { entries, snapshot } = this.tickBatch;
+    this.tickBatch = null;
+    if (entries.length === 1 && entries[0].debounce) {
+      this.pushDebounced(snapshot, entries[0].key, entries[0].delayMs);
+    } else {
+      this.pushSnapshot(snapshot);
+    }
+  }
+
   commitPending(notify = true): boolean {
+    this.flushTickBatch();
     if (!this.pending) return false;
     this.clearPendingTimer();
     const { snapshot } = this.pending;
@@ -171,6 +214,7 @@ export class GraphHistory<T> {
   }
 
   redo(): T | undefined {
+    this.flushTickBatch();
     this.clearPendingTimer();
     this.pending = null;
     if (!this._future.length) return undefined;
@@ -186,6 +230,7 @@ export class GraphHistory<T> {
   dispose(): void {
     this.clearPendingTimer();
     this.pending = null;
+    this.tickBatch = null;
   }
 
   private pushToPast(entry: T): void {
