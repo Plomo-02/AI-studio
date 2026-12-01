@@ -67,7 +67,8 @@ def evidence_indexes(graph, node_id, references, base):
         if node.type in {"retrieve", "graph_retrieve", *AGENTS}:
             if any(e.target == identifier and e.target_port == "index" for e in graph.edges):
                 index = input_index(graph, node, references, base)
-                found[index.id] = index
+                if index is not None:
+                    found[index.id] = index
         for edge in graph.edges:
             if edge.target == identifier and edge.target_port in {"evidence", "a", "b"}:
                 visit(edge.source)
@@ -114,7 +115,10 @@ def execution_plan(
     max_api_calls=12,
     conversation_id=None,
     task_generator=None,
+    allow_invalid=False,
 ):
+    from pydantic import ValidationError
+
     from raglab.knowledge.agent import GraphAgentConfig, capabilities
     from raglab.knowledge.models import GraphRetrievalConfig
     from raglab.knowledge.retrieval import knowledge_requirements, validate_knowledge_query
@@ -122,8 +126,50 @@ def execution_plan(
     from raglab.pipeline_models import MultiQueryConfig
 
     graph = graph.normalized()
-    order = graph.validate_graph()
-    references = selected_indexes(graph, base, store)
+    order, struct_errors = graph.validate_detailed()
+    errors: list[dict[str, str | None]] = list(struct_errors)
+    if graph.kind != "query":
+        errors.append(
+            {
+                "code": "invalid_graph_kind",
+                "message": "L'editor esegue pipeline query; il chunking si configura nella scheda dedicata",
+                "node_id": None,
+            }
+        )
+    if errors and not allow_invalid:
+        raise ValueError(errors[0]["message"])
+
+    error_nodes = {err["node_id"] for err in struct_errors if err.get("node_id")}
+    by_id = {n.id: n for n in graph.nodes if n.id}
+    order_set = set(order)
+    check_nodes = [
+        n
+        for n in graph.nodes
+        if n.id and (n.id in order_set or (allow_invalid and not order_set and n.id not in error_nodes))
+    ]
+    references = {}
+    for n in graph.nodes:
+        if (
+            n.type == "index_ref"
+            and n.id
+            and n.id not in error_nodes
+            and (n.id in order_set or allow_invalid)
+        ):
+            try:
+                p = IndexRefConfig.model_validate(n.parameters)
+                if p.index_id:
+                    try:
+                        references[n.id] = store.load_index(p.index_id)
+                    except ValueError as error:
+                        errors.append(
+                            {"code": "missing_index", "message": f"{n.id}: {error}", "node_id": n.id}
+                        )
+                        references[n.id] = None
+                else:
+                    references[n.id] = base
+            except ValidationError:
+                references[n.id] = base
+
     warnings, calls, searches, ready, dense_ready, graph_ready = (
         graph.compatibility_warnings(),
         0,
@@ -132,10 +178,14 @@ def execution_plan(
         True,
         True,
     )
-    knowledge_graphs, index_ids = {}, {k: v.id for k, v in references.items()}
+    knowledge_graphs = {}
+    index_ids = {k: v.id for k, v in references.items() if v is not None}
     needs_dense = False
     requires_embedder = False
-    by_id = {n.id: n for n in graph.nodes}
+    if base is None:
+        warnings.append(
+            "Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline."
+        )
 
     def check_memory_budget(node_id, memory):
         nonlocal ready
@@ -152,18 +202,31 @@ def execution_plan(
             target = pending.pop()
             for e in graph.edges:
                 ports = {"tools", "mcp"} if target == identifier else {"a", "b"}
-                if e.target == target and e.target_port in ports and e.source not in seen:
+                if (
+                    e.target == target
+                    and e.target_port in ports
+                    and e.source not in seen
+                    and e.source in by_id
+                ):
                     seen.add(e.source)
                     if by_id[e.source].type == "tools_merge":
                         pending.append(e.source)
         return [by_id[n] for n in seen]
 
-    for node in graph.nodes:
-        if node.id not in order:
+    for node in check_nodes:
+        if node.id in error_nodes:
             continue
         selected = input_index(graph, node, references, base)
-        if selected.tokenizer_hash != base.tokenizer_hash:
-            raise ValueError(f"{node.id}: tokenizer incompatibile")
+        if selected is not None and base is not None and selected.tokenizer_hash != base.tokenizer_hash:
+            errors.append(
+                {
+                    "code": "incompatible_tokenizer",
+                    "message": f"{node.id}: tokenizer incompatibile",
+                    "node_id": node.id,
+                }
+            )
+            if not allow_invalid:
+                raise ValueError(f"{node.id}: tokenizer incompatibile")
         if node.type == "mcp_tools":
             try:
                 remote = connection(store, MCPToolsConfig.model_validate(node.parameters).connection_id)
@@ -183,7 +246,10 @@ def execution_plan(
             targets = [
                 by_id[e.target]
                 for e in graph.edges
-                if e.source == node.id and e.source_port == "plan" and e.target in order
+                if e.source == node.id
+                and e.source_port == "plan"
+                and e.target in order_set
+                and e.target in by_id
             ]
             if not targets or len({digest(n.parameters) for n in targets}) > 1:
                 ready = False
@@ -202,11 +268,13 @@ def execution_plan(
                 {
                     MCPToolsConfig.model_validate(n.parameters).connection_id
                     for n in sources
-                    if n.type == "mcp_tools"
+                    if n.type == "mcp_tools" and n.id not in error_nodes
                 }
             )
             has_endpoints = any(
-                n.type == "tools" and ToolsConfig.model_validate(n.parameters).custom_tools for n in sources
+                n.type == "tools" and ToolsConfig.model_validate(n.parameters).custom_tools
+                for n in sources
+                if n.id not in error_nodes
             )
             if mcp_count or has_endpoints:
                 calls += iterations * (config.max_tool_calls + 3 * mcp_count)
@@ -214,6 +282,7 @@ def execution_plan(
             has_search = any(
                 n.type == "tools" and "search" in ToolsConfig.model_validate(n.parameters).enabled
                 for n in sources
+                if n.id not in error_nodes
             )
             uses_retrieval = node.type == "self_rag" or (
                 has_index and (node.type == "reflection_agent" or has_search)
@@ -227,12 +296,15 @@ def execution_plan(
                     calls += max(0, config.max_steps - 1)
                 else:
                     calls += iterations * min(config.max_steps, config.max_tool_calls)
-                try:
-                    dense_descriptor(selected, store, embedding_config)
-                except ValueError as error:
+                if selected is None:
                     dense_ready = False
-                    warnings.append(f"{node.id}: {error}")
-            if config.memory or (conversation_id and node.type in AGENTS):
+                else:
+                    try:
+                        dense_descriptor(selected, store, embedding_config)
+                    except ValueError as error:
+                        dense_ready = False
+                        warnings.append(f"{node.id}: {error}")
+            if base is not None and (config.memory or (conversation_id and node.type in AGENTS)):
                 from raglab.memory import memory_plan, validate_conversation
 
                 session = validate_conversation(store, conversation_id, base.id)
@@ -267,7 +339,7 @@ def execution_plan(
             calls += 1
         elif node.type == "generate":
             calls += int(generate)
-        if node.type == "rewrite":
+        if node.type == "rewrite" and base is not None:
             from raglab.memory import memory_plan, policy_for, validate_conversation
 
             session = validate_conversation(store, conversation_id, base.id)
@@ -295,7 +367,7 @@ def execution_plan(
                 query_edge = next(
                     (e for e in graph.edges if e.target == current and e.target_port == "query"), None
                 )
-                if not query_edge:
+                if not query_edge or query_edge.source not in by_id:
                     break
                 current = query_edge.source
                 ancestors.append(by_id[current])
@@ -303,101 +375,150 @@ def execution_plan(
                 (
                     p.count + int(p.include_original)
                     for n in ancestors
-                    if n.type == "multi_query"
+                    if n.type == "multi_query" and n.id not in error_nodes
                     for p in [MultiQueryConfig.model_validate(n.parameters)]
                 ),
                 default=1,
             )
             last_query_writer = next(
-                (n.type for n in ancestors if n.type in {"hyde", "multi_query", "rewrite"}), None
+                (n for n in ancestors if n.type in {"hyde", "multi_query", "rewrite"}), None
             )
-            has_hyde = last_query_writer == "hyde"
+            has_hyde = bool(last_query_writer and last_query_writer.type == "hyde")
             searches += variants
             if node.type == "graph_retrieve":
                 config = GraphRetrievalConfig.model_validate(node.parameters)
-                try:
-                    knowledge = store.load_knowledge_graph(config.knowledge_graph_id, index_id=selected.id)
-                    validate_knowledge_query(knowledge, selected, config)
-                    knowledge_graphs[node.id] = knowledge.id
-                    requirements = knowledge_requirements(config)
-                    planner = next(
-                        (
-                            by_id[e.source]
-                            for e in graph.edges
-                            if e.target == node.id and e.target_port == "plan"
-                        ),
-                        None,
-                    )
-                    policy = GraphAgentConfig.model_validate(planner.parameters) if planner else None
-                    query_embeddings = any(requirements.values())
-                    if planner and planner.type != "graph_agent":
-                        raise ValueError("Il piano GraphRAG deve arrivare da Agent Graph")
-                    if policy:
-                        if input_index(graph, planner, references, base).id != selected.id:
-                            raise ValueError("Agent Graph e GraphRAG devono usare la stessa versione indice")
-                        choices = capabilities(
-                            knowledge, selected, store, embedding_config, policy, config, has_hyde=has_hyde
-                        )
-                        if any(
-                            not choices[key]
-                            for key in ("search_modes", "seed_modes", "traversals", "chunk_modes")
-                        ):
-                            raise ValueError(
-                                "Nessuna scelta Agent Graph disponibile: modifica politica o prepara vettori"
-                            )
-                        query_embeddings = (
-                            any(m != "lexical" for m in choices["seed_modes"])
-                            or any(m in {"dense", "hybrid"} for m in choices["chunk_modes"])
-                            or (query_embeddings and policy.on_error == "manual")
-                        )
-                    if requirements["graph_vectors"] and (not policy or policy.on_error == "manual"):
-                        descriptor_for(knowledge, store, embedding_config)
-                    dense = requirements["chunk_vectors"] and (not policy or policy.on_error == "manual")
-                    if has_hyde and not policy and config.seed_mode == "lexical":
-                        raise ValueError("HyDE richiede seed GraphRAG densi o ibridi")
-                    calls += variants if query_embeddings else 0
-                    requires_embedder |= query_embeddings
-                except ValueError as error:
+                if selected is None:
                     graph_ready = False
-                    warnings.append(f"{node.id}: {error}")
                     dense = False
+                    warnings.append(
+                        f"{node.id}: indicizza i documenti e prepara GraphRAG prima dell'esecuzione"
+                    )
+                else:
+                    try:
+                        knowledge = store.load_knowledge_graph(
+                            config.knowledge_graph_id, index_id=selected.id
+                        )
+                        validate_knowledge_query(knowledge, selected, config)
+                        knowledge_graphs[node.id] = knowledge.id
+                        requirements = knowledge_requirements(config)
+                        planner = next(
+                            (
+                                by_id[e.source]
+                                for e in graph.edges
+                                if e.target == node.id and e.target_port == "plan" and e.source in by_id
+                            ),
+                            None,
+                        )
+                        policy = (
+                            GraphAgentConfig.model_validate(planner.parameters)
+                            if planner and planner.id not in error_nodes
+                            else None
+                        )
+                        query_embeddings = any(requirements.values())
+                        if planner and planner.type != "graph_agent":
+                            raise ValueError("Il piano GraphRAG deve arrivare da Agent Graph")
+                        if policy:
+                            planner_index = input_index(graph, planner, references, base)
+                            if planner_index is None or planner_index.id != selected.id:
+                                raise ValueError(
+                                    "Agent Graph e GraphRAG devono usare la stessa versione indice"
+                                )
+                            choices = capabilities(
+                                knowledge,
+                                selected,
+                                store,
+                                embedding_config,
+                                policy,
+                                config,
+                                has_hyde=has_hyde,
+                            )
+                            if any(
+                                not choices[key]
+                                for key in ("search_modes", "seed_modes", "traversals", "chunk_modes")
+                            ):
+                                raise ValueError(
+                                    "Nessuna scelta Agent Graph disponibile: "
+                                    "modifica politica o prepara vettori"
+                                )
+                            query_embeddings = (
+                                any(m != "lexical" for m in choices["seed_modes"])
+                                or any(m in {"dense", "hybrid"} for m in choices["chunk_modes"])
+                                or (query_embeddings and policy.on_error == "manual")
+                            )
+                        if requirements["graph_vectors"] and (not policy or policy.on_error == "manual"):
+                            descriptor_for(knowledge, store, embedding_config)
+                        dense = requirements["chunk_vectors"] and (not policy or policy.on_error == "manual")
+                        if has_hyde and not policy and config.seed_mode == "lexical":
+                            raise ValueError("HyDE richiede seed GraphRAG densi o ibridi")
+                        calls += variants if query_embeddings else 0
+                        requires_embedder |= query_embeddings
+                    except ValueError as error:
+                        graph_ready = False
+                        warnings.append(f"{node.id}: {error}")
+                        dense = False
             else:
                 config = RetrievalConfig.model_validate(node.parameters)
                 dense = config.mode != "bm25"
                 if has_hyde and not dense:
-                    raise ValueError("HyDE richiede retrieval denso o ibrido")
+                    errors.append(
+                        {
+                            "code": "incompatible_hyde",
+                            "message": "HyDE richiede retrieval denso o ibrido",
+                            "node_id": last_query_writer.id,
+                        }
+                    )
                 calls += variants if dense else 0
-            if config.filters.get("name") and config.filters["name"] not in {
-                d.name for d in selected.documents
-            }:
-                raise ValueError(f"{node.id}: documento non presente nell'indice collegato")
+            if (
+                selected is not None
+                and config.filters.get("name")
+                and config.filters["name"] not in {d.name for d in selected.documents}
+            ):
+                errors.append(
+                    {
+                        "code": "missing_document_filter",
+                        "message": f"{node.id}: documento non presente nell'indice collegato",
+                        "node_id": node.id,
+                    }
+                )
             if dense:
                 needs_dense = True
-                try:
-                    dense_descriptor(selected, store, embedding_config)
-                except ValueError as error:
+                if selected is None:
                     dense_ready = False
-                    warnings.append(f"{node.id}: {error}")
+                else:
+                    try:
+                        dense_descriptor(selected, store, embedding_config)
+                    except ValueError as error:
+                        dense_ready = False
+                        warnings.append(f"{node.id}: {error}")
         if node.type == "mmr":
             needs_dense = True
-            for index in evidence_indexes(graph, node.id, references, base):
+            ev_indexes = list(evidence_indexes(graph, node.id, references, base))
+            if base is None and not ev_indexes:
+                dense_ready = False
+            for index in ev_indexes:
                 try:
                     dense_descriptor(index, store, embedding_config)
                 except ValueError as error:
                     dense_ready = False
                     warnings.append(f"{node.id}: {error}")
-    inactive = [n.id for n in graph.nodes if n.id not in order]
-    if inactive:
+    if errors and not allow_invalid:
+        raise ValueError(errors[0]["message"])
+
+    inactive = [n.id for n in graph.nodes if n.id and n.id not in order_set]
+    if inactive and not struct_errors:
         warnings.append("Nodi esclusi dal risultato selezionato: " + ", ".join(inactive))
     if calls > max_api_calls:
         warnings.append(
             f"Sono previste fino a {calls} richieste: aumenta il budget o riduci i passi degli agenti"
         )
+    valid = len(errors) == 0
     return {
-        "valid": True,
-        "graph_hash": graph.semantic_hash(),
+        "valid": valid,
+        "errors": errors,
+        "draft": base is None,
+        "graph_hash": graph.semantic_hash() if not struct_errors else None,
         "order": order,
-        "index_id": base.id,
+        "index_id": base.id if base is not None else None,
         "index_refs": index_ids,
         "requires_dense_index": needs_dense,
         "requires_embedder": requires_embedder or needs_dense,
@@ -405,7 +526,7 @@ def execution_plan(
         "max_search_queries": searches,
         "max_api_calls_estimate": calls,
         "requires_llm": any(
-            n.id in order
+            n.id in order_set
             and (
                 n.type in {*AGENTS, "multi_query", "hyde", "rerank", "graph_agent", "rewrite"}
                 or (n.type == "generate" and generate)
@@ -413,7 +534,12 @@ def execution_plan(
             )
             for n in graph.nodes
         ),
-        "can_run": ready and dense_ready and graph_ready and calls <= max_api_calls,
+        "can_run": valid
+        and base is not None
+        and ready
+        and dense_ready
+        and graph_ready
+        and calls <= max_api_calls,
         "knowledge_graph_id": next(iter(knowledge_graphs.values()), None),
         "knowledge_graphs": knowledge_graphs,
         "knowledge_ready": graph_ready,

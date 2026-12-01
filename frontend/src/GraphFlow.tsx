@@ -4,7 +4,7 @@ import type { FlowEdge } from './flowTypes';
 import type { GraphPlan } from './graphTypes';
 import type { Run } from './types';
 
-export const stateLabels: Record<string, string> = { running: 'In esecuzione', completed: 'Eseguito', failed: 'Errore', skipped: 'Ramo inattivo', bypassed: 'Solo recupero', excluded: 'Fuori percorso', not_reached: 'Non raggiunto', passed: 'Dati trasferiti', inactive: 'Nessun trasferimento', not_selected: 'Risposta non scelta' };
+export const stateLabels: Record<string, string> = { running: 'In esecuzione', completed: 'Eseguito', failed: 'Errore', cancelled: 'Interrotto', skipped: 'Ramo inattivo', bypassed: 'Solo recupero', excluded: 'Fuori percorso', not_reached: 'Non raggiunto', passed: 'Dati trasferiti', inactive: 'Nessun trasferimento', not_selected: 'Risposta non scelta' };
 export function FlowIcon({ state, size = 13 }: { state?: string; size?: number }) {
   const Icon = state === 'failed' ? X : state === 'completed' || state === 'passed' ? Check : state === 'skipped' || state === 'bypassed' ? SkipForward : state === 'not_reached' ? Pause : CircleDashed;
   return <Icon size={size}/>;

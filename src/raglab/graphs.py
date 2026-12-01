@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from raglab.agent_models import NEW_PARAMETERS, NEW_PORTS, OPTIONAL_INPUTS, is_composable, output_node
 from raglab.knowledge.agent import GraphAgentConfig
@@ -104,66 +104,139 @@ class Graph(Contract):
         )
 
     def validate_graph(self) -> list[str]:
+        order, errors = self.validate_detailed()
+        if errors:
+            raise ValueError(errors[0]["message"])
+        return order
+
+    def validate_detailed(self) -> tuple[list[str], list[dict[str, str | None]]]:
         normalized = self.normalized()
         if normalized is not self:
-            return normalized.validate_graph()
+            return normalized.validate_detailed()
         allowed = INGESTION if self.kind == "ingestion" else QUERY
-        by_id = {n.id: n for n in self.nodes}
-        if not self.nodes or len(by_id) != len(self.nodes) or any(not n.id for n in self.nodes):
-            raise ValueError("Grafo vuoto o ID dei nodi duplicati/vuoti")
+        errors: list[dict[str, str | None]] = []
+
+        def add_error(code: str, message: str, node_id: str | None = None) -> None:
+            errors.append({"code": code, "message": message, "node_id": node_id})
+
+        if not self.nodes:
+            add_error("empty_graph", "Grafo vuoto o ID dei nodi duplicati/vuoti", None)
+            return [], errors
+
+        by_id: dict[str, Node] = {}
+        seen_ids: set[str] = set()
         for node in self.nodes:
-            if node.type not in allowed:
-                raise ValueError(f"Tipo di nodo sconosciuto per {self.kind}: {node.type}")
+            if not node.id:
+                add_error("empty_node_id", "Grafo vuoto o ID dei nodi duplicati/vuoti", None)
+            elif node.id in seen_ids:
+                add_error(
+                    "duplicate_node_id", f"Grafo vuoto o ID dei nodi duplicati/vuoti ({node.id})", node.id
+                )
+            else:
+                seen_ids.add(node.id)
+                by_id[node.id] = node
+
+        def validate_node_params(node: Node) -> None:
+            model = None
             if node.type in NEW_PARAMETERS:
                 model = NEW_PARAMETERS[node.type]
-                if model:
-                    model.model_validate(node.parameters)
-                elif node.parameters:
-                    raise ValueError(f"Il nodo {node.type} non accetta parametri")
+                if model is None:
+                    if node.parameters:
+                        add_error(
+                            "invalid_parameters",
+                            f"{node.id}: il nodo {node.type} non accetta parametri",
+                            node.id,
+                        )
+                    return
             elif node.type == "chunk":
-                ChunkConfig.model_validate(node.parameters)
+                model = ChunkConfig
             elif node.type == "context":
-                ContextConfig.model_validate(node.parameters)
+                model = ContextConfig
             elif node.type == "retrieve":
-                RetrievalConfig.model_validate(node.parameters)
+                model = RetrievalConfig
             elif node.type == "graph_retrieve":
-                GraphRetrievalConfig.model_validate(node.parameters)
+                model = GraphRetrievalConfig
             elif node.type == "graph_agent":
-                GraphAgentConfig.model_validate(node.parameters)
+                model = GraphAgentConfig
             elif node.type in PARAMETERS:
-                PARAMETERS[node.type].model_validate(node.parameters)
-            elif node.parameters:
-                raise ValueError(f"Il nodo {node.type} non accetta parametri in questa versione")
-        incoming = {n.id: [] for n in self.nodes}
-        outgoing = {n.id: [] for n in self.nodes}
-        occupied = set()
+                model = PARAMETERS[node.type]
+            else:
+                if node.parameters:
+                    add_error(
+                        "invalid_parameters",
+                        f"{node.id}: il nodo {node.type} non accetta parametri in questa versione",
+                        node.id,
+                    )
+                return
+            try:
+                model.model_validate(node.parameters)
+            except ValidationError as exc:
+                parts = []
+                for item in exc.errors():
+                    loc = ".".join(str(part) for part in item.get("loc", ()))
+                    msg = str(item.get("msg", "valore non valido"))
+                    parts.append(f"{loc}: {msg}" if loc else msg)
+                add_error("invalid_parameters", f"{node.id}: {'; '.join(parts) or str(exc)}", node.id)
+
+        for node in self.nodes:
+            if node.type not in allowed:
+                add_error(
+                    "unknown_node_type", f"Tipo di nodo sconosciuto per {self.kind}: {node.type}", node.id
+                )
+            else:
+                validate_node_params(node)
+
+        incoming: dict[str, list[str]] = {n.id: [] for n in self.nodes if n.id}
+        outgoing: dict[str, list[str]] = {n.id: [] for n in self.nodes if n.id}
+        occupied: set[tuple[str, str]] = set()
         for edge in self.edges:
             if edge.source not in by_id or edge.target not in by_id:
-                raise ValueError("Arco con riferimento a nodo mancante")
-            source_ports = allowed[by_id[edge.source].type][1]
-            target_ports = allowed[by_id[edge.target].type][0]
+                existing = (
+                    edge.target if edge.target in by_id else (edge.source if edge.source in by_id else None)
+                )
+                add_error("missing_edge_node", "Arco con riferimento a nodo mancante", existing)
+                continue
+            source_node = by_id[edge.source]
+            target_node = by_id[edge.target]
+            if source_node.type not in allowed or target_node.type not in allowed:
+                continue
+            source_ports = allowed[source_node.type][1]
+            target_ports = allowed[target_node.type][0]
             if edge.source_port not in source_ports or edge.target_port not in target_ports:
-                raise ValueError(
+                offending = edge.source if edge.source_port not in source_ports else edge.target
+                add_error(
+                    "unknown_port",
                     f"Porta sconosciuta nell'arco {edge.source}.{edge.source_port} "
                     f"verso {edge.target}.{edge.target_port}. "
-                    f"Uscite {by_id[edge.source].type}: {', '.join(source_ports)}; "
-                    f"ingressi {by_id[edge.target].type}: {', '.join(target_ports)}"
+                    f"Uscite {source_node.type}: {', '.join(source_ports)}; "
+                    f"ingressi {target_node.type}: {', '.join(target_ports)}",
+                    offending,
                 )
+                continue
             if source_ports[edge.source_port] != target_ports[edge.target_port]:
-                raise ValueError(
+                add_error(
+                    "incompatible_port_type",
                     f"Porte di tipo incompatibile: {edge.source}.{edge.source_port} "
                     f"({source_ports[edge.source_port]}) verso {edge.target}.{edge.target_port} "
-                    f"({target_ports[edge.target_port]})"
+                    f"({target_ports[edge.target_port]})",
+                    edge.target,
                 )
+                continue
             key = (edge.target, edge.target_port)
             if key in occupied:
-                raise ValueError("Una porta di input può ricevere un solo arco")
+                add_error(
+                    "duplicate_input_edge",
+                    f"Una porta di input può ricevere un solo arco ({edge.target}.{edge.target_port})",
+                    edge.target,
+                )
+                continue
             occupied.add(key)
             incoming[edge.target].append(edge.source)
             outgoing[edge.source].append(edge.target)
+
         indegree = {key: len(value) for key, value in incoming.items()}
         queue = deque(sorted(k for k, v in indegree.items() if not v))
-        order = []
+        order: list[str] = []
         while queue:
             current = queue.popleft()
             order.append(current)
@@ -171,103 +244,159 @@ class Graph(Contract):
                 indegree[target] -= 1
                 if not indegree[target]:
                     queue.append(target)
-        if len(order) != len(self.nodes):
-            raise ValueError("Ciclo non consentito nel grafo RAG")
+        if len(order) != len(by_id):
+            cycle_node = next((n.id for n in self.nodes if n.id and indegree.get(n.id, 0) > 0), None)
+            add_error("cycle", "Ciclo non consentito nel grafo RAG", cycle_node)
+
+        terminals: list[str] = []
         if self.kind == "query" and is_composable(self):
-            terminals = [output_node(self).id]
+            try:
+                terminals = [output_node(self).id]
+            except ValueError as error:
+                selected_ref = self.result_node if self.result_node in by_id else None
+                add_error("missing_terminal", str(error), selected_ref)
         else:
             terminal_type = "index" if self.kind == "ingestion" else "generate"
             terminals = [n.id for n in self.nodes if n.type == terminal_type]
             if len(terminals) != 1:
-                raise ValueError("Serve esattamente un nodo terminale")
-        reachable = set()
+                add_error(
+                    "missing_terminal",
+                    "Serve esattamente un nodo terminale",
+                    terminals[1] if len(terminals) > 1 else None,
+                )
 
-        def visit(node_id: str) -> None:
-            if node_id not in reachable:
-                reachable.add(node_id)
-                for parent in incoming[node_id]:
-                    visit(parent)
+        reachable: set[str] = set()
+        if len(terminals) == 1 and terminals[0] in incoming:
 
-        visit(terminals[0])
-        if not self.result_node and reachable != set(by_id):
-            raise ValueError("Sono presenti nodi scollegati dal risultato")
-        for node in self.nodes:
-            if node.id not in reachable:
+            def visit(node_id: str) -> None:
+                if node_id not in reachable:
+                    reachable.add(node_id)
+                    for parent in incoming[node_id]:
+                        visit(parent)
+
+            visit(terminals[0])
+            if not self.result_node and reachable != set(by_id):
+                for node in self.nodes:
+                    if node.id and node.id not in reachable:
+                        add_error(
+                            "disconnected_nodes",
+                            f"Sono presenti nodi scollegati dal risultato: {node.id}",
+                            node.id,
+                        )
+        elif not self.result_node:
+            reachable = set(by_id)
+
+        nodes_to_check = [n for n in self.nodes if n.id in reachable]
+        for node in nodes_to_check:
+            if node.type not in allowed:
                 continue
-            if node.type.endswith("_merge") and not incoming[node.id]:
-                raise ValueError(f"Collega almeno un ingresso al nodo {node.id}")
-            if any(
-                (node.id, p) not in occupied
-                for p in allowed[node.type][0]
-                if p not in OPTIONAL_INPUTS.get(node.type, set())
-            ):
-                raise ValueError(f"Input obbligatorio non collegato: {node.id}")
-        if self.kind == "query" and not is_composable(self):
+            if node.type.endswith("_merge") and not incoming.get(node.id):
+                add_error("missing_input", f"Collega almeno un ingresso al nodo {node.id}", node.id)
+            for port in allowed[node.type][0]:
+                if port not in OPTIONAL_INPUTS.get(node.type, set()) and (node.id, port) not in occupied:
+                    add_error("missing_input", f"Input obbligatorio non collegato: {node.id}.{port}", node.id)
+
+        if self.kind == "query" and not is_composable(self) and all(n.type in QUERY for n in self.nodes):
             for node_type in QUERY:
-                count = sum(n.type == node_type for n in self.nodes)
+                matching = [n for n in self.nodes if n.type == node_type]
+                count = len(matching)
                 if count > 1 or (node_type in {"query", "index_ref", "context", "generate"} and count != 1):
-                    raise ValueError(f"La pipeline richiede un solo nodo {node_type}")
+                    add_error(
+                        "invalid_node_count",
+                        f"La pipeline richiede un solo nodo {node_type}",
+                        matching[1].id if count > 1 else None,
+                    )
             retrievers = [n for n in self.nodes if n.type in {"retrieve", "graph_retrieve"}]
             if len(retrievers) != 1:
-                raise ValueError("Serve un solo retrieval: classico oppure GraphRAG")
-            retrieve_node = retrievers[0]
-            rewrite = next((n for n in self.nodes if n.type == "rewrite"), None)
-            if rewrite and not any(
-                e.target == rewrite.id and e.target_port == "query" and by_id[e.source].type == "query"
-                for e in self.edges
-            ):
-                raise ValueError(
-                    "Rewrite deve ricevere la domanda originale e precedere gli altri trasformatori"
+                add_error(
+                    "invalid_retriever_count",
+                    "Serve un solo retrieval: classico oppure GraphRAG",
+                    retrievers[1].id if len(retrievers) > 1 else None,
                 )
-            agent = next((n for n in self.nodes if n.type == "graph_agent"), None)
-            if agent:
-                if retrieve_node.type != "graph_retrieve":
-                    raise ValueError("Agent Graph richiede un nodo GraphRAG")
-                for port in ("query", "plan"):
-                    if not any(
-                        e.source == agent.id
-                        and e.source_port == port
-                        and e.target == retrieve_node.id
-                        and e.target_port == port
-                        for e in self.edges
-                    ):
-                        raise ValueError("Agent Graph deve collegare query e piano direttamente a GraphRAG")
-            retrieval_config = (
-                GraphRetrievalConfig.model_validate(retrieve_node.parameters)
-                if retrieve_node.type == "graph_retrieve"
-                else RetrievalConfig.model_validate(retrieve_node.parameters)
-            )
-            incompatible_hyde = retrieval_config.mode == "bm25" or (
-                retrieval_config.mode == "graph" and retrieval_config.seed_mode == "lexical"
-            )
-            if agent:
-                policy = GraphAgentConfig.model_validate(agent.parameters)
-                incompatible_hyde = not any(m != "lexical" for m in policy.allowed_seed_modes) or (
-                    policy.on_error == "manual" and retrieval_config.seed_mode == "lexical"
-                )
-            if any(n.type == "hyde" for n in self.nodes) and incompatible_hyde:
-                raise ValueError("HyDE richiede retrieval denso/ibrido oppure seed GraphRAG densi/ibridi")
-            multi = next((n for n in self.nodes if n.type == "multi_query"), None)
-            if multi:
-                ancestors = set()
-
-                def collect(node_id):
-                    for parent in incoming[node_id]:
-                        if parent not in ancestors:
-                            ancestors.add(parent)
-                            collect(parent)
-
-                collect(multi.id)
-                if any(by_id[a].type == "hyde" for a in ancestors):
-                    raise ValueError("Multi-query deve precedere HyDE")
-            for edge in self.edges:
-                if (
-                    by_id[edge.target].type in {"generate", "mmr", "rerank"}
-                    and edge.target_port == "query"
-                    and by_id[edge.source].type not in {"query", "rewrite"}
+            else:
+                retrieve_node = retrievers[0]
+                rewrite = next((n for n in self.nodes if n.type == "rewrite"), None)
+                if rewrite and not any(
+                    e.target == rewrite.id
+                    and e.target_port == "query"
+                    and e.source in by_id
+                    and by_id[e.source].type == "query"
+                    for e in self.edges
                 ):
-                    raise ValueError("Generazione, MMR e reranking devono ricevere la domanda originale")
-        return [identifier for identifier in order if identifier in reachable]
+                    add_error(
+                        "invalid_rewrite_order",
+                        "Rewrite deve ricevere la domanda originale e precedere gli altri trasformatori",
+                        rewrite.id,
+                    )
+                agent = next((n for n in self.nodes if n.type == "graph_agent"), None)
+                if agent:
+                    if retrieve_node.type != "graph_retrieve":
+                        add_error("invalid_graph_agent", "Agent Graph richiede un nodo GraphRAG", agent.id)
+                    for port in ("query", "plan"):
+                        if not any(
+                            e.source == agent.id
+                            and e.source_port == port
+                            and e.target == retrieve_node.id
+                            and e.target_port == port
+                            for e in self.edges
+                        ):
+                            add_error(
+                                "invalid_graph_agent_edge",
+                                "Agent Graph deve collegare query e piano direttamente a GraphRAG",
+                                agent.id,
+                            )
+                try:
+                    retrieval_config = (
+                        GraphRetrievalConfig.model_validate(retrieve_node.parameters)
+                        if retrieve_node.type == "graph_retrieve"
+                        else RetrievalConfig.model_validate(retrieve_node.parameters)
+                    )
+                    incompatible_hyde = retrieval_config.mode == "bm25" or (
+                        retrieval_config.mode == "graph" and retrieval_config.seed_mode == "lexical"
+                    )
+                    if agent:
+                        policy = GraphAgentConfig.model_validate(agent.parameters)
+                        incompatible_hyde = not any(m != "lexical" for m in policy.allowed_seed_modes) or (
+                            policy.on_error == "manual" and retrieval_config.seed_mode == "lexical"
+                        )
+                    hyde_node = next((n for n in self.nodes if n.type == "hyde"), None)
+                    if hyde_node and incompatible_hyde:
+                        add_error(
+                            "incompatible_hyde",
+                            "HyDE richiede retrieval denso/ibrido oppure seed GraphRAG densi/ibridi",
+                            hyde_node.id,
+                        )
+                except ValidationError:
+                    pass
+                multi = next((n for n in self.nodes if n.type == "multi_query"), None)
+                if multi:
+                    ancestors: set[str] = set()
+
+                    def collect(node_id: str) -> None:
+                        for parent in incoming.get(node_id, []):
+                            if parent not in ancestors:
+                                ancestors.add(parent)
+                                collect(parent)
+
+                    collect(multi.id)
+                    if any(by_id[a].type == "hyde" for a in ancestors if a in by_id):
+                        add_error("invalid_query_order", "Multi-query deve precedere HyDE", multi.id)
+                for edge in self.edges:
+                    if (
+                        edge.target in by_id
+                        and edge.source in by_id
+                        and by_id[edge.target].type in {"generate", "mmr", "rerank"}
+                        and edge.target_port == "query"
+                        and by_id[edge.source].type not in {"query", "rewrite"}
+                    ):
+                        add_error(
+                            "invalid_query_input",
+                            "Generazione, MMR e reranking devono ricevere la domanda originale",
+                            edge.target,
+                        )
+
+        active_order = [identifier for identifier in order if identifier in reachable]
+        return active_order, errors
 
 
 INGESTION = {
