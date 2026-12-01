@@ -55,5 +55,5 @@ def export_html(store: Store, index: IndexSnapshot, report: dict) -> Path:
         f'<p><a href="{run_id}.json">Trace e configurazione JSON</a></p>'
     )
     output = store.root / "runs" / f"{run_id}.html"
-    output.write_text(page("RAG Lab — " + run_id, body), encoding="utf-8")
+    output.write_text(page("AI Studio — " + run_id, body), encoding="utf-8")
     return output

@@ -25,7 +25,7 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
   const [config, setConfig] = useState(initialConfig ?? index.chunk_config);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [versions, setVersions] = useState<Version[]>([]);
-  const [documentName, setDocumentName] = useState(index.names.find(n => n.includes('background-tasks')) ?? index.names[0] ?? '');
+  const [documentName, setDocumentName] = useState(index.names[0] ?? '');
   const [plans, setPlans] = useState<{ corpus: Plan; preview: Plan } | null>(null);
   const [previewResult, setPreviewResult] = useState<{ requestKey: string; value: Preview } | null>(null);
   const [selected, setSelected] = useState(0);

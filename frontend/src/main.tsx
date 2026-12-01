@@ -26,6 +26,7 @@ import {
   Sparkles,
   Square,
   Terminal,
+  Trash2,
   User,
   Workflow,
   X,
@@ -128,6 +129,8 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
   const [expanded, setExpanded] = useState<string | null>(null);
   const [source, setSource] = useState<SourceView | null>(null);
   const [loadingSource, setLoadingSource] = useState(false);
+  const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<string | null>(null);
+  const [deletingRunId, setDeletingRunId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
   const modalRef = useRef<HTMLDialogElement>(null);
@@ -242,6 +245,22 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
 
   async function refreshHistory() {
     setRecent(await api<Recent[]>('/api/runs'));
+  }
+
+  async function deleteRun(id: string) {
+    if (locked || deletingRunId) return;
+    setDeletingRunId(id);
+    setError(null);
+    try {
+      await api.delete<{ deleted: boolean }>(`/api/runs/${id}`);
+      setRecent(previous => previous.filter(item => item.id !== id));
+      if (run?.run_id === id) setRun(null);
+      setConfirmDeleteRunId(null);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setDeletingRunId(null);
+    }
   }
 
   useEffect(() => {
@@ -1011,7 +1030,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                     <textarea
                       id="question"
                       ref={textarea}
-                      placeholder="Come posso gestire gli errori HTTP in FastAPI?"
+                      placeholder="Fai una domanda sui tuoi documenti…"
                       value={question}
                       disabled={locked}
                       onChange={e => {
@@ -1779,16 +1798,54 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                   <p>Le tue esecuzioni appariranno qui.</p>
                 ) : (
                   recent.map(item => (
-                    <button
-                      type="button"
-                      key={item.id}
-                      data-run-id={item.id}
-                      disabled={locked}
-                      onClick={() => openHistory(item.id)}
-                    >
-                      <History size={14} />
-                      {item.question}
-                    </button>
+                    <div className="workspace-history-item" key={item.id}>
+                      <button
+                        type="button"
+                        className="workspace-history-open"
+                        data-run-id={item.id}
+                        disabled={locked || deletingRunId === item.id}
+                        onClick={() => openHistory(item.id)}
+                      >
+                        <History size={14} />
+                        <span>{item.question}</span>
+                      </button>
+                      {confirmDeleteRunId === item.id ? (
+                        <span
+                          className="workspace-history-confirm"
+                          role="group"
+                          aria-label={`Conferma eliminazione run ${item.id.slice(0, 8)}`}
+                        >
+                          <button
+                            type="button"
+                            className="studio-remove"
+                            disabled={locked || deletingRunId === item.id}
+                            onClick={() => deleteRun(item.id)}
+                          >
+                            <Trash2 size={13} />
+                            Conferma
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={deletingRunId === item.id}
+                            onClick={() => setConfirmDeleteRunId(null)}
+                          >
+                            Annulla
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="studio-icon-button"
+                          aria-label={`Elimina run ${item.id.slice(0, 8)}`}
+                          title="Elimina run"
+                          disabled={locked || deletingRunId === item.id}
+                          onClick={() => setConfirmDeleteRunId(item.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
                   ))
                 )}
               </section>

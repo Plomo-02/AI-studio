@@ -56,6 +56,10 @@ class ImportRequest(Contract):
     content: str = Field(min_length=1, max_length=2_000_000)
 
 
+class RenameDatasetRequest(Contract):
+    name: str = Field(min_length=1, max_length=100)
+
+
 def directory(store):
     path = store.root / "datasets"
     path.mkdir(exist_ok=True)
@@ -121,6 +125,21 @@ def load(store, identifier, index=None):
     if index is not None:
         validate_items([Item.model_validate(q) for q in value["questions"]], index)
     return value
+
+
+def rename_dataset(store, identifier: str, name: str):
+    clean = name.strip()
+    if not clean:
+        raise ValueError("Inserisci un nome valido per il dataset")
+    value = load(store, identifier)
+    value["name"] = clean
+    write_json(directory(store) / f"{identifier}.json", value)
+    return value
+
+
+def delete_dataset(store, identifier: str):
+    load(store, identifier)
+    (directory(store) / f"{identifier}.json").unlink()
 
 
 def summary(value):
@@ -241,5 +260,23 @@ def install(app, store, questions_path):
     def inspect(identifier: str, index_id: str | None = None):
         try:
             return inspect_dataset(store, identifier, index_id)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
+
+    @app.patch("/api/datasets/{identifier}")
+    def rename(identifier: str, body: RenameDatasetRequest):
+        clean = body.name.strip()
+        if not clean:
+            raise HTTPException(422, "Inserisci un nome valido per il dataset")
+        try:
+            return rename_dataset(store, identifier, clean)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
+
+    @app.delete("/api/datasets/{identifier}")
+    def remove(identifier: str):
+        try:
+            delete_dataset(store, identifier)
+            return {"deleted": True}
         except ValueError as error:
             raise HTTPException(404, str(error)) from None

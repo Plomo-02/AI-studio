@@ -96,7 +96,14 @@ button:hover:not(:disabled) { color: var(--studio-violet); }
 .beta-toggle-row { padding: 14px 16px; border: 1px solid var(--studio-line); border-radius: 10px; background: var(--studio-canvas); font-size: 13px; color: var(--studio-ink); }
 .workspace-history { margin-top: 25px; padding: 20px; background: white; border: 1px solid var(--studio-line); border-radius: 12px; }
 .workspace-history h2 { font-size: 14px; margin-bottom: 10px; }
-.workspace-history button { display: flex; align-items: center; gap: 10px; padding: 10px 0; text-align: left; font-size: 12px; }
+.workspace-history-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--studio-canvas); }
+.workspace-history-item:last-child { border-bottom: 0; }
+.workspace-history-open { display: flex; align-items: center; gap: 10px; padding: 10px 0; text-align: left; font-size: 12px; flex: 1; min-width: 0; }
+.workspace-history-open span { overflow-wrap: anywhere; }
+.workspace-history-confirm { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.studio-version-inline, .golden-inline-action { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.studio-version-inline input, .golden-inline-action input { border: 1px solid var(--studio-line); border-radius: 7px; padding: 6px 10px; font-size: 12px; background: white; color: var(--studio-ink); }
+.golden-inline-action { margin-top: 10px; }
 .graph-studio { gap: 12px; }
 .studio-toolbar { padding: 16px 20px; }
 .studio-name { color: var(--studio-violet); }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { History, MessageSquare, Plus, Save, Settings2 } from 'lucide-react';
+import { History, MessageSquare, Plus, Save, Settings2, Trash2 } from 'lucide-react';
 import { MemoryFields } from './MemoryFields';
 import { api } from './api';
 import type { KnowledgeConfig } from './knowledgeTypes';
@@ -11,6 +11,7 @@ export function ConversationPanel({
   indexId,
   session,
   onSelect,
+  onDeleted,
   locked,
   model,
   embedded = false,
@@ -18,6 +19,7 @@ export function ConversationPanel({
   indexId: string;
   session: Conversation | null;
   onSelect: (session: Conversation | null) => void;
+  onDeleted?: (deletedId: string) => void;
   locked: boolean;
   model: string;
   embedded?: boolean;
@@ -26,6 +28,7 @@ export function ConversationPanel({
   const [config, setConfig] = useState<KnowledgeConfig>({});
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showSettings, setShowSettings] = useState(embedded);
@@ -60,6 +63,7 @@ export function ConversationPanel({
     setConfig(session?.config ?? {});
     setTitle(session?.title ?? '');
     setMessages(session?.messages ?? []);
+    setConfirmDelete(false);
     setNotice('');
     if (session && !embedded) {
       userStorage.setItem(key, session.id);
@@ -124,6 +128,27 @@ export function ConversationPanel({
     }
   }
 
+  async function removeSession() {
+    if (!session) return;
+    const deletedId = session.id;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.delete<{ deleted: boolean }>(`/api/conversations/${deletedId}`);
+      userStorage.removeItem(key);
+      setSessions(rows => rows.filter(r => r.id !== deletedId));
+      setMessages([]);
+      setConfirmDelete(false);
+      onDeleted?.(deletedId);
+      onSelect(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function history() {
     if (session) {
       const full = await api<Conversation>(`/api/conversations/${session.id}`);
@@ -174,6 +199,43 @@ export function ConversationPanel({
             <a href={`/api/conversations/${session.id}/export`} className="text-button">
               Esporta chat
             </a>
+            {!confirmDelete ? (
+              <button
+                type="button"
+                className="studio-remove"
+                aria-label={`Elimina conversazione ${session.title}`}
+                disabled={locked || busy}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 size={14} />
+                Elimina chat
+              </button>
+            ) : (
+              <span
+                className="integration-confirm"
+                role="group"
+                aria-label={`Conferma eliminazione ${session.title}`}
+              >
+                <span>Eliminare «{session.title}»?</span>
+                <button
+                  type="button"
+                  className="studio-remove"
+                  disabled={locked || busy}
+                  onClick={removeSession}
+                >
+                  <Trash2 size={14} />
+                  Conferma eliminazione
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={locked || busy}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Annulla
+                </button>
+              </span>
+            )}
             <small>
               Impostazioni della chat; un eventuale override nel nodo Rewrite o in un agente ha
               precedenza. Le chat sono isolate per indice.

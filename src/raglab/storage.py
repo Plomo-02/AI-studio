@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -49,6 +50,59 @@ def configure_sqlite(connection: sqlite3.Connection) -> sqlite3.Connection:
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA foreign_keys=ON")
     return connection
+
+
+def _run_references_index(report: dict, index_id: str) -> bool:
+    """Return True if a run report references `index_id` directly or through nodes/plans."""
+    if report.get("index_id") == index_id:
+        return True
+    if index_id in (report.get("source_index_ids") or ()):
+        return True
+    plan = report.get("execution_plan") or {}
+    if plan.get("index_id") == index_id or index_id in (plan.get("index_refs") or {}).values():
+        return True
+    for node in (report.get("graph") or {}).get("nodes") or ():
+        if (node.get("parameters") or {}).get("index_id") == index_id:
+            return True
+    for event in report.get("trace") or ():
+        if (event.get("diagnostics") or {}).get("index_id") == index_id:
+            return True
+    return False
+
+
+def _run_references_knowledge_graph(report: dict, graph_id: str) -> bool:
+    """Return True if a run report references GraphRAG `graph_id`."""
+    if report.get("knowledge_graph_id") == graph_id or report.get("graph_id") == graph_id:
+        return True
+    retrieval = report.get("retrieval") or {}
+    if retrieval.get("knowledge_graph_id") == graph_id:
+        return True
+    if (retrieval.get("graph") or {}).get("knowledge_graph_id") == graph_id:
+        return True
+    if any(gs.get("knowledge_graph_id") == graph_id for gs in (retrieval.get("graph_searches") or ())):
+        return True
+    if (report.get("agent_decision") or {}).get("knowledge_graph_id") == graph_id:
+        return True
+    plan = report.get("execution_plan") or {}
+    if plan.get("knowledge_graph_id") == graph_id or graph_id in (
+        plan.get("knowledge_graphs") or {}
+    ).values():
+        return True
+    for node in (report.get("graph") or {}).get("nodes") or ():
+        if (node.get("parameters") or {}).get("knowledge_graph_id") == graph_id:
+            return True
+    for event in report.get("trace") or ():
+        if (event.get("diagnostics") or {}).get("knowledge_graph_id") == graph_id:
+            return True
+    return False
+
+
+class ResourceNotFoundError(ValueError):
+    """Raised when a requested persisted resource does not exist."""
+
+
+class ResourceConflictError(ValueError):
+    """Raised when a resource cannot be deleted or mutated due to provenance or active state."""
 
 
 class Store:
@@ -100,12 +154,16 @@ class Store:
                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS conversation_turns (
-                    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sequence INTEGER NOT NULL,
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                    sequence INTEGER NOT NULL,
                     run_id TEXT NOT NULL UNIQUE, artifact_hash TEXT NOT NULL, created_at TEXT NOT NULL,
                     UNIQUE(conversation_id, sequence)
                 );
                 CREATE TABLE IF NOT EXISTS memory_summaries (
-                    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, policy_hash TEXT NOT NULL,
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                    policy_hash TEXT NOT NULL,
                     through_sequence INTEGER NOT NULL, artifact_hash TEXT NOT NULL
                 );
             """)
@@ -197,6 +255,14 @@ class Store:
             if result.rowcount != 1:
                 raise ValueError("La conversazione è cambiata: ricarica prima di salvare")
         return self.load_conversation(identifier)
+
+    def delete_conversation(self, identifier: str) -> None:
+        with self.connection() as db:
+            db.execute("DELETE FROM memory_summaries WHERE conversation_id=?", (identifier,))
+            db.execute("DELETE FROM conversation_turns WHERE conversation_id=?", (identifier,))
+            result = db.execute("DELETE FROM conversations WHERE id=?", (identifier,))
+            if result.rowcount != 1:
+                raise ResourceNotFoundError("Conversazione non trovata")
 
     def conversation_turns(self, identifier, *, after=0, before=None, limit=200, newest=True):
         with self.connection() as db:
@@ -300,6 +366,52 @@ class Store:
         with self.connection() as db:
             db.execute("INSERT OR REPLACE INTO settings VALUES ('active_index',?)", (index_id,))
 
+    def active_index_id(self) -> str | None:
+        """Return the currently active index ID, falling back to the latest saved index."""
+        with self.connection() as db:
+            active = db.execute("SELECT value FROM settings WHERE key='active_index'").fetchone()
+            if active:
+                return active[0]
+            rows = db.execute("SELECT id, artifact_hash FROM indexes ORDER BY created_at DESC").fetchall()
+        for idx_id, artifact in rows:
+            snapshot = IndexSnapshot.model_validate_json(self.read_bytes(artifact))
+            if snapshot.implementation != "composite-runtime-v1":
+                return idx_id
+        return rows[0][0] if rows else None
+
+    def delete_index(self, index_id: str) -> None:
+        """Delete an unused, non-active index; reject 409 if active, linked to a KG, or used in runs."""
+        with self.connection() as db:
+            row = db.execute("SELECT artifact_hash FROM indexes WHERE id=?", (index_id,)).fetchone()
+            if row is None:
+                raise ResourceNotFoundError("Indice non trovato")
+            if self.active_index_id() == index_id:
+                raise ResourceConflictError(
+                    "Impossibile eliminare l'indice attivo: attiva un'altra versione prima di eliminarlo "
+                    "per preservare la provenienza."
+                )
+            if db.execute("SELECT 1 FROM knowledge_graphs WHERE index_id=? LIMIT 1", (index_id,)).fetchone():
+                raise ResourceConflictError(
+                    "Impossibile eliminare l'indice: è utilizzato da un grafo GraphRAG. "
+                    "Conservato per preservare la provenienza."
+                )
+            run_rows = db.execute("SELECT status, artifact_hash FROM runs").fetchall()
+        for status, artifact_hash in run_rows:
+            if status == "running":
+                raise ResourceConflictError(
+                    "Impossibile eliminare l'indice mentre è presente una run in esecuzione."
+                )
+            if artifact_hash and _run_references_index(json.loads(self.read_bytes(artifact_hash)), index_id):
+                raise ResourceConflictError(
+                    "Impossibile eliminare l'indice: è referenziato da una o più run storiche "
+                    "e va conservato per la provenienza delle citazioni."
+                )
+        with self.connection() as db:
+            db.execute("DELETE FROM vector_indexes WHERE index_id=?", (index_id,))
+            result = db.execute("DELETE FROM indexes WHERE id=?", (index_id,))
+            if result.rowcount != 1:
+                raise ResourceNotFoundError("Indice non trovato")
+
     def list_indexes(self) -> list[dict]:
         with self.connection() as db:
             rows = db.execute(
@@ -379,6 +491,40 @@ class Store:
                 "INSERT OR REPLACE INTO settings VALUES (?,?)", (f"knowledge:{graph.index_id}", graph_id)
             )
 
+    def delete_knowledge_graph(self, graph_id: str) -> None:
+        """Delete an unused, non-active GraphRAG graph; reject if active or referenced by any run."""
+        with self.connection() as db:
+            row = db.execute("SELECT index_id FROM knowledge_graphs WHERE id=?", (graph_id,)).fetchone()
+            if row is None:
+                raise ResourceNotFoundError("Grafo GraphRAG non trovato")
+            kg_index_id = row[0]
+            active = db.execute(
+                "SELECT value FROM settings WHERE key=?", (f"knowledge:{kg_index_id}",)
+            ).fetchone()
+            if active and active[0] == graph_id:
+                raise ResourceConflictError(
+                    "Impossibile eliminare il grafo GraphRAG attivo: attiva un altro grafo prima "
+                    "di eliminarlo per preservare la provenienza."
+                )
+            run_rows = db.execute("SELECT status, artifact_hash FROM runs").fetchall()
+        for status, artifact_hash in run_rows:
+            if status == "running":
+                raise ResourceConflictError(
+                    "Impossibile eliminare il grafo GraphRAG mentre è presente una run in esecuzione."
+                )
+            if artifact_hash and _run_references_knowledge_graph(
+                json.loads(self.read_bytes(artifact_hash)), graph_id
+            ):
+                raise ResourceConflictError(
+                    "Impossibile eliminare il grafo GraphRAG: è referenziato da una o più run storiche "
+                    "e va conservato per la provenienza delle citazioni."
+                )
+        with self.connection() as db:
+            db.execute("DELETE FROM vector_indexes WHERE index_id=?", (graph_id,))
+            result = db.execute("DELETE FROM knowledge_graphs WHERE id=?", (graph_id,))
+            if result.rowcount != 1:
+                raise ResourceNotFoundError("Grafo GraphRAG non trovato")
+
     def list_knowledge_graphs(self, index_id=None):
         with self.connection() as db:
             rows = db.execute(
@@ -453,7 +599,8 @@ class Store:
             db.execute(
                 "INSERT OR IGNORE INTO graph_versions VALUES (?,?,?,?)", (identifier, name, artifact, created)
             )
-        return {"id": identifier, "name": name, "graph": graph}
+            row = db.execute("SELECT created_at FROM graph_versions WHERE id=?", (identifier,)).fetchone()
+        return {"id": identifier, "name": name, "created_at": row[0] if row else created, "graph": graph}
 
     def list_graphs(self) -> list[dict]:
         with self.connection() as db:
@@ -465,11 +612,33 @@ class Store:
     def load_graph(self, identifier: str) -> dict:
         with self.connection() as db:
             row = db.execute(
-                "SELECT name,artifact_hash FROM graph_versions WHERE id=?", (identifier,)
+                "SELECT name,artifact_hash,created_at FROM graph_versions WHERE id=?", (identifier,)
             ).fetchone()
         if not row:
-            raise ValueError("Versione del grafo non trovata")
-        return {"id": identifier, "name": row[0], "graph": json.loads(self.read_bytes(row[1]))}
+            raise ResourceNotFoundError("Versione del grafo non trovata")
+        return {
+            "id": identifier,
+            "name": row[0],
+            "created_at": row[2],
+            "graph": json.loads(self.read_bytes(row[1])),
+        }
+
+    def rename_graph(self, identifier: str, name: str) -> dict:
+        clean = name.strip()
+        if not clean:
+            raise ValueError("Inserisci un nome valido per la pipeline")
+        with self.connection() as db:
+            result = db.execute("UPDATE graph_versions SET name=? WHERE id=?", (clean, identifier))
+            if result.rowcount != 1:
+                raise ResourceNotFoundError("Versione del grafo non trovata")
+            row = db.execute("SELECT created_at FROM graph_versions WHERE id=?", (identifier,)).fetchone()
+        return {"id": identifier, "name": clean, "created_at": row[0]}
+
+    def delete_graph(self, identifier: str) -> None:
+        with self.connection() as db:
+            result = db.execute("DELETE FROM graph_versions WHERE id=?", (identifier,))
+            if result.rowcount != 1:
+                raise ResourceNotFoundError("Versione del grafo non trovata")
 
     def finish_run(self, run_id: str, status: str, report: dict) -> dict:
         report = {**report, "run_id": run_id, "status": status}
@@ -497,6 +666,20 @@ class Store:
         if row is None or row[0] is None:
             raise ValueError("Run non trovata o non terminata")
         return json.loads(self.read_bytes(row[0]))
+
+    def delete_run(self, run_id: str) -> None:
+        with self.connection() as db:
+            row = db.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()
+            if row is None:
+                raise ResourceNotFoundError("Run non trovata")
+            if row[0] == "running":
+                raise ResourceConflictError("Impossibile eliminare una run attualmente in esecuzione")
+            db.execute("DELETE FROM judgments WHERE run_id=?", (run_id,))
+            db.execute("DELETE FROM web_run_metadata WHERE run_id=?", (run_id,))
+            db.execute("DELETE FROM runs WHERE id=?", (run_id,))
+        (self.root / "runs" / f"{run_id}.json").unlink(missing_ok=True)
+        (self.root / "runs" / f"{run_id}.html").unlink(missing_ok=True)
+        shutil.rmtree(self.root / "runs" / run_id, ignore_errors=True)
 
     def recent_runs(self, limit: int = 20) -> list[dict]:
         with self.connection() as db:
