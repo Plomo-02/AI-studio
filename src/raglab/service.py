@@ -51,12 +51,21 @@ def load_counter(tokenizer_dir: Path, revision: str = E5_REVISION) -> TokenCount
 
 def build_context(
     hits: list[Hit],
-    index: IndexSnapshot,
+    index: IndexSnapshot | None,
     counter: TokenCounter,
     budget: int,
     *,
     evidence_top_k: int | None = None,
 ) -> dict:
+    if index is None:
+        return {
+            "text": "",
+            "citations": [],
+            "included_chunk_ids": [],
+            "excluded": [{"chunk_id": hit.chunk.id, "reason": "missing_index"} for hit in hits],
+            "tokens_e5": 0,
+            "expansions": [],
+        }
     documents = {d.id: d for d in index.documents}
     text, citations, included, excluded, expansions = "", [], [], [], []
     ranges: dict[str, list[tuple[int, int]]] = {}

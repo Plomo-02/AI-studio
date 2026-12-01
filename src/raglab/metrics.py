@@ -80,15 +80,19 @@ def run_metrics(report: dict, index: IndexSnapshot, question: Question | None = 
     ledger = report.get("pipeline")
     if ledger is not None:
         total_cost = ledger["cost_reported_usd"]
+        cost_partial = bool(ledger.get("cost_partial"))
+        has_unknown_cost = bool(ledger.get("has_unknown_cost"))
+    else:
+        has_unknown_cost = generation_cost is None or embedding_cost is None
+        cost_partial = (generation_cost is not None) != (embedding_cost is not None)
     extra_calls = [
         c
         for c in (ledger or {}).get("calls", [])
         if c["kind"] in {"multi_query", "hyde", "rerank", "graph_agent", "rewrite", "memory_summary"}
         and c["requests_attempted"]
     ]
-    extra_cost = (
-        sum(c["cost"] for c in extra_calls) if all(c["cost"] is not None for c in extra_calls) else None
-    )
+    known_extra = [c["cost"] for c in extra_calls if c["cost"] is not None]
+    extra_cost = sum(known_extra) if known_extra else (0.0 if not extra_calls else None)
     k = report.get("quality_k", k)
     api_token_counts = []
     for call in (ledger or {}).get("calls", []):
@@ -124,6 +128,8 @@ def run_metrics(report: dict, index: IndexSnapshot, question: Question | None = 
         "reasoning_tokens": details.get("reasoning_tokens"),
         "cost_usd": report.get("cost"),
         "query_cost_usd": total_cost,
+        "cost_partial": cost_partial,
+        "has_unknown_cost": has_unknown_cost,
         "retrieval_enhancement_cost_usd": extra_cost,
         "api_requests_attempted": (ledger or {}).get("requests_attempted"),
         "api_total_tokens": sum(api_token_counts)

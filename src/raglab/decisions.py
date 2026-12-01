@@ -125,7 +125,7 @@ def decide(inputs, params, store, ledger, *, transport=None):
                 route = "a" if probability >= config.threshold else "b"
                 confidence = (
                     max(probability, 1 - probability)
-                    if config.question_type == "noul"
+                    if config.question_type == "noul" or answer.get("confidence") is None
                     else answer["confidence"]
                 )
             if (

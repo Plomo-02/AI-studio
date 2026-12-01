@@ -175,7 +175,7 @@ def plan(body, store, embedding_config, task_generator=None):
     calls, details = 0, []
     for candidate in candidates:
         estimate = None
-        if not candidate.get("error") and not candidate["chunking"]:
+        if not candidate.get("error"):
             try:
                 estimate = execution_plan(
                     Graph.model_validate(candidate["graph"]),
@@ -442,19 +442,23 @@ def search(
                     winner,
                     *([baseline] if baseline and baseline["id"] != winner["id"] else []),
                 ]:
-                    rows = []
+                    holdout_record = {
+                        "variant_id": candidate["id"],
+                        "rows": [],
+                        "summary": aggregate([], body.objective, len(test)),
+                    }
+                    report["holdout"].append(holdout_record)
                     for question in test:
                         checkpoint()
-                        rows.append(trial(candidate, question, "test"))
+                        row = trial(candidate, question, "test")
+                        holdout_record["rows"].append(row)
+                        holdout_record["summary"] = aggregate(
+                            holdout_record["rows"], body.objective, len(test)
+                        )
+                        update(report)
                         checkpoint()
-                    report["holdout"].append(
-                        {
-                            "variant_id": candidate["id"],
-                            "rows": rows,
-                            "summary": aggregate(rows, body.objective, len(test)),
-                        }
-                    )
-                    update(report)
+                        if row.get("error") and "Budget complessivo" in row["error"]:
+                            raise ConfigurationError(row["error"])
         report["status"] = "completed"
     except ExecutionCancelledError as error:
         report["status"] = "cancelled"

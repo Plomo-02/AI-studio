@@ -92,14 +92,16 @@ class Ledger:
 
     def summary(self):
         attempted = [c for c in self.calls if c["requests_attempted"]]
+        known_costs = [c["cost"] for c in attempted if c["cost"] is not None]
+        has_unknown_cost = any(c["cost"] is None for c in attempted)
         return {
             "max_api_calls": self.max_calls,
             "max_estimated_tokens": self.max_tokens,
             "requests_attempted": sum(c["requests_attempted"] for c in self.calls),
             "token_upper_bound_estimate": self.reserved_tokens,
-            "cost_reported_usd": sum(c["cost"] for c in attempted)
-            if all(c["cost"] is not None for c in attempted)
-            else None,
+            "cost_reported_usd": sum(known_costs) if known_costs else (0.0 if not attempted else None),
+            "cost_partial": bool(known_costs and has_unknown_cost),
+            "has_unknown_cost": has_unknown_cost,
             "calls": self.calls,
         }
 

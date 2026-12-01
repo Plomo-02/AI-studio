@@ -182,6 +182,7 @@ def create_app(
             "generation_enabled": report.get("generation_enabled"),
             "pipeline": report.get("pipeline"),
             "agent_decision": report.get("agent_decision"),
+            "decisions": report.get("decisions", {}),
             "conversation_id": report.get("conversation_id"),
             "conversation_revision": report.get("conversation_revision"),
             "conversation_save_error": report.get("conversation_save_error"),
