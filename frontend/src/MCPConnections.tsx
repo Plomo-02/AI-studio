@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, ExternalLink, LoaderCircle, Plus, RefreshCw } from 'lucide-react';
+import { Check, ExternalLink, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { api as integrationApi } from './api';
 import { StringListInput } from './StringListInput';
 
@@ -9,7 +9,7 @@ type Tool = { name: string; description?: string; annotations?: { readOnlyHint?:
 export function MCPConnections({ value, onChange, disabled, onRegistryChange }: { value: Record<string, unknown>; onChange: (key: string, value: unknown) => void; disabled: boolean; onRegistryChange?: () => void }) {
   const [connections, setConnections] = useState<Connection[]>([]), [catalog, setCatalog] = useState<Provider[]>([]);
   const [tools, setTools] = useState<Tool[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const [formOpen, setFormOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false), [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [form, setForm] = useState({ name: '', url: '', token: '', protocol: '2025-11-25', auth: 'bearer', provider: 'custom', client_id: '', client_secret: '', scope: '' });
   const selected = connections.find(c => c.id === value.connection_id);
   const reload = async () => { const rows = await integrationApi<Connection[]>('/api/mcp/connections'); setConnections(rows); return rows; };
@@ -20,14 +20,27 @@ export function MCPConnections({ value, onChange, disabled, onRegistryChange }: 
     window.addEventListener('focus', refresh);
     return () => { active = false; window.removeEventListener('focus', refresh); };
   }, []);
-  useEffect(() => { setTools([]); setNotice(''); }, [value.connection_id]);
+  useEffect(() => { setTools([]); setNotice(''); setConfirmDeleteId(null); }, [value.connection_id]);
   async function perform(action: () => Promise<void>) { setBusy(true); setError(''); setNotice(''); try { await action(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
   async function create() {
+    setConfirmDeleteId(null);
     const created = await integrationApi<Connection>('/api/mcp/connections', form);
     await reload(); onChange('connection_id', created.id); onRegistryChange?.(); setFormOpen(false); setForm(v => ({ ...v, token: '', client_secret: '' }));
     setNotice(created.auth === 'oauth' ? 'Connessione salvata. Ora accedi al servizio.' : 'Connessione selezionata. Verifica gli strumenti disponibili.');
   }
+  async function removeSelected() {
+    if (!selected) return;
+    const removed = selected;
+    await integrationApi.delete<{ deleted: boolean }>(`/api/mcp/connections/${removed.id}`);
+    setConnections(previous => previous.filter(c => c.id !== removed.id));
+    setTools([]);
+    setConfirmDeleteId(null);
+    onChange('connection_id', null);
+    onRegistryChange?.();
+    setNotice(`Connessione «${removed.name}» eliminata.`);
+  }
   async function authorize() {
+    setConfirmDeleteId(null);
     const popup = window.open('about:blank', '_blank');
     try { const result = await integrationApi<{ authorization_url: string }>(`/api/mcp/connections/${value.connection_id}/authorize`, {}); if (popup) { popup.opener = null; popup.location.href = result.authorization_url; } else window.location.assign(result.authorization_url); setNotice('Completa l’accesso nella finestra del servizio, poi torna qui.'); }
     catch (e) { popup?.close(); throw e; }
@@ -36,7 +49,18 @@ export function MCPConnections({ value, onChange, disabled, onRegistryChange }: 
   return <div className="integration-settings">
     <div className="integration-intro"><strong>Le tue connessioni</strong><p>Salva un servizio nel tuo account, autorizzalo e scegli quali strumenti può usare l’agente.</p></div>
     <label>Connessione MCP<select aria-label="Connessione MCP" disabled={disabled || busy} value={String(value.connection_id ?? '')} onChange={e => onChange('connection_id', e.target.value || null)}><option value="">{connections.length ? 'Scegli una connessione…' : 'Aggiungi un servizio qui sotto'}</option>{!!value.connection_id && !selected && <option value={String(value.connection_id)}>Connessione assente in questo account</option>}{connections.map(c => <option key={c.id} value={c.id}>{c.name}{c.auth === 'oauth' && !c.authorized ? ' · accesso da completare' : ''}</option>)}</select></label>
-    <div className="integration-actions"><button className="secondary-button" disabled={disabled || busy} onClick={() => perform(async () => { await reload(); onRegistryChange?.(); })}><RefreshCw size={14}/>Aggiorna connessioni</button>{selected?.auth === 'oauth' && <button className="primary-button" disabled={disabled || busy} onClick={() => perform(authorize)}><ExternalLink size={14}/>{selected.authorized ? 'Rinnova accesso' : 'Accedi al servizio'}</button>}</div>
+    <div className="integration-actions">
+      <button type="button" className="secondary-button" disabled={disabled || busy} onClick={() => perform(async () => { setConfirmDeleteId(null); await reload(); onRegistryChange?.(); })}><RefreshCw size={14}/>Aggiorna connessioni</button>
+      {selected?.auth === 'oauth' && <button type="button" className="primary-button" disabled={disabled || busy} onClick={() => perform(authorize)}><ExternalLink size={14}/>{selected.authorized ? 'Rinnova accesso' : 'Accedi al servizio'}</button>}
+      {selected && confirmDeleteId !== selected.id && <button type="button" className="studio-remove" aria-label={`Elimina connessione ${selected.name}`} disabled={disabled || busy} onClick={() => setConfirmDeleteId(selected.id)}><Trash2 size={14}/>Elimina connessione</button>}
+    </div>
+    {selected && confirmDeleteId === selected.id && (
+      <div className="integration-confirm" role="group" aria-label={`Conferma eliminazione ${selected.name}`}>
+        <span>Eliminare «{selected.name}»?</span>
+        <button type="button" className="studio-remove" disabled={disabled || busy} onClick={() => perform(removeSelected)}><Trash2 size={14}/>Conferma eliminazione</button>
+        <button type="button" className="text-button" disabled={disabled || busy} onClick={() => setConfirmDeleteId(null)}>Annulla</button>
+      </div>
+    )}
     {selected && <><small className="integration-address">{selected.url}</small><button className="secondary-button" disabled={disabled || busy || (selected.auth === 'oauth' && !selected.authorized)} onClick={() => perform(async () => { const result = await integrationApi<{ tools: Tool[] }>(`/api/mcp/connections/${selected.id}/inspect`, {}); setTools(result.tools); setNotice(`${result.tools.length} strumenti trovati.`); })}>{busy ? <LoaderCircle size={14} className="spin"/> : <Check size={14}/>}Verifica strumenti MCP</button></>}
     {tools.map(t => { const allowed = (value.allowed_tools ?? []) as string[]; const available = value.allow_writes === true || t.annotations?.readOnlyHint === true; return <label className="mcp-tool" key={t.name}><input type="checkbox" aria-label={`Consenti ${t.name}`} disabled={disabled || !available} checked={value.tools_selection !== 'selected' && !allowed.length || allowed.includes(t.name)} onChange={e => { const current = allowed.length || value.tools_selection === 'selected' ? allowed : tools.filter(t => value.allow_writes === true || t.annotations?.readOnlyHint === true).map(t => t.name); onChange('tools_selection', 'selected'); onChange('allowed_tools', e.target.checked ? [...new Set([...current, t.name])] : current.filter(n => n !== t.name)); }}/><strong>{t.name}</strong><small>{t.annotations?.readOnlyHint ? 'Sola lettura' : 'Può modificare dati / permessi non dichiarati'} · {t.description}</small></label>; })}
     <label className="studio-checkbox"><input type="checkbox" aria-label="Usa tutti gli strumenti permessi" disabled={disabled} checked={value.tools_selection !== 'selected' && !((value.allowed_tools ?? []) as string[]).length} onChange={e => { onChange('tools_selection', e.target.checked ? 'all' : 'selected'); onChange('allowed_tools', []); }}/>Usa tutti gli strumenti permessi</label><label>Strumenti consentiti<StringListInput label="Strumenti MCP consentiti" disabled={disabled} placeholder="Nomi separati da virgola" value={(value.allowed_tools ?? []) as string[]} onChange={values => { onChange('tools_selection', 'selected'); onChange('allowed_tools', values); }}/></label>{value.tools_selection === 'selected' && !((value.allowed_tools ?? []) as string[]).length && <small>Nessuno strumento selezionato: l’agente non riceverà tool da questa connessione.</small>}
