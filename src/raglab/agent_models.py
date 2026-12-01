@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from raglab.models import Contract
 from raglab.pipeline_models import MemoryConfig, ModelName
@@ -23,9 +23,19 @@ class AgentConfig(Contract):
     max_output_tokens: int = Field(default=768, ge=128, le=2048)
     context_tokens: int = Field(default=2400, ge=128, le=8000)
     top_k: int = Field(default=5, ge=1, le=50)
+    retrieval_mode: Literal["bm25", "dense", "hybrid"] = "bm25"
+    candidate_k: int = Field(default=20, ge=1, le=200)
+    rrf_k: int = Field(default=60, ge=1, le=1000)
+    min_score: float | None = Field(default=None, ge=-1, allow_inf_nan=False)
     require_sources: bool = False
     citation_policy: Literal["corpus", "corpus_or_calculator"] = "corpus"
     memory: MemoryConfig | None = None
+
+    @model_validator(mode="after")
+    def candidate_budget(self) -> "AgentConfig":
+        if self.retrieval_mode == "hybrid" and self.candidate_k < self.top_k:
+            raise ValueError("candidate_k deve essere almeno top_k per la ricerca ibrida")
+        return self
 
 
 class LoopConfig(AgentConfig):

@@ -137,6 +137,15 @@ def execution_plan(
     requires_embedder = False
     by_id = {n.id: n for n in graph.nodes}
 
+    def check_memory_budget(node_id, memory):
+        nonlocal ready
+        if not memory["within_budget"]:
+            ready = False
+            warnings.append(
+                f"{node_id}: memoria oltre il limite di chiamate embedding "
+                f"({memory['embedding_calls']} previste): riduci la storia o aumenta il limite"
+            )
+
     def tool_sources(identifier):
         seen, pending = set(), [identifier]
         while pending:
@@ -201,6 +210,28 @@ def execution_plan(
             )
             if mcp_count or has_endpoints:
                 calls += iterations * (config.max_tool_calls + 3 * mcp_count)
+            has_index = any(e.target == node.id and e.target_port == "index" for e in graph.edges)
+            has_search = any(
+                n.type == "tools" and "search" in ToolsConfig.model_validate(n.parameters).enabled
+                for n in sources
+            )
+            uses_retrieval = node.type == "self_rag" or (
+                has_index and (node.type == "reflection_agent" or has_search)
+            )
+            if uses_retrieval and config.retrieval_mode != "bm25":
+                needs_dense = True
+                requires_embedder = True
+                if node.type == "self_rag":
+                    calls += config.max_steps
+                elif node.type == "reflection_agent":
+                    calls += max(0, config.max_steps - 1)
+                else:
+                    calls += iterations * min(config.max_steps, config.max_tool_calls)
+                try:
+                    dense_descriptor(selected, store, embedding_config)
+                except ValueError as error:
+                    dense_ready = False
+                    warnings.append(f"{node.id}: {error}")
             if config.memory or (conversation_id and node.type in AGENTS):
                 from raglab.memory import memory_plan, validate_conversation
 
@@ -209,7 +240,7 @@ def execution_plan(
                     store, session, RewriteConfig(memory=config.memory), embedding_config, task_generator
                 )
                 calls += memory["summary_calls"] + memory["embedding_calls"]
-                ready &= memory["within_budget"]
+                check_memory_budget(node.id, memory)
                 policy = config.memory or (
                     MemoryConfig.model_validate(session["config"]) if session else MemoryConfig()
                 )
@@ -249,7 +280,7 @@ def execution_plan(
                 task_generator,
             )
             calls += memory["max_api_calls_estimate"]
-            ready &= memory["within_budget"]
+            check_memory_budget(node.id, memory)
             policy = policy_for(rewrite_config, session)
             requires_embedder |= bool(
                 session
@@ -544,6 +575,10 @@ def query(
             actual_embedder,
             task_generator,
         )
+        if memory["conversation_id"] is not None and (
+            "memory" not in report or memory["entries"] or memory["candidate_turns"]
+        ):
+            report["memory"] = memory
         audit = report.setdefault("agents", {}).setdefault(ledger.node_id, {})
         result = run_agent(
             by_id[ledger.node_id].type,
@@ -557,6 +592,7 @@ def query(
             context_index=snapshot,
             audit=audit,
             memory=memory,
+            embedder=actual_embedder,
         )
         meta = evidence_meta.get(id(inputs.get("evidence")), {"quality_k": len(result["evidence"])})
         node_views[ledger.node_id] = (
@@ -827,6 +863,16 @@ def query(
         }
         return {"evidence": hits, "diagnostics": diagnostics}
 
+    def decision_node(inputs, params, *, router=False, complexity=False):
+        out = (
+            run_router(inputs, params, ledger, task_generator, store=store, complexity=complexity)
+            if router
+            else decide(inputs, params, store, ledger)
+        )
+        if "decision" in out:
+            report.setdefault("decisions", {})[ledger.node_id] = out["decision"]
+        return out
+
     handlers = {
         "query": lambda i, p: {
             "query": QueryBundle(original=question, searches=(SearchInput(query=question),))
@@ -847,11 +893,9 @@ def query(
         "rewrite": rewrite,
         "context": context_node,
         "generate": generate_node,
-        "router": lambda i, p: run_router(i, p, ledger, task_generator, store=store),
-        "complexity_router": lambda i, p: run_router(
-            i, p, ledger, task_generator, store=store, complexity=True
-        ),
-        "decision": lambda i, p: decide(i, p, store, ledger),
+        "router": lambda i, p: decision_node(i, p, router=True),
+        "complexity_router": lambda i, p: decision_node(i, p, router=True, complexity=True),
+        "decision": lambda i, p: decision_node(i, p),
         **dict.fromkeys(AGENTS, agent),
         "tools": lambda i, p: {
             "tools": [{"kind": "local", **ToolsConfig.model_validate(p).model_dump()}],
