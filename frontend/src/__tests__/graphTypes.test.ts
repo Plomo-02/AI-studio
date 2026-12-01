@@ -3,11 +3,16 @@ import type { Edge } from '@xyflow/react';
 import {
   arranged,
   duplicateNode,
+  graphSignature,
   insertOptional,
+  isGraphDirty,
   normalizeGraph,
+  PASS_THROUGH_KINDS,
   pipelineOrder,
   removeNode,
+  removeNodeWithAutoSplice,
   removeOptional,
+  renameNodeId,
   swapPostprocessors,
   uniqueNodeId,
   type Graph,
@@ -196,6 +201,179 @@ describe('graphTypes pure transformations', () => {
       edges: [...branched.edges, edge('rerank', 'evidence', 'other_context', 'evidence')],
     };
     expect(swapPostprocessors(fanout, 'rerank')).toBe(fanout);
+  });
+
+  it('auto-splices pass-through nodes on removal while preserving layout and port compatibility', () => {
+    expect([...PASS_THROUGH_KINDS].sort()).toEqual(['hyde', 'mmr', 'multi_query', 'rerank', 'rewrite']);
+
+    const defs: NodeDefinition[] = [
+      { ...def('query'), outputs: { query: 'Query' } },
+      { ...def('rewrite'), inputs: { query: 'Query' }, outputs: { query: 'Query' } },
+      { ...def('multi_query'), inputs: { query: 'Query' }, outputs: { query: 'Query' } },
+      { ...def('hyde'), inputs: { query: 'Query' }, outputs: { query: 'Query' } },
+      { ...def('index_ref'), outputs: { index: 'IndexRef' } },
+      { ...def('retrieve'), inputs: { query: 'Query', index: 'IndexRef' }, outputs: { evidence: 'Evidence[]' } },
+      { ...def('rerank'), inputs: { query: 'Query', evidence: 'Evidence[]' }, outputs: { evidence: 'Evidence[]' } },
+      { ...def('mmr'), inputs: { evidence: 'Evidence[]' }, outputs: { evidence: 'Evidence[]' } },
+      { ...def('context'), inputs: { evidence: 'Evidence[]' }, outputs: { context: 'Context' } },
+      { ...def('generate'), inputs: { query: 'Query', context: 'Context' }, outputs: { answer: 'Answer' } },
+    ];
+
+    const base: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'generate',
+      layout: {
+        query: { x: 10, y: 20 },
+        rewrite: { x: 150, y: 20 },
+        retrieve: { x: 300, y: 20 },
+        rerank: { x: 500, y: 20 },
+        mmr: { x: 700, y: 20 },
+        context: { x: 900, y: 20 },
+        generate: { x: 1100, y: 20 },
+      },
+      nodes: [
+        node('query'),
+        node('rewrite'),
+        node('retrieve'),
+        node('rerank'),
+        node('mmr'),
+        node('context'),
+        node('generate'),
+      ],
+      edges: [
+        edge('query', 'query', 'rewrite', 'query'),
+        edge('rewrite', 'query', 'retrieve', 'query'),
+        edge('rewrite', 'query', 'rerank', 'query'),
+        edge('rewrite', 'query', 'generate', 'query'),
+        edge('retrieve', 'evidence', 'rerank', 'evidence'),
+        edge('rerank', 'evidence', 'mmr', 'evidence'),
+        edge('mmr', 'evidence', 'context', 'evidence'),
+        edge('context', 'context', 'generate', 'context'),
+      ],
+    };
+
+    // Removing rerank splices retrieve.evidence -> mmr.evidence and drops rewrite.query -> rerank.query
+    const withoutRerank = removeNodeWithAutoSplice(base, 'rerank', defs);
+    expect(withoutRerank.nodes.some(n => n.id === 'rerank')).toBe(false);
+    expect(withoutRerank.edges).toContainEqual(edge('retrieve', 'evidence', 'mmr', 'evidence'));
+    expect(withoutRerank.edges.some(e => e.source === 'rerank' || e.target === 'rerank')).toBe(false);
+    // Preserves custom layout of remaining nodes instead of re-arranging
+    expect(withoutRerank.layout.mmr).toEqual({ x: 700, y: 20 });
+    expect(withoutRerank.layout.rerank).toBeUndefined();
+
+    // Removing rewrite splices query.query -> retrieve.query and query.query -> generate.query
+    const withoutRewrite = removeNodeWithAutoSplice(withoutRerank, 'rewrite', defs);
+    expect(withoutRewrite.edges).toContainEqual(edge('query', 'query', 'retrieve', 'query'));
+    expect(withoutRewrite.edges).toContainEqual(edge('query', 'query', 'generate', 'query'));
+
+    // Removing non-pass-through node does not auto-splice
+    const withoutRetrieve = removeNodeWithAutoSplice(withoutRewrite, 'retrieve', defs);
+    expect(withoutRetrieve.nodes.some(n => n.id === 'retrieve')).toBe(false);
+    expect(withoutRetrieve.edges.some(e => e.target === 'mmr')).toBe(false);
+
+    // Works without explicit definitions via built-in pass-through ports and avoids duplicate edges
+    const withDuplicatePath: Graph = {
+      ...base,
+      edges: [
+        ...base.edges.filter(e => e.target !== 'mmr'),
+        edge('rerank', 'evidence', 'mmr', 'evidence'),
+        edge('retrieve', 'evidence', 'context', 'evidence'),
+      ],
+    };
+    const splicedNoDefs = removeNodeWithAutoSplice(withDuplicatePath, 'mmr');
+    expect(splicedNoDefs.nodes.some(n => n.id === 'mmr')).toBe(false);
+    expect(
+      splicedNoDefs.edges.filter(e => e.target === 'context' && e.target_port === 'evidence'),
+    ).toHaveLength(1);
+  });
+
+  it('renames node IDs across nodes, edges, result_node, and layout while rejecting invalid or duplicate IDs', () => {
+    const base: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'generate',
+      layout: {
+        query: { x: 0, y: 0 },
+        retrieve: { x: 200, y: 40, reverse: true },
+        generate: { x: 500, y: 0 },
+      },
+      nodes: [node('query'), node('retrieve'), node('generate')],
+      edges: [
+        edge('query', 'query', 'retrieve', 'query'),
+        edge('retrieve', 'evidence', 'generate', 'context'),
+      ],
+    };
+
+    const renamed = renameNodeId(base, 'retrieve', 'dense_search');
+    expect(renamed.nodes.map(n => n.id)).toEqual(['query', 'dense_search', 'generate']);
+    expect(renamed.edges).toEqual([
+      edge('query', 'query', 'dense_search', 'query'),
+      edge('dense_search', 'evidence', 'generate', 'context'),
+    ]);
+    expect(renamed.layout.dense_search).toEqual({ x: 200, y: 40, reverse: true });
+    expect(renamed.layout.retrieve).toBeUndefined();
+    expect(base.nodes[1].id).toBe('retrieve');
+
+    const renamedResult = renameNodeId(renamed, 'generate', 'final_answer');
+    expect(renamedResult.result_node).toBe('final_answer');
+
+    expect(renameNodeId(base, 'retrieve', 'retrieve')).toBe(base);
+    expect(() => renameNodeId(base, 'retrieve', '')).toThrow();
+    expect(() => renameNodeId(base, 'retrieve', 'bad id with spaces')).toThrow();
+    expect(() => renameNodeId(base, 'retrieve', 'query')).toThrow();
+  });
+
+  it('computes canonical graphSignature and detects dirty state accurately', () => {
+    const saved: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'generate',
+      layout: {
+        query: { x: 0, y: 60, reverse: false },
+        generate: { x: 340, y: 60 },
+      },
+      nodes: [
+        node('query', 'query', { b: 2, a: 1 }),
+        node('generate', 'generate', { max_output_tokens: 512 }),
+      ],
+      edges: [edge('query', 'query', 'generate', 'query')],
+    };
+
+    const reorderedSame: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'generate',
+      layout: {
+        generate: { x: 340, y: 60 },
+        query: { x: 0, y: 60 },
+      },
+      nodes: [
+        node('generate', 'generate', { max_output_tokens: 512 }),
+        node('query', 'query', { a: 1, b: 2 }),
+      ],
+      edges: [edge('query', 'query', 'generate', 'query')],
+    };
+
+    expect(graphSignature(reorderedSame)).toBe(graphSignature(saved));
+    expect(isGraphDirty(reorderedSame, saved)).toBe(false);
+
+    const paramEdited: Graph = {
+      ...reorderedSame,
+      nodes: [
+        node('generate', 'generate', { max_output_tokens: 1024 }),
+        node('query', 'query', { a: 1, b: 2 }),
+      ],
+    };
+    expect(isGraphDirty(paramEdited, saved)).toBe(true);
+
+    const moved: Graph = {
+      ...reorderedSame,
+      layout: { ...reorderedSame.layout, generate: { x: 420, y: 90 } },
+    };
+    expect(isGraphDirty(moved, saved)).toBe(true);
+    expect(isGraphDirty(reorderedSame, saved, { draftName: 'Nuovo nome', savedName: 'Vecchio' })).toBe(true);
+    expect(isGraphDirty(reorderedSame, saved, { draftName: 'Pipeline', savedName: 'Pipeline' })).toBe(false);
   });
 });
 
