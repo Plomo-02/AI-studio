@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -583,8 +583,8 @@ def create_app(
         ]
 
     @app.get("/api/runs")
-    def history():
-        return store.recent_runs()
+    def history(limit: Annotated[int, Query(ge=1, le=200)] = 50):
+        return store.recent_runs(limit=limit)
 
     @app.get("/api/runs/{run_id}")
     def detail(run_id: RunId):
