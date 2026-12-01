@@ -681,21 +681,122 @@ class Store:
         (self.root / "runs" / f"{run_id}.html").unlink(missing_ok=True)
         shutil.rmtree(self.root / "runs" / run_id, ignore_errors=True)
 
-    def recent_runs(self, limit: int = 20) -> list[dict]:
+    def _load_json_dict(self, artifact_hash: str | None) -> dict[str, Any]:
+        if not artifact_hash:
+            return {}
+        try:
+            loaded = json.loads(self.read_bytes(artifact_hash))
+            return loaded if isinstance(loaded, dict) else {}
+        except (ValueError, KeyError, OSError, TypeError):
+            return {}
+
+    @staticmethod
+    def _extract_run_model(report: dict[str, Any], pipeline: dict[str, Any]) -> str | None:
+        generator_config = report.get("generator_config")
+        direct = report.get("response_model") or (
+            generator_config.get("model") if isinstance(generator_config, dict) else None
+        )
+        if isinstance(direct, str) and direct:
+            return direct
+        calls = pipeline.get("calls")
+        if not isinstance(calls, list):
+            return None
+        for call in calls:
+            if not isinstance(call, dict) or call.get("kind") == "embedding":
+                continue
+            config = call.get("configuration") if isinstance(call.get("configuration"), dict) else {}
+            candidate = call.get("response_model") or call.get("model") or config.get("model")
+            if isinstance(candidate, str) and candidate:
+                return candidate
+        return None
+
+    @staticmethod
+    def _extract_duration_ms(
+        metrics: dict[str, Any],
+        report: dict[str, Any],
+        started_at: str | None,
+        finished_at: str | None,
+    ) -> float | None:
+        for value in (metrics.get("total_ms"), metrics.get("duration_ms"), report.get("duration_ms")):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return float(value)
+        if started_at and finished_at:
+            try:
+                delta = datetime.fromisoformat(finished_at) - datetime.fromisoformat(started_at)
+                return max(0.0, delta.total_seconds() * 1000.0)
+            except ValueError:
+                return None
+        return None
+
+    def recent_runs(self, limit: int = 50) -> list[dict]:
+        """Return recent run summaries with safe fallbacks for partial or interrupted runs."""
         with self.connection() as db:
             rows = db.execute(
-                "SELECT id,status,started_at,artifact_hash FROM runs ORDER BY started_at DESC LIMIT ?",
+                "SELECT r.id, r.status, r.started_at, r.finished_at, r.artifact_hash, w.artifact_hash "
+                "FROM runs r "
+                "LEFT JOIN web_run_metadata w ON w.run_id = r.id "
+                "ORDER BY r.started_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         result = []
-        for run_id, status, started_at, artifact in rows:
-            report = json.loads(self.read_bytes(artifact)) if artifact else {}
+        for run_id, status, started_at, finished_at, artifact, web_artifact in rows:
+            report = self._load_json_dict(artifact)
+            web_meta = self._load_json_dict(web_artifact)
+            metrics = web_meta.get("metrics") if isinstance(web_meta.get("metrics"), dict) else {}
+            if not metrics and isinstance(report.get("metrics"), dict):
+                metrics = report["metrics"]
+            pipeline = report.get("pipeline") if isinstance(report.get("pipeline"), dict) else {}
+            retrieval = report.get("retrieval") if isinstance(report.get("retrieval"), dict) else {}
+
+            raw_question = report.get("question")
+            question = (
+                raw_question
+                if isinstance(raw_question, str) and raw_question.strip()
+                else "Esecuzione interrotta"
+            )
+
+            if "query_cost_usd" in metrics:
+                cost_reported_usd = metrics.get("query_cost_usd")
+            elif "cost_reported_usd" in pipeline:
+                cost_reported_usd = pipeline.get("cost_reported_usd")
+            else:
+                cost_reported_usd = report.get("cost")
+
+            if "cost_partial" in metrics:
+                cost_partial = bool(metrics.get("cost_partial"))
+            elif "cost_partial" in pipeline:
+                cost_partial = bool(pipeline.get("cost_partial"))
+            else:
+                cost_partial = False
+
+            mode = (
+                report.get("mode")
+                or retrieval.get("mode")
+                or (
+                    "flowgraph"
+                    if report.get("pipeline_implementation") == "composable-v2" or report.get("graph")
+                    else None
+                )
+            )
+            generation_enabled = (
+                report.get("generation_enabled")
+                if isinstance(report.get("generation_enabled"), bool)
+                else None
+            )
             result.append(
                 {
                     "id": run_id,
                     "status": status,
                     "started_at": started_at,
-                    "question": report.get("question", "Esecuzione interrotta"),
+                    "question": question,
+                    "model": self._extract_run_model(report, pipeline),
+                    "duration_ms": self._extract_duration_ms(metrics, report, started_at, finished_at),
+                    "cost_reported_usd": cost_reported_usd,
+                    "cost_partial": cost_partial,
+                    "index_id": report.get("index_id"),
+                    "graph_hash": report.get("graph_hash"),
+                    "mode": mode,
+                    "generation_enabled": generation_enabled,
                 }
             )
         return result

@@ -14,7 +14,6 @@ import {
   Clock3,
   Database,
   FileText,
-  History,
   Layers3,
   LoaderCircle,
   LogOut,
@@ -26,7 +25,6 @@ import {
   Sparkles,
   Square,
   Terminal,
-  Trash2,
   User,
   Workflow,
   X,
@@ -59,6 +57,7 @@ import {
   type WorkspaceSection,
 } from './navigation';
 import { RewriteResult } from './RewriteResult';
+import { RunHistoryCompare } from './RunHistoryCompare';
 import { SetupPanel } from './SetupPanel';
 import type { Citation, Example, Judgment, Recent, Run, SearchMode, SourceView, Status } from './types';
 
@@ -1797,63 +1796,17 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                 </>
               )}
 
-              <section className="workspace-history">
-                <h2>Esecuzioni recenti</h2>
-                {recent.length === 0 ? (
-                  <p>Le tue esecuzioni appariranno qui.</p>
-                ) : (
-                  recent.map(item => (
-                    <div className="workspace-history-item" key={item.id}>
-                      <button
-                        type="button"
-                        className="workspace-history-open"
-                        data-run-id={item.id}
-                        disabled={locked || deletingRunId === item.id}
-                        onClick={() => openHistory(item.id)}
-                      >
-                        <History size={14} />
-                        <span>{item.question}</span>
-                      </button>
-                      {confirmDeleteRunId === item.id ? (
-                        <span
-                          className="workspace-history-confirm"
-                          role="group"
-                          aria-label={`Conferma eliminazione run ${item.id.slice(0, 8)}`}
-                        >
-                          <button
-                            type="button"
-                            className="studio-remove"
-                            disabled={locked || deletingRunId === item.id}
-                            onClick={() => deleteRun(item.id)}
-                          >
-                            <Trash2 size={13} />
-                            Conferma
-                          </button>
-                          <button
-                            type="button"
-                            className="text-button"
-                            disabled={deletingRunId === item.id}
-                            onClick={() => setConfirmDeleteRunId(null)}
-                          >
-                            Annulla
-                          </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="studio-icon-button"
-                          aria-label={`Elimina run ${item.id.slice(0, 8)}`}
-                          title="Elimina run"
-                          disabled={locked || deletingRunId === item.id}
-                          onClick={() => setConfirmDeleteRunId(item.id)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  ))
-                )}
-              </section>
+              <RunHistoryCompare
+                recent={recent}
+                currentRun={run}
+                locked={locked}
+                deletingRunId={deletingRunId}
+                confirmDeleteRunId={confirmDeleteRunId}
+                onSetConfirmDeleteRunId={setConfirmDeleteRunId}
+                onOpenRun={openHistory}
+                onDeleteRun={deleteRun}
+                onOpenSource={openSource}
+              />
 
               <footer className="page-footer">
                 <span>
