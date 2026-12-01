@@ -1,0 +1,1036 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  Database,
+  FileText,
+  FileUp,
+  LoaderCircle,
+  Search,
+  Square,
+  Zap,
+} from 'lucide-react';
+import { api } from './api';
+import type { Account } from './AccountGate';
+import { ChunkingPanel, chunkingLabel, type ChunkConfig } from './ChunkingPanel';
+import type { StudioIndex } from './GraphStudio';
+import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
+import { ParsingDefaultsPanel, type ParsingDefaults } from './ParsingDefaultsPanel';
+import { ParsingFields } from './ParsingFields';
+import type { Status } from './types';
+
+type Config = Record<string, unknown>;
+type Unit = {
+  start: number;
+  end: number;
+  page: number | null;
+  section: string | null;
+  metadata: Record<string, string>;
+};
+type Doc = {
+  id: string;
+  name: string;
+  text: string;
+  units: Unit[];
+  parse_report: { complete?: boolean; warnings?: string[]; pages?: unknown[] };
+};
+type ImportJob = {
+  id: string;
+  status: string;
+  error?: string;
+  index_id?: string;
+  files: { name: string; bytes: number }[];
+  documents?: Doc[];
+  parsing_runs?: unknown[];
+  pipeline?: { requests_attempted: number; cost_reported_usd: number | null };
+};
+type Plan = {
+  estimated_tokens: number;
+  max_api_calls: number;
+  within_budget: boolean;
+  files: { name: string; pages: number; tables: number; images: number; warnings: string[] }[];
+};
+
+const parseDefaults: Config = {
+  mode: 'layout',
+  table_detection: 'auto',
+  markdown_tables: true,
+  table_strategy: 'header_rows',
+  header_policy: 'first_rows',
+  header_rows: 1,
+  explicit_headers: [],
+  rows_per_block: 1,
+  fill_merged_cells: false,
+  image_strategy: 'description',
+  image_source: 'auto',
+  image_context_chars: 1000,
+  min_image_area: 0.01,
+  ocr: 'auto',
+  min_text_chars: 32,
+  model: null,
+  output_adapter: 'json',
+  pdf_engine: 'native',
+  max_output_tokens: 4096,
+  max_pages: 50,
+  dpi: 144,
+  max_image_side: 1600,
+  on_error: 'stop',
+  cache_revision: 'pdf-elements-v1',
+};
+
+const chunkDefaults: Config = {
+  strategy: 'tokens',
+  max_tokens: 384,
+  overlap: 48,
+  parent_tokens: 1536,
+  window_sentences: 1,
+  character_size: 1200,
+  semantic_threshold: 0.25,
+  semantic_min_tokens: 64,
+  semantic_buffer: 0,
+};
+
+const strategies: Record<string, string> = {
+  tokens: 'Token',
+  characters: 'Caratteri',
+  sentences: 'Frasi',
+  paragraphs: 'Paragrafi',
+  recursive: 'Ricorsivo',
+  structure: 'Structure-aware',
+  code: 'Code-aware',
+  semantic: 'Semantico · OpenRouter',
+  parent_child: 'Parent–child',
+  sentence_window: 'Sentence window',
+};
+
+const shortName = (name: string) =>
+  name.replace(/^documents\//, '').replace(/\.md$/i, '').replace(/__/g, ' / ');
+
+const money = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed(6)}`);
+
+export function DocumentsIngestionPanel({
+  account,
+  status,
+  initialImportId,
+  onClearInitialImport,
+  onChanged,
+  locked,
+  onBusy,
+  onOpenDocumentInPlayground,
+  onGoToSettings,
+  chunkingTarget,
+  chunkDraft,
+  onChunkDraftChange,
+  onAppliedNodeChunking,
+  onClearChunkingTarget,
+  onReturnToFlowgraph,
+}: {
+  account: Account | null;
+  status: Status | null;
+  initialImportId?: string | null;
+  onClearInitialImport: () => void;
+  onChanged: () => Promise<void>;
+  locked: boolean;
+  onBusy: (value: boolean) => void;
+  onOpenDocumentInPlayground: (name: string) => void;
+  onGoToSettings: () => void;
+  chunkingTarget: { nodeId: string; source: StudioIndex } | null;
+  chunkDraft: ChunkConfig | null;
+  onChunkDraftChange: (config: ChunkConfig) => void;
+  onAppliedNodeChunking: (result: { index_id: string; chunks: number; documents: number }) => Promise<void>;
+  onClearChunkingTarget: () => void;
+  onReturnToFlowgraph: () => void;
+}) {
+  const [jobs, setJobs] = useState<ImportJob[]>([]);
+  const [job, setJob] = useState<ImportJob | null>(null);
+  const [parse, setParse] = useState<Config>(parseDefaults);
+  const [chunks, setChunks] = useState<Config>(chunkDefaults);
+  const [collection, setCollection] = useState('replace');
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [maxCalls, setMaxCalls] = useState(30);
+  const [maxTokens, setMaxTokens] = useState(300000);
+  const [chunkCalls, setChunkCalls] = useState(50);
+  const [chunkTokens, setChunkTokens] = useState(500000);
+  const [busy, setBusy] = useState('');
+  const [activeBgJob, setActiveBgJob] = useState<AsyncJob | null>(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [docId, setDocId] = useState('');
+  const [unitIndex, setUnitIndex] = useState(0);
+  const [dirtyParse, setDirtyParse] = useState(false);
+  const [docSearch, setDocSearch] = useState('');
+  const importSectionRef = useRef<HTMLElement>(null);
+
+  const index = status?.index ?? null;
+  const visionModel = String(account?.settings?.vision_model ?? '');
+  const disabled = locked || !!busy;
+  const hasPdf = !!job?.files.some(f => f.name.toLowerCase().endsWith('.pdf'));
+  const hasMarkdown = !!job?.files.some(f => f.name.toLowerCase().endsWith('.md'));
+
+  useEffect(() => {
+    api<ImportJob[]>('/api/imports')
+      .then(setJobs)
+      .catch(e => setError(e instanceof Error ? e.message : 'Errore caricamento importazioni'));
+  }, []);
+
+  useEffect(() => {
+    if (!initialImportId) return;
+    chooseJob(initialImportId).finally(() => {
+      onClearInitialImport();
+    });
+  }, [initialImportId]);
+
+  async function action(name: string, fn: () => Promise<void>) {
+    setBusy(name);
+    onBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Operazione non completata.');
+      if (job) {
+        api<ImportJob>(`/api/imports/${job.id}`).then(setJob).catch(() => {});
+      }
+    } finally {
+      setBusy('');
+      setActiveBgJob(null);
+      onBusy(false);
+    }
+  }
+
+  async function chooseJob(id: string) {
+    if (!id) {
+      setJob(null);
+      setPlan(null);
+      setDirtyParse(false);
+      onClearInitialImport();
+      return;
+    }
+    await action('Caricamento', async () => {
+      const next = await api<ImportJob>(`/api/imports/${id}`);
+      setJob(next);
+      setDocId(next.documents?.[0]?.id ?? '');
+      setUnitIndex(0);
+      setPlan(null);
+      setDirtyParse(!['parsed', 'indexed'].includes(next.status));
+      if ('source_index_id' in next) setCollection('append');
+      if ('chunking_config' in next) setChunks(next.chunking_config as Config);
+      if ('parsing_config' in next) setParse(next.parsing_config as Config);
+      if ('parsing_budget' in next) {
+        const budget = next.parsing_budget as { max_calls: number; max_tokens: number };
+        setMaxCalls(budget.max_calls);
+        setMaxTokens(budget.max_tokens);
+      }
+    });
+  }
+
+  async function editParsing(name: string) {
+    if (!index) return;
+    await action('Re-parsing', async () => {
+      const result = await api<{ id: string }>('/api/documents/reparse', {
+        index_id: index.id,
+        document_names: [name],
+      });
+      const next = await api<ImportJob>(`/api/imports/${result.id}`);
+      setJob(next);
+      setDocId(next.documents?.[0]?.id ?? '');
+      setUnitIndex(0);
+      setPlan(null);
+      setDirtyParse(!['parsed', 'indexed'].includes(next.status));
+      if ('source_index_id' in next) setCollection('append');
+      if ('chunking_config' in next) setChunks(next.chunking_config as Config);
+      if ('parsing_config' in next) setParse(next.parsing_config as Config);
+      setJobs(await api<ImportJob[]>('/api/imports'));
+      onClearInitialImport();
+      importSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
+  async function runParseJob() {
+    if (!job) return;
+    await action('Parsing', async () => {
+      const terminal = await startAndPollJob<ImportJob>(
+        `/api/imports/${job.id}/parse`,
+        { config: parse, max_calls: maxCalls, max_tokens: maxTokens },
+        { onUpdate: setActiveBgJob },
+      );
+      if (terminal.status === 'cancelled') {
+        const refreshed = await api<ImportJob>(`/api/imports/${job.id}`);
+        setJob(refreshed);
+        setJobs(await api<ImportJob[]>('/api/imports'));
+        onClearInitialImport();
+        setMessage('Parsing annullato dall’utente.');
+        return;
+      }
+      assertJobCompleted(terminal, 'Parsing non completato.');
+      const next = await api<ImportJob>(`/api/imports/${job.id}`);
+      setJob(next);
+      setDocId(next.documents?.[0]?.id ?? '');
+      setUnitIndex(0);
+      setDirtyParse(false);
+      setJobs(await api<ImportJob[]>('/api/imports'));
+      onClearInitialImport();
+      setMessage('Parsing completato. Controlla anteprima e copertura prima di indicizzare.');
+    });
+  }
+
+  async function runImportIndexJob() {
+    if (!job) return;
+    await action('Indicizzazione', async () => {
+      type IndexResult = { index_id: string; documents: number; chunks: number };
+      const terminal = await startAndPollJob<IndexResult>(
+        `/api/imports/${job.id}/index`,
+        {
+          chunking: chunks,
+          collection_mode: collection,
+          max_embedding_calls: chunkCalls,
+          max_embedding_tokens: chunkTokens,
+        },
+        { onUpdate: setActiveBgJob },
+      );
+      if (terminal.status === 'cancelled') {
+        setMessage('Indicizzazione annullata dall’utente.');
+        return;
+      }
+      const result = assertJobCompleted(terminal, 'Indicizzazione non completata.');
+      setJob(await api<ImportJob>(`/api/imports/${job.id}`));
+      setJobs(await api<ImportJob[]>('/api/imports'));
+      onClearInitialImport();
+      await onChanged();
+      setMessage(
+        `Indice attivo: ${result.documents} documenti, ${result.chunks} chunk. Puoi aprire Risultati o Flowgraph.`,
+      );
+    });
+  }
+
+  async function runSemanticIndexJob() {
+    await action('Embedding', async () => {
+      const terminal = await startAndPollJob(
+        '/api/semantic-index',
+        {},
+        { onUpdate: setActiveBgJob },
+      );
+      if (terminal.status === 'cancelled') {
+        setMessage('Preparazione indice semantico annullata.');
+        return;
+      }
+      assertJobCompleted(terminal, 'Preparazione indice semantico non completata.');
+      await onChanged();
+      setMessage('Indice semantico pronto per ricerche dense e ibride.');
+    });
+  }
+
+  function updateParse(key: string, value: unknown) {
+    setParse(c => ({ ...c, [key]: value }));
+    setPlan(null);
+    setDirtyParse(true);
+  }
+
+  const selectField = (
+    target: Config,
+    change: (key: string, value: unknown) => void,
+    key: string,
+    label: string,
+    choices: Record<string, string>,
+  ) => (
+    <label>
+      {label}
+      <select
+        aria-label={label}
+        disabled={disabled}
+        value={String(target[key] ?? '')}
+        onChange={e => change(key, e.target.value)}
+      >
+        {Object.entries(choices).map(([k, v]) => (
+          <option key={k} value={k}>
+            {v}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
+  const numberField = (
+    target: Config,
+    change: (key: string, value: unknown) => void,
+    key: string,
+    label: string,
+    min: number,
+    max: number,
+    step = 1,
+  ) => (
+    <label>
+      {label}
+      <input
+        aria-label={label}
+        disabled={disabled}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={Number(target[key] ?? min)}
+        onChange={e => change(key, Number(e.target.value))}
+      />
+    </label>
+  );
+
+  const setChunk = (key: string, value: unknown) =>
+    setChunks(c => {
+      const next = { ...c, [key]: value };
+      if (key === 'max_tokens') {
+        next.overlap = Math.min(Number(next.overlap), Number(value) - 1);
+        next.parent_tokens = Math.max(Number(next.parent_tokens), Number(value));
+        next.semantic_min_tokens = Math.min(Number(next.semantic_min_tokens), Number(value));
+      }
+      return next;
+    });
+
+  const doc = job?.documents?.find(d => d.id === docId) ?? job?.documents?.[0];
+  const unit = doc?.units[unitIndex];
+  const chunkingIndex = chunkingTarget?.source ?? index;
+
+  return (
+    <div className="setup-page documents-ingestion-page">
+      {error && (
+        <p role="alert" className="setup-error">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p role="status" className="setup-success">
+          <Check size={15} />
+          {message}
+        </p>
+      )}
+      {activeBgJob?.status === 'running' && (
+        <div className="job-progress-bar panel" role="status">
+          <span>
+            <LoaderCircle className="spin" size={15} />
+            Operazione in corso ({busy}): {formatJobProgress(activeBgJob)}
+          </span>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() =>
+              cancelJob(activeBgJob.job_id).catch(e =>
+                setError(e instanceof Error ? e.message : 'Errore annullamento'),
+              )
+            }
+          >
+            <Square size={13} />
+            Annulla operazione
+          </button>
+        </div>
+      )}
+
+      <section className="corpus-panel panel">
+        <div className="panel-title">
+          <div>
+            <Database size={17} />
+            <h2>Documenti indicizzati</h2>
+            <span className="tag">
+              {index?.documents ?? 0} documenti · {index?.chunks ?? 0} chunk
+            </span>
+          </div>
+          {index && (
+            <span className="tiny-label">
+              {chunkingLabel(index.chunk_config.strategy)} · v.{index.id.slice(0, 8)}
+            </span>
+          )}
+        </div>
+
+        {index ? (
+          <>
+            <div className="semantic-notice-row">
+              <div className={`semantic-notice ${status?.semantic?.ready ? 'ready' : ''}`}>
+                <div>
+                  {status?.semantic?.ready ? <Check size={15} /> : <Database size={15} />}
+                  <span>
+                    <strong>
+                      {status?.semantic?.ready
+                        ? 'Indice semantico pronto'
+                        : 'Indice semantico da preparare'}
+                    </strong>
+                    <small>
+                      {status?.semantic?.ready
+                        ? `${status.semantic.model} · ${status.semantic.dimensions} dimensioni · OpenRouter`
+                        : `${status?.semantic?.cached_chunks ?? 0}/${index.chunks} chunk in cache · fino a ${status?.semantic?.calls ?? '—'} chiamate · stima ${money(status?.semantic?.cost_upper_bound_estimate_usd)} USD`}
+                    </small>
+                  </span>
+                </div>
+                {!status?.semantic?.ready && (
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={disabled || !status?.llm_configured || !status?.semantic?.within_budget}
+                    onClick={runSemanticIndexJob}
+                  >
+                    <Zap size={14} />
+                    Prepara embedding
+                  </button>
+                )}
+              </div>
+            </div>
+            <label className="doc-search">
+              <Search size={17} />
+              <input
+                placeholder="Cerca un documento…"
+                value={docSearch}
+                onChange={e => setDocSearch(e.target.value)}
+              />
+            </label>
+            <p className="chunk-note" style={{ margin: '0 22px 14px' }}>
+              Per cambiare OCR, immagini o tabelle usa Modifica parsing sul documento. Per cambiare
+              soltanto i confini dei chunk usa la sezione Chunking in basso.
+            </p>
+            <div className="document-grid">
+              {index.names
+                .filter(name => name.toLowerCase().includes(docSearch.toLowerCase()))
+                .map(name => (
+                  <div className="corpus-document" key={name}>
+                    <button type="button" onClick={() => onOpenDocumentInPlayground(name)}>
+                      <FileText size={22} />
+                      <div>
+                        <strong>{shortName(name)}</strong>
+                        <small>
+                          {name.toLowerCase().endsWith('.pdf') ? 'PDF' : 'Markdown'} · versione{' '}
+                          {index.id.slice(0, 8)}
+                        </small>
+                      </div>
+                      <ArrowUpRight size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button corpus-reparse"
+                      disabled={disabled}
+                      aria-label={`Modifica parsing ${name}`}
+                      onClick={() => editParsing(name)}
+                    >
+                      Modifica parsing · OCR, tabelle e immagini
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </>
+        ) : (
+          <div className="documents-empty-banner">
+            <p>
+              Nessun indice attivo nel workspace. Carica i tuoi file PDF o Markdown qui sotto per
+              eseguire parsing, chunking e creare il primo indice, oppure configura prima OpenRouter
+              nelle Impostazioni.
+            </p>
+            <button type="button" className="secondary-button" onClick={onGoToSettings}>
+              Apri Impostazioni OpenRouter
+            </button>
+          </div>
+        )}
+      </section>
+
+      {account && (
+        <ParsingDefaultsPanel
+          locked={disabled}
+          onBusy={onBusy}
+          model={visionModel}
+          onSaved={() => {
+            onChanged().catch(() => {});
+          }}
+        />
+      )}
+
+      <section className="panel setup-card" ref={importSectionRef}>
+        <div className="setup-heading">
+          <div>
+            <span className="eyebrow">03 / CARICA FILE E PARSING</span>
+            <h2>Carica le tue fonti.</h2>
+            <p>
+              PDF e Markdown con immagini PNG/JPEG/WebP allegate · 20 MiB per file · fino a 30 file.
+              Il caricamento conserva gli originali e non chiama modelli.
+            </p>
+          </div>
+        </div>
+        <div className="setup-actions">
+          <label className="secondary-button setup-upload">
+            <FileUp size={15} />
+            Carica documenti
+            <input
+              aria-label="Carica documenti"
+              type="file"
+              accept=".pdf,.md,.png,.jpg,.jpeg,.webp"
+              multiple
+              disabled={disabled}
+              onChange={e => {
+                const files = Array.from(e.target.files ?? []);
+                if (!files.length) return;
+                const form = new FormData();
+                files.forEach(f => form.append('files', f));
+                action('Upload', async () => {
+                  const next = await api<ImportJob>('/api/documents/upload', form);
+                  setJob(next);
+                  setDocId('');
+                  setUnitIndex(0);
+                  if ('parsing_config' in next) setParse(next.parsing_config as Config);
+                  if ('parsing_budget' in next) {
+                    const budget = next.parsing_budget as { max_calls: number; max_tokens: number };
+                    setMaxCalls(budget.max_calls);
+                    setMaxTokens(budget.max_tokens);
+                  }
+                  setJobs(await api<ImportJob[]>('/api/imports'));
+                  setPlan(null);
+                  setDirtyParse(true);
+                  onClearInitialImport();
+                  setMessage('File caricati. Configura il parser e controlla il piano prima di eseguirlo.');
+                });
+                e.target.value = '';
+              }}
+            />
+          </label>
+          <label>
+            Importazioni
+            <select
+              aria-label="Importazioni documenti"
+              value={job?.id ?? ''}
+              disabled={disabled}
+              onChange={e => chooseJob(e.target.value)}
+            >
+              <option value="">Scegli un caricamento</option>
+              {jobs.map(j => (
+                <option key={j.id} value={j.id}>
+                  {j.files.map(f => f.name).join(', ')} · {j.status}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {job && (
+          <>
+            <div className="setup-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={disabled || !account}
+                onClick={() =>
+                  action('Caricamento predefiniti', async () => {
+                    const saved = await api<ParsingDefaults>('/api/account/parsing-defaults');
+                    setParse(saved.config);
+                    setMaxCalls(saved.max_calls);
+                    setMaxTokens(saved.max_tokens);
+                    setPlan(null);
+                    setDirtyParse(true);
+                    setMessage(
+                      'Predefiniti salvati applicati a questa importazione. Calcola il piano ed esegui il parsing per usarli.',
+                    );
+                  })
+                }
+              >
+                Usa predefiniti salvati per questa importazione
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                disabled={disabled}
+                onClick={() => {
+                  setJob(null);
+                  setPlan(null);
+                  setDirtyParse(false);
+                  onClearInitialImport();
+                }}
+              >
+                Chiudi importazione
+              </button>
+            </div>
+            <p>
+              {job.files
+                .map(f => `${f.name} (${(f.bytes / 1024).toFixed(1)} KiB)`)
+                .join(' · ')}
+            </p>
+            <ParsingFields
+              value={parse}
+              onChange={updateParse}
+              disabled={disabled}
+              hasPdf={hasPdf}
+              hasMarkdown={hasMarkdown}
+              model={visionModel}
+            />
+            <div className="setup-grid">
+              <label>
+                Massimo chiamate parsing
+                <input
+                  aria-label="Massimo chiamate parsing"
+                  type="number"
+                  min={0}
+                  max={500}
+                  value={maxCalls}
+                  disabled={disabled}
+                  onChange={e => {
+                    setMaxCalls(Number(e.target.value));
+                    setPlan(null);
+                  }}
+                />
+              </label>
+              <label>
+                Budget token stimati parsing
+                <input
+                  aria-label="Budget token stimati parsing"
+                  type="number"
+                  min={1000}
+                  max={5000000}
+                  value={maxTokens}
+                  disabled={disabled}
+                  onChange={e => {
+                    setMaxTokens(Number(e.target.value));
+                    setPlan(null);
+                  }}
+                />
+              </label>
+            </div>
+            <div className="setup-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={disabled}
+                onClick={() =>
+                  action('Piano', async () =>
+                    setPlan(
+                      await api<Plan>(`/api/imports/${job.id}/plan`, {
+                        config: parse,
+                        max_calls: maxCalls,
+                        max_tokens: maxTokens,
+                      }),
+                    ),
+                  )
+                }
+              >
+                Calcola piano · nessuna inferenza
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={
+                  disabled ||
+                  !plan?.within_budget ||
+                  (plan.max_api_calls > 0 && !(account ? account.key_configured : status?.llm_configured))
+                }
+                onClick={runParseJob}
+              >
+                {busy === 'Parsing' ? (
+                  <LoaderCircle size={15} className="spin" />
+                ) : (
+                  <FileUp size={15} />
+                )}
+                Esegui parsing
+                {plan ? ` · fino a ${plan.max_api_calls} chiamate OpenRouter` : ''}
+              </button>
+            </div>
+            {plan && (
+              <div className="setup-plan">
+                <strong>
+                  Fino a {plan.max_api_calls} chiamate ·{' '}
+                  {plan.estimated_tokens.toLocaleString('it-IT')} token stimati ·{' '}
+                  {plan.within_budget ? 'entro il cap' : 'cap superato'}
+                </strong>
+                {plan.files.map(f => (
+                  <p key={f.name}>
+                    {f.name}: {f.pages} pagine · {f.tables} tabelle · {f.images} figure
+                    {f.warnings.length ? ` · ${f.warnings.join('; ')}` : ''}
+                  </p>
+                ))}
+                <small>
+                  Il riuso della cache può ridurre le chiamate. Consumi e costi effettivi sono
+                  registrati; motori PDF e modelli possono avere tariffe diverse.
+                </small>
+              </div>
+            )}
+            {job.error && <p className="setup-error">{job.error}</p>}
+            {doc && (
+              <div className="setup-preview">
+                <div className="setup-grid">
+                  <label>
+                    Documento in anteprima
+                    <select
+                      aria-label="Documento in anteprima"
+                      disabled={disabled}
+                      value={doc.id}
+                      onChange={e => {
+                        setDocId(e.target.value);
+                        setUnitIndex(0);
+                      }}
+                    >
+                      {job.documents?.map(d => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Elemento estratto
+                    <select
+                      aria-label="Elemento estratto"
+                      value={unitIndex}
+                      onChange={e => setUnitIndex(Number(e.target.value))}
+                    >
+                      {doc.units.map((u, i) => (
+                        <option key={i} value={i}>
+                          {i + 1} · pag. {u.page ?? '—'} · {u.section ?? 'Testo'} ·{' '}
+                          {u.metadata?.evidence_type ?? 'estratto'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {unit?.metadata.image_artifact && (
+                  <img
+                    src={`/api/assets/${unit.metadata.image_artifact}`}
+                    alt="Regione originale della pagina"
+                  />
+                )}
+                <pre>
+                  {unit
+                    ? Array.from(doc.text).slice(unit.start, unit.end).join('')
+                    : doc.text.slice(0, 20000)}
+                </pre>
+                {doc.parse_report?.warnings?.map((w, i) => (
+                  <p className="setup-error" key={i}>
+                    {w}
+                  </p>
+                ))}
+                <details>
+                  <summary>Copertura e provenienza del parsing</summary>
+                  <pre>
+                    {JSON.stringify(
+                      {
+                        ...doc.parse_report,
+                        elemento: unit?.metadata,
+                        chiamate: job.pipeline,
+                        storico_parsing: job.parsing_runs,
+                      },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </details>
+              </div>
+            )}
+            {job.pipeline && (
+              <p>
+                {job.pipeline.requests_attempted} richieste API · costo riportato:{' '}
+                {job.pipeline.cost_reported_usd == null
+                  ? 'non disponibile'
+                  : `${job.pipeline.cost_reported_usd.toFixed(8)} USD`}
+              </p>
+            )}
+            {doc && (
+              <div className="setup-index">
+                <span className="eyebrow">03 / CREA L’INDICE</span>
+                <div className="setup-grid">
+                  {selectField(
+                    chunks,
+                    setChunk,
+                    'strategy',
+                    'Chunking dei documenti caricati',
+                    strategies,
+                  )}
+                  {numberField(
+                    chunks,
+                    setChunk,
+                    'max_tokens',
+                    'Token massimi chunk caricati',
+                    8,
+                    480,
+                  )}
+                  {!['semantic', 'sentence_window'].includes(String(chunks.strategy)) &&
+                    numberField(
+                      chunks,
+                      setChunk,
+                      'overlap',
+                      'Overlap chunk caricati',
+                      0,
+                      Math.max(0, Number(chunks.max_tokens) - 1),
+                    )}
+                  {['parent_child', 'sentence_window'].includes(String(chunks.strategy)) &&
+                    numberField(
+                      chunks,
+                      setChunk,
+                      'parent_tokens',
+                      chunks.strategy === 'parent_child'
+                        ? 'Token massimi parent caricati'
+                        : 'Token massimi finestra caricati',
+                      64,
+                      4096,
+                    )}
+                  {chunks.strategy === 'sentence_window' &&
+                    numberField(
+                      chunks,
+                      setChunk,
+                      'window_sentences',
+                      'Frasi vicine dei documenti caricati',
+                      0,
+                      5,
+                    )}
+                  {chunks.strategy === 'characters' &&
+                    numberField(
+                      chunks,
+                      setChunk,
+                      'character_size',
+                      'Caratteri per chunk caricati',
+                      32,
+                      16000,
+                    )}
+                  {chunks.strategy === 'semantic' && (
+                    <>
+                      {numberField(
+                        chunks,
+                        setChunk,
+                        'semantic_threshold',
+                        'Soglia semantica documenti caricati',
+                        0,
+                        2,
+                        0.01,
+                      )}
+                      {numberField(
+                        chunks,
+                        setChunk,
+                        'semantic_min_tokens',
+                        'Token minimi semantici caricati',
+                        8,
+                        Number(chunks.max_tokens),
+                      )}
+                      {numberField(
+                        chunks,
+                        setChunk,
+                        'semantic_buffer',
+                        'Gruppi vicini per embedding caricati',
+                        0,
+                        2,
+                      )}
+                      <label>
+                        Massimo chiamate chunking semantico
+                        <input
+                          aria-label="Massimo chiamate chunking semantico"
+                          disabled={disabled}
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={chunkCalls}
+                          onChange={e => setChunkCalls(Number(e.target.value))}
+                        />
+                      </label>
+                      <label>
+                        Budget token chunking semantico
+                        <input
+                          aria-label="Budget token chunking semantico"
+                          disabled={disabled}
+                          type="number"
+                          min={1000}
+                          max={5000000}
+                          value={chunkTokens}
+                          onChange={e => setChunkTokens(Number(e.target.value))}
+                        />
+                      </label>
+                    </>
+                  )}
+                  <label>
+                    Destinazione documenti
+                    <select
+                      aria-label="Destinazione documenti"
+                      disabled={disabled}
+                      value={collection}
+                      onChange={e => setCollection(e.target.value)}
+                    >
+                      <option value="replace">
+                        Nuova raccolta · conserva gli indici precedenti
+                      </option>
+                      <option value="append">
+                        Aggiungi all’indice attivo · sostituisci file omonimi
+                      </option>
+                    </select>
+                  </label>
+                </div>
+                {dirtyParse && (
+                  <p className="setup-error">
+                    Le impostazioni del parser sono cambiate: esegui nuovamente il parsing prima di
+                    indicizzare.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={
+                    disabled || dirtyParse || !['parsed', 'indexed'].includes(job.status)
+                  }
+                  onClick={runImportIndexJob}
+                >
+                  {busy === 'Indicizzazione' ? (
+                    <LoaderCircle size={15} className="spin" />
+                  ) : (
+                    <Database size={15} />
+                  )}
+                  Crea e attiva indice
+                  {chunks.strategy === 'semantic' ? ' · embedding OpenRouter' : ' · locale'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {chunkingIndex && (
+        <section className="documents-chunking-section">
+          {chunkingTarget && (
+            <div className="panel setup-plan" style={{ marginBottom: '16px', marginTop: 0 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <strong>
+                    Modifica chunking per il nodo Flowgraph «{chunkingTarget.nodeId}»
+                  </strong>
+                  <p style={{ marginTop: '4px' }}>
+                    La nuova versione verrà collegata soltanto a questo nodo indice.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={onClearChunkingTarget}
+                  >
+                    Passa all’indice attivo
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={onReturnToFlowgraph}
+                  >
+                    <ArrowLeft size={14} />
+                    Torna al Flowgraph
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <ChunkingPanel
+            activateResult={!chunkingTarget}
+            onApplied={chunkingTarget ? onAppliedNodeChunking : undefined}
+            initialConfig={chunkDraft ?? undefined}
+            onConfigChange={onChunkDraftChange}
+            index={chunkingIndex}
+            locked={disabled}
+            configured={status?.llm_configured ?? false}
+            onBusy={onBusy}
+            onChange={onChanged}
+          />
+        </section>
+      )}
+    </div>
+  );
+}

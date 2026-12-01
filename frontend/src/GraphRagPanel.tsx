@@ -11,6 +11,7 @@ import { CommaList } from './KnowledgeInputs';
 import { KnowledgeFields } from './KnowledgeFields';
 import { arranged, type Graph } from './graphTypes';
 import { api } from './api';
+import { assertJobCompleted, cancelJob, formatJobProgress, pollJob, startAndPollJob, withBackgroundQuery, type AsyncJob } from './jobs';
 import { knowledgeMethodLabel, type KnowledgeCatalog, type KnowledgeConfig, type KnowledgeEdge, type KnowledgeEvidence, type KnowledgeJob, type KnowledgeNode, type KnowledgePlan, type KnowledgeSummary, type KnowledgeVectorPlan, type KnowledgeVersion, type KnowledgeView } from './knowledgeTypes';
 import type { Run, Status } from './types';
 import './knowledge.css';
@@ -50,6 +51,7 @@ export function GraphRagPanel({ status, locked, lastRun, conversation, onBusy, o
   const [maxTokens, setMaxTokens] = useState(200000);
   const [maxSeconds, setMaxSeconds] = useState(300);
   const [vectorPlan, setVectorPlan] = useState<KnowledgeVectorPlan | null>(null);
+  const [vectorJob, setVectorJob] = useState<AsyncJob | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -137,10 +139,27 @@ export function GraphRagPanel({ status, locked, lastRun, conversation, onBusy, o
       const pending = jobId ? await api<KnowledgeJob>(`/api/knowledge/jobs/${jobId}`) : await api<KnowledgeJob>('/api/knowledge/jobs', JSON.parse(body));
       setJob(pending); userStorage.setItem(jobKey, pending.job_id);
       try {
-        const result = await api<{ graph: KnowledgeSummary | null; job: KnowledgeJob }>(`/api/knowledge/jobs/${pending.job_id}/run`, {});
+        type BuildResult = { graph: KnowledgeSummary | null; job: KnowledgeJob };
+        const started = await api.post<AsyncJob<BuildResult>>(withBackgroundQuery(`/api/knowledge/jobs/${pending.job_id}/run`), {});
+        const terminal = await pollJob(started, {
+          intervalMs: 700,
+          onUpdate: () => {
+            api<KnowledgeJob>(`/api/knowledge/jobs/${pending.job_id}`).then(setJob).catch(() => {});
+          },
+        });
+        const latest = await api<KnowledgeJob>(`/api/knowledge/jobs/${pending.job_id}`);
+        setJob(latest);
+        if (terminal.status === 'cancelled') {
+          setMessage('Costruzione del grafo annullata.');
+          return;
+        }
+        const result = assertJobCompleted(terminal, 'Costruzione del grafo non completata.');
         setJob(result.job);
         if (result.graph) { await refresh(result.graph.id); setMessage('Grafo creato e attivato. Le versioni precedenti restano disponibili.'); }
-      } finally { setJob(await api<KnowledgeJob>(`/api/knowledge/jobs/${pending.job_id}`)); setPlanRevision(v => v + 1); }
+      } finally {
+        setJob(await api<KnowledgeJob>(`/api/knowledge/jobs/${pending.job_id}`));
+        setPlanRevision(v => v + 1);
+      }
     });
   }
   async function selectNode(id: string) {
@@ -148,7 +167,28 @@ export function GraphRagPanel({ status, locked, lastRun, conversation, onBusy, o
   }
   const vectorBody = { max_api_calls: maxCalls, max_estimated_tokens: maxTokens, max_seconds: maxSeconds };
   async function inspectVectors() { await work(async () => setVectorPlan(await api<KnowledgeVectorPlan>(`/api/knowledge/${graphId}/vectors/plan`, vectorBody))); }
-  async function prepareVectors() { await work(async () => { const result = await api<{ dimensions: number; ledger: { requests_attempted: number; cost_reported_usd: number | null } }>(`/api/knowledge/${graphId}/vectors`, vectorBody); await reloadView(); setVectorPlan(await api<KnowledgeVectorPlan>(`/api/knowledge/${graphId}/vectors/plan`, vectorBody)); setMessage(`Embedding del grafo pronti · ${result.dimensions} dimensioni · ${result.ledger.requests_attempted} chiamate · ${cost(result.ledger.cost_reported_usd)} USD riportati.`); }); }
+  async function prepareVectors() {
+    await work(async () => {
+      type VectorResult = { dimensions: number; ledger: { requests_attempted: number; cost_reported_usd: number | null } };
+      try {
+        const terminal = await startAndPollJob<VectorResult>(
+          `/api/knowledge/${graphId}/vectors`,
+          vectorBody,
+          { onUpdate: setVectorJob },
+        );
+        if (terminal.status === 'cancelled') {
+          setMessage('Preparazione embedding del grafo annullata.');
+          return;
+        }
+        const result = assertJobCompleted(terminal, 'Preparazione vettori non completata.');
+        await reloadView();
+        setVectorPlan(await api<KnowledgeVectorPlan>(`/api/knowledge/${graphId}/vectors/plan`, vectorBody));
+        setMessage(`Embedding del grafo pronti · ${result.dimensions} dimensioni · ${result.ledger.requests_attempted} chiamate · ${cost(result.ledger.cost_reported_usd)} USD riportati.`);
+      } finally {
+        setVectorJob(null);
+      }
+    });
+  }
   async function queryGraph(): Promise<Graph> {
     const graph = await api<Graph>(`/api/graphs/template/${agentEnabled ? 'agent_graphrag' : 'graphrag'}?rewrite=${Boolean(rewriteEnabled && conversation)}`);
     return arranged({ ...graph, nodes: graph.nodes.map(n => ({ ...n, parameters: n.type === 'graph_retrieve' ? { ...query, knowledge_graph_id: graphId } : n.type === 'rewrite' ? rewriteConfig : n.type === 'graph_agent' ? agentConfig : n.type === 'context' ? { context_tokens: contextTokens } : n.parameters })) });
@@ -186,7 +226,7 @@ export function GraphRagPanel({ status, locked, lastRun, conversation, onBusy, o
       <div className="knowledge-budget"><label>Massimo chiamate API<input aria-label="Budget chiamate costruzione" type="number" min={1} max={500} disabled={disabled} value={maxCalls} onChange={e => setMaxCalls(Number(e.target.value))}/></label><label>Budget token stimati<input aria-label="Budget token costruzione" type="number" min={1000} max={5000000} step={1000} disabled={disabled} value={maxTokens} onChange={e => setMaxTokens(Number(e.target.value))}/></label><label>Tempo massimo (secondi)<input aria-label="Tempo massimo costruzione" type="number" min={30} max={900} disabled={disabled} value={maxSeconds} onChange={e => setMaxSeconds(Number(e.target.value))}/></label><button className="primary-button" disabled={!!buildBlockedReason} aria-describedby="knowledge-build-status" title={buildBlockedReason || 'Crea il grafo con il piano mostrato'} onClick={() => executeBuild()}>{working ? <LoaderCircle className="spin" size={15}/> : <Network size={15}/>}Crea grafo</button></div>
       <p id="knowledge-build-status" role="status" className="knowledge-build-status">{buildBlockedReason || 'Pronto: puoi creare il grafo con le impostazioni e il budget mostrati.'}</p>{(!catalog || !!planError) && <button type="button" className="secondary-button" disabled={disabled} onClick={retryPlan}>Ricalcola piano</button>}
       <div className={`knowledge-plan ${activePlan && !activePlan.within_budget ? 'over-budget' : ''}`} role="status">{aliasesError || planError || (activePlan ? `${activePlan.selected_chunks}/${activePlan.available_chunks} chunk · ${activePlan.documents} documenti · ${activePlan.cached_extractions} estrazioni in cache · fino a ${activePlan.max_api_calls_estimate} chiamate · ${activePlan.token_upper_bound_estimate.toLocaleString('it-IT')} token stimati${activePlan.within_budget ? '' : ' · Aumenta il budget o riduci il perimetro'}` : 'Calcolo del piano…')}<small>{activePlan?.note} Modificare le impostazioni non avvia chiamate AI.</small></div>
-      {job && <div className="knowledge-progress" role="status"><strong>{job.status} · {job.phase}</strong><progress value={job.processed_chunks} max={job.plan?.selected_chunks || 1}/><span>{job.processed_chunks}/{job.plan?.selected_chunks} chunk · {job.ledger?.requests_attempted ?? 0} richieste · costo riportato {cost(job.ledger?.cost_reported_usd)} USD · {job.rejected_rows ?? 0} righe scartate</span>{job.error && <p>{job.error}</p>}{job.status === 'running' && <button className="secondary-button" onClick={() => api(`/api/knowledge/jobs/${job.job_id}/cancel`, {}).then(() => setMessage('Interruzione richiesta. La chiamata corrente viene completata e contabilizzata.')).catch(e => setError(e.message))}><Square size={13}/>Interrompi dopo la chiamata corrente</button>}{job.status === 'pending' && <button className="secondary-button" disabled={disabled} onClick={() => executeBuild(job.job_id)}>Avvia preparazione in attesa</button>}</div>}
+      {job && <div className="knowledge-progress" role="status"><strong>{job.status} · {job.phase}</strong><progress value={job.processed_chunks} max={job.plan?.selected_chunks || 1}/><span>{job.processed_chunks}/{job.plan?.selected_chunks} chunk · {job.ledger?.requests_attempted ?? 0} richieste · costo riportato {cost(job.ledger?.cost_reported_usd)} USD · {job.rejected_rows ?? 0} righe scartate</span>{job.error && <p>{job.error}</p>}{job.status === 'running' && <button type="button" className="secondary-button" onClick={() => cancelJob(job.job_id).then(() => setMessage('Interruzione richiesta. La chiamata corrente viene completata e contabilizzata.')).catch(e => setError(e.message))}><Square size={13}/>Interrompi dopo la chiamata corrente</button>}{job.status === 'pending' && <button className="secondary-button" disabled={disabled} onClick={() => executeBuild(job.job_id)}>Avvia preparazione in attesa</button>}</div>}
     </section>
 
     <section className="panel knowledge-explorer"><div className="knowledge-heading"><div><span className="eyebrow">02 / ESPLORA</span><h2>Una mappa con le sue fonti.</h2></div><div className="knowledge-version-actions"><select aria-label="Versione GraphRAG" disabled={disabled} value={graphId} onChange={e => setGraphId(e.target.value)}><option value="">Seleziona un grafo…</option>{versions.map(v => <option key={v.id} value={v.id}>{knowledgeMethodLabel(v.method)} · {v.nodes} nodi · {v.id.slice(0, 8)}{v.id === activeId ? ' · attivo' : ''}</option>)}</select>{view && <><button className="secondary-button" disabled={disabled || graphId === activeId} onClick={() => work(async () => { await api(`/api/knowledge/${graphId}/activate`, {}); setActiveId(graphId); })}>{graphId === activeId ? <Check size={14}/> : <Play size={14}/>}Attiva</button><button className="secondary-button" disabled={disabled} onClick={() => { setConfig(view.summary.config); setAliasesText(JSON.stringify(view.summary.config.aliases ?? {}, null, 2)); setAliasesError(''); }}>Riprendi impostazioni</button><a className="studio-icon-button" aria-label="Esporta grafo di conoscenza" title="Esporta JSON completo" href={`/api/knowledge/${graphId}/export`}><ArrowDownToLine size={17}/></a></>}</div></div>
@@ -196,7 +236,7 @@ export function GraphRagPanel({ status, locked, lastRun, conversation, onBusy, o
         <div className="knowledge-view-grid"><KnowledgeCanvas view={view} trace={trace} selected={selection?.id ?? null} onNode={n => { setSelection(n); }} onEdge={setSelection}/><aside className="knowledge-inspector"><span className="eyebrow">ISPEZIONA UNA FONTE</span>{selectedNode ? <><h3>{selectedNode.label}</h3><span className="tag">{selectedNode.entity_type || selectedNode.kind}</span><p>{selectedNode.description || `${selectedNode.mentions} menzioni in ${selectedNode.chunk_ids.length} chunk.`}</p>{selectedNode.aliases.length > 0 && <p>Alias: {selectedNode.aliases.join(', ')}</p>}<div className="knowledge-path-buttons"><button className="secondary-button" onClick={() => setQuery(q => ({ ...q, search_mode: 'paths', path_source: selectedNode.id }))}>Origine percorso</button><button className="secondary-button" onClick={() => setQuery(q => ({ ...q, search_mode: 'paths', path_target: selectedNode.id }))}>Destinazione</button></div>{sources(selectedNode.evidence)}</> : selectedEdge ? <><h3>{selectedEdge.kind}</h3><p>{label(selectedEdge.source)} {selectedEdge.directed ? '→' : '↔'} {label(selectedEdge.target)}</p><p>Peso {selectedEdge.weight.toFixed(2)} · confidenza {selectedEdge.confidence.toFixed(2)}</p><small>La confidenza non è una probabilità calibrata.</small>{sources(selectedEdge.evidence)}</> : <><Network size={28}/><h3>Seleziona un nodo o un arco</h3><p>Leggi le citazioni letterali che sostengono il collegamento e apri il documento originale.</p><small>Colori: comunità al livello 0.<br/>Verde: nodi di ingresso.<br/>Arancione: archi attraversati.</small></>}</aside></div>
         {view.display_truncated && <p className="knowledge-view-note">Vista limitata ai {view.nodes.length} nodi più collegati e a {view.edges.length} archi. Ricerca e traversata usano l’intero grafo; l’esportazione include tutti i dati.</p>}
         <details className="knowledge-advanced"><summary>Comunità, gerarchia e sintesi ({view.communities.length})</summary><div className="knowledge-community-grid">{view.communities.map(c => <article key={c.id}><span className="tag">Livello {c.level} · {c.node_ids.length} nodi · {c.summary_kind === 'llm' ? 'Sintesi LLM' : c.summary_kind === 'none' ? 'Etichette' : 'Sintesi estrattiva'}</span><h3>{c.label}</h3><p>{c.summary || 'Nessuna sintesi richiesta.'}</p>{c.parent_id && <small>Gruppo superiore {c.parent_id.slice(0, 8)}</small>}<small>{c.chunk_ids.length} chunk fonte · sintesi usata per orientare la ricerca</small></article>)}</div></details>
-        <div className="knowledge-vectors"><div><strong>{view.summary.vector_ready ? 'Embedding del grafo pronti' : 'Ricerca semantica di entità e comunità'}</strong><p>Indice separato dagli embedding dei chunk. Le modalità lessicali funzionano subito.</p>{vectorPlan && <small>{vectorPlan.items} testi · {vectorPlan.cached_texts} in cache · fino a {vectorPlan.calls} chiamate · stima massima {cost(vectorPlan.cost_upper_bound_estimate_usd)} USD</small>}</div><button className="secondary-button" disabled={disabled} onClick={inspectVectors}>Calcola piano embedding</button>{vectorPlan && !view.summary.vector_ready && <button className="primary-button" disabled={disabled || !vectorPlan.within_budget || !status.llm_configured} onClick={prepareVectors}>Prepara embedding grafo</button>}</div>
+        <div className="knowledge-vectors"><div><strong>{view.summary.vector_ready ? 'Embedding del grafo pronti' : 'Ricerca semantica di entità e comunità'}</strong><p>Indice separato dagli embedding dei chunk. Le modalità lessicali funzionano subito.</p>{vectorPlan && <small>{vectorPlan.items} testi · {vectorPlan.cached_texts} in cache · fino a {vectorPlan.calls} chiamate · stima massima {cost(vectorPlan.cost_upper_bound_estimate_usd)} USD</small>}{vectorJob?.status === 'running' && <small>Embedding in corso: {formatJobProgress(vectorJob)}</small>}</div><button type="button" className="secondary-button" disabled={disabled} onClick={inspectVectors}>Calcola piano embedding</button>{vectorJob?.status === 'running' ? <button type="button" className="secondary-button" onClick={() => cancelJob(vectorJob.job_id).catch(e => setError(e.message))}><Square size={13}/>Annulla embedding</button> : vectorPlan && !view.summary.vector_ready && <button type="button" className="primary-button" disabled={disabled || !vectorPlan.within_budget || !status.llm_configured} onClick={prepareVectors}>Prepara embedding grafo</button>}</div>
       </>}
     </section>
     {view && <form className="panel knowledge-search" onSubmit={execute}><div className="knowledge-heading"><div><span className="eyebrow">03 / CERCA E ATTRAVERSA</span><h2>Segui le relazioni.</h2><p>Le risposte ricevono i chunk originali recuperati dal grafo, con le citazioni già usate dal RAG.</p></div><button type="button" className="secondary-button" disabled={disabled} onClick={useCanvas}><GitBranch size={15}/>Usa nel canvas</button></div><div className="rewrite-toggle"><label className="studio-checkbox"><input type="checkbox" aria-label="Rewrite conversazionale GraphRAG" disabled={disabled} checked={rewriteEnabled} onChange={e => setRewriteEnabled(e.target.checked)}/>Rewrite con memoria della chat</label><small>{conversation ? conversation.title : 'Seleziona o crea una chat per attivarlo'}</small></div>{rewriteEnabled && conversation && <details className="knowledge-advanced"><summary>Impostazioni Rewrite</summary><RewriteFields value={rewriteConfig} onChange={(key, value) => setRewriteConfig(c => ({ ...c, [key]: value }))} disabled={disabled} model={status.model}/></details>}<div className="agent-toggle"><label className="studio-checkbox"><input type="checkbox" aria-label="Agent Graph automatico" disabled={disabled} checked={agentEnabled} onChange={e => setAgentEnabled(e.target.checked)}/>Agent Graph · scegli la ricerca per ogni domanda</label><small>1 decisione OpenRouter aggiuntiva. La configurazione manuale resta disponibile.</small></div>{agentEnabled && <GraphAgentFields value={agentConfig} onChange={(key, value) => setAgentConfig(c => ({ ...c, [key]: value }))} disabled={disabled} model={status.model}/>}<details className="agent-manual" open={!agentEnabled}><summary>{agentEnabled ? 'Configurazione manuale, filtri e fallback' : 'Impostazioni di ricerca'}</summary><KnowledgeFields key={graphId} value={query} onChange={changeQuery} indexId={index.id} documentNames={index.names} disabled={disabled}/></details><label className="knowledge-question">Domanda GraphRAG<textarea aria-label="Domanda GraphRAG" disabled={disabled} value={question} maxLength={4000} onChange={e => setQuestion(e.target.value)}/></label><div className="knowledge-budget"><label className="studio-checkbox"><input type="checkbox" aria-label="Genera risposta GraphRAG" disabled={disabled} checked={generate} onChange={e => setGenerate(e.target.checked)}/>Genera risposta con OpenRouter</label><label>Budget contesto GraphRAG<input type="number" aria-label="Budget contesto GraphRAG" min={128} max={8000} step={1} value={contextTokens} disabled={disabled} onChange={e => setContextTokens(Number(e.target.value))}/></label><button type="submit" className="primary-button" disabled={disabled || !question.trim() || (generate && !status.llm_configured)}>{working ? <LoaderCircle size={15} className="spin"/> : <Play size={15}/>}Esegui GraphRAG</button></div><p className="knowledge-view-note">Fino a 12 chiamate e 100.000 token stimati per query. Per multi-query, HyDE, MMR, reranking e budget personalizzati usa il canvas.</p>

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronRight, Clock3, Layers3, LoaderCircle, Scissors, Sparkles } from 'lucide-react';
+import { Check, ChevronRight, Clock3, Layers3, LoaderCircle, Scissors, Sparkles, Square } from 'lucide-react';
 import './chunking.css';
 import { api as request } from './api';
 import { ChunkPreview, type PreviewChunk, type PreviewParent } from './ChunkPreview';
+import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
 
 export type ChunkConfig = {
   strategy: string; max_tokens: number; overlap: number; tokenizer_revision: string;
@@ -31,6 +32,7 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
   const [maxCalls, setMaxCalls] = useState(50);
   const [maxTokens, setMaxTokens] = useState(500000);
   const [action, setAction] = useState('');
+  const [activeJob, setActiveJob] = useState<AsyncJob | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [planRevision, setPlanRevision] = useState(0);
@@ -76,12 +78,26 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
         if (mounted.current && currentBody.current === requestedBody) { setPreviewResult({ requestKey: requestedBody, value }); setSelected(0); }
       }
       else {
-        const result = await request<{ index_id: string; documents: number; chunks: number; calls: number; cost_reported_usd: number | null }>('/api/chunking/apply', JSON.parse(requestedBody));
+        type ApplyResult = { index_id: string; documents: number; chunks: number; calls: number; cost_reported_usd: number | null };
+        const terminal = await startAndPollJob<ApplyResult>(
+          '/api/chunking/apply',
+          JSON.parse(requestedBody),
+          {
+            onUpdate: job => {
+              if (mounted.current) setActiveJob(job);
+            },
+          },
+        );
+        if (terminal.status === 'cancelled') {
+          if (mounted.current) setMessage('Creazione versione chunking annullata.');
+          return;
+        }
+        const result = assertJobCompleted(terminal, 'Creazione versione non completata.');
         if (onApplied) await onApplied(result); else await onChange();
         if (mounted.current) setMessage(`${activateResult ? 'Indice attivo' : 'Versione per questo nodo'} ${result.index_id.slice(0, 8)}: ${result.documents} documenti, ${result.chunks} chunk. ${activateResult ? 'Le prossime ricerche usano questa versione.' : 'Questo nodo usa la nuova versione; gli altri mantengono la loro configurazione.'} ${result.calls} chiamate per il chunking, costo riportato ${usd(result.cost_reported_usd)}. Gli embedding di ricerca si preparano separatamente.`);
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'Operazione non completata'); }
-    finally { setAction(''); onBusy(false); }
+    finally { setAction(''); setActiveJob(null); onBusy(false); }
   }
   async function refreshState() {
     setAction('refresh'); setError('');
@@ -114,6 +130,12 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
       <div className="chunk-fields"><label className="chunk-document">Documento per anteprima<select aria-label="Documento anteprima" disabled={disabled} value={documentName} onChange={e => setDocumentName(e.target.value)}>{index.names.map(name => <option key={name} value={name}>{name.replace(/^documents\//, '')}</option>)}</select></label>{semantic && <><label>Massimo chiamate<input aria-label="Budget chiamate chunking" disabled={disabled} type="number" min="1" max="100" value={maxCalls} onChange={e => setMaxCalls(Number(e.target.value))}/></label><label>Massimo token stimati<input aria-label="Budget token chunking" disabled={disabled} type="number" min="1" max="2000000" value={maxTokens} onChange={e => setMaxTokens(Number(e.target.value))}/></label></>}</div>
       {semantic && <div className="chunk-cost"><Sparkles size={18}/><div><strong>Embedding {plans?.corpus.model ?? 'configurati'} via OpenRouter</strong><p>{plans ? `Anteprima: fino a ${plans.preview.calls} chiamate · stima ${usd(plans.preview.cost_upper_bound_estimate_usd)}. Intero corpus: fino a ${plans.corpus.calls} chiamate · stima ${usd(plans.corpus.cost_upper_bound_estimate_usd)} · ${plans.corpus.cached_units}/${plans.corpus.units} unità in cache.` : 'Calcolo del piano, senza chiamate a pagamento…'}</p><small>Stima conservativa su byte UTF-8 e tariffa salvata. I costi effettivi sono registrati da OpenRouter. Gli embedding per la ricerca si preparano separatamente.</small></div></div>}
       {error && <div className="chunk-error" role="alert"><p>{error}</p><button className="secondary-button" disabled={disabled} onClick={refreshState}>Aggiorna stato</button></div>}{message && <p role="status" className="chunk-success"><Check size={16}/>{message}</p>}
+      {activeJob?.status === 'running' && (
+        <div className="job-progress-bar" role="status">
+          <span><LoaderCircle className="spin" size={14}/> Chunking in corso: {formatJobProgress(activeJob)}</span>
+          <button type="button" className="secondary-button" onClick={() => cancelJob(activeJob.job_id).catch(e => setError(e instanceof Error ? e.message : 'Errore annullamento'))}><Square size={13}/>Annulla</button>
+        </div>
+      )}
       {plans && (!plans.corpus.within_budget || !plans.preview.within_budget) && <p className="chunk-error">Il piano supera il budget scelto: riduci buffer/unità oppure modifica esplicitamente il limite di chiamate o token.</p>}
       <div className="chunk-action-row"><button className="secondary-button" disabled={disabled || !plans?.preview.within_budget || !documentName || (semantic && !configured)} onClick={() => execute('preview')}>{action === 'preview' ? <LoaderCircle className="spin" size={15}/> : <Scissors size={15}/>} {action === 'preview' ? 'Calcolo anteprima…' : semantic ? 'Anteprima · usa OpenRouter' : 'Genera anteprima'}</button><button className="primary-button" disabled={disabled || !plans?.corpus.within_budget || (semantic && !configured)} onClick={() => execute('apply')}>{action === 'apply' ? <LoaderCircle className="spin" size={15}/> : <ChevronRight size={15}/>} {action === 'apply' ? 'Creazione versione…' : semantic ? 'Crea versione · usa OpenRouter' : activateResult ? 'Crea e attiva versione' : 'Crea versione per questo nodo'}</button></div>
     </section>
