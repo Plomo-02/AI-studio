@@ -33,8 +33,8 @@ const fmtCost = (value: number | null | undefined) => value == null ? 'non ripor
 const edgeId = (e: GraphEdge) => `${e.source}.${e.source_port}-${e.target}.${e.target_port}`;
 type ArtifactView = { input: unknown; output: unknown; event: { error?: string }; calls: unknown[] };
 
-export function GraphStudio({ status, examples, locked, lastRun, conversation, onBusy, onRun, onOpenResult, onChunking, onPrepareDense, onKnowledge, loadRevision = 0, onDocuments, indexUpdate, experimentRevision = 0, incomingGraph = null, onGraphChange }: {
-  incomingGraph?: { graph: Graph; name: string; revision: number } | null; onGraphChange?: (graph: Graph) => void; experimentRevision?: number; loadRevision?: number; onDocuments: () => void; indexUpdate?: { nodeId: string; indexId: string; revision: number } | null;
+export function GraphStudio({ active = true, status, examples, locked, lastRun, conversation, onBusy, onRun, onOpenResult, onChunking, onPrepareDense, onKnowledge, loadRevision = 0, onDocuments, indexUpdate, experimentRevision = 0, incomingGraph = null, onGraphChange }: {
+  active?: boolean; incomingGraph?: { graph: Graph; name: string; revision: number } | null; onGraphChange?: (graph: Graph) => void; experimentRevision?: number; loadRevision?: number; onDocuments: () => void; indexUpdate?: { nodeId: string; indexId: string; revision: number } | null;
   conversation: Conversation | null; status: Status; examples: Example[]; locked: boolean; lastRun: Run | null; onBusy: (busy: boolean) => void;
   onRun: (run: Run) => Promise<void>; onOpenResult: () => void; onChunking: (nodeId: string, index: StudioIndex) => void; onPrepareDense: () => void; onKnowledge: () => void;
 }) {
@@ -112,11 +112,11 @@ export function GraphStudio({ status, examples, locked, lastRun, conversation, o
     setInspectorOpen(true);
   };
   useEffect(() => {
-    if (!inspectorOpen) return;
+    if (!active || !inspectorOpen) return;
     const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setInspectorOpen(false); setSelectedEdge(null); } };
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
-  }, [inspectorOpen]);
+  }, [active, inspectorOpen]);
   const renderedNodes: StudioFlowNode[] = nodes.map(n => {
     const event = matchingRun?.trace.find(e => e.node_id === n.id);
     const liveNode = running ? liveEvents.filter(e => e.node_id === n.id && ['node_started', 'node_finished'].includes(e.kind)).at(-1) : undefined;
@@ -149,13 +149,14 @@ export function GraphStudio({ status, examples, locked, lastRun, conversation, o
   }
   function remove(id: string) { if (!disabled) { load(removeNode(graph, id), definitions, true); setInspectorOpen(false); } }
   useEffect(() => {
+    if (!active) return;
     const removeSelection = (event: KeyboardEvent) => {
       if (!['Delete', 'Backspace'].includes(event.key) || disabled || (event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]')) return;
       if (selectedEdge) { event.preventDefault(); remember(); setEdges(previous => previous.filter(e => e.id !== selectedEdge)); setSelectedEdge(null); }
       else if (selectedId) { event.preventDefault(); remove(selectedId); }
     };
     window.addEventListener('keydown', removeSelection); return () => window.removeEventListener('keydown', removeSelection);
-  }, [selectedEdge, selectedId, disabled, graph]);
+  }, [active, selectedEdge, selectedId, disabled, graph]);
 
   function remember() { undo.current = [...undo.current.slice(-29), graphRef.current]; setUndoCount(undo.current.length); }
   const load = useCallback((value: Graph, catalog: NodeDefinition[], rememberCurrent = false) => {

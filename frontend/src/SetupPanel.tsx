@@ -1,57 +1,681 @@
 import { useEffect, useState } from 'react';
-import { Check, FileUp, LoaderCircle, LogOut, Save } from 'lucide-react';
+import { Bot, Check, LogOut, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { api } from './api';
 import type { Account } from './AccountGate';
-import { ParsingFields } from './ParsingFields';
-import { ParsingDefaultsPanel, type ParsingDefaults } from './ParsingDefaultsPanel';
+import { MCPConnections } from './MCPConnections';
 
 type Config = Record<string, unknown>;
-type Model = { recommended_dimensions?: number; id: string; kind: string; input_modalities: string[]; context_length: number | null };
-type Unit = { start: number; end: number; page: number | null; section: string | null; metadata: Record<string, string> };
-type Doc = { id: string; name: string; text: string; units: Unit[]; parse_report: { complete?: boolean; warnings?: string[]; pages?: unknown[] } };
-type Job = { id: string; status: string; error?: string; index_id?: string; files: { name: string; bytes: number }[]; documents?: Doc[]; parsing_runs?: unknown[]; pipeline?: { requests_attempted: number; cost_reported_usd: number | null } };
-type Plan = { estimated_tokens: number; max_api_calls: number; within_budget: boolean; files: { name: string; pages: number; tables: number; images: number; warnings: string[] }[] };
+type Model = {
+  recommended_dimensions?: number;
+  id: string;
+  kind: string;
+  input_modalities: string[];
+  context_length: number | null;
+};
+type DecisionConnection = { id: string; name: string; provider: string; url?: string };
 
-const parseDefaults: Config = { mode: 'layout', table_detection: 'auto', markdown_tables: true, table_strategy: 'header_rows', header_policy: 'first_rows', header_rows: 1, explicit_headers: [], rows_per_block: 1, fill_merged_cells: false, image_strategy: 'description', image_source: 'auto', image_context_chars: 1000, min_image_area: .01, ocr: 'auto', min_text_chars: 32, model: null, output_adapter: 'json', pdf_engine: 'native', max_output_tokens: 4096, max_pages: 50, dpi: 144, max_image_side: 1600, on_error: 'stop', cache_revision: 'pdf-elements-v1' };
-const chunkDefaults: Config = { strategy: 'tokens', max_tokens: 384, overlap: 48, parent_tokens: 1536, window_sentences: 1, character_size: 1200, semantic_threshold: .25, semantic_min_tokens: 64, semantic_buffer: 0 };
-const strategies = { tokens: 'Token', characters: 'Caratteri', sentences: 'Frasi', paragraphs: 'Paragrafi', recursive: 'Ricorsivo', structure: 'Structure-aware', code: 'Code-aware', semantic: 'Semantico · OpenRouter', parent_child: 'Parent–child', sentence_window: 'Sentence window' };
+export function SetupPanel({
+  account,
+  onChanged,
+  locked,
+  onBusy,
+  onLogout,
+  advisorBetaEnabled,
+  onToggleAdvisorBeta,
+}: {
+  account: Account | null;
+  onChanged: () => Promise<void>;
+  locked: boolean;
+  onBusy: (v: boolean) => void;
+  onLogout: () => void;
+  advisorBetaEnabled: boolean;
+  onToggleAdvisorBeta: (enabled: boolean) => void;
+}) {
+  const [user, setUser] = useState(account);
+  const [config, setConfig] = useState<Config>(account?.settings ?? {});
+  const [secret, setSecret] = useState('');
+  const [persist, setPersist] = useState(true);
+  const [keyAction, setKeyAction] = useState('keep');
+  const [models, setModels] = useState<Model[]>([]);
+  const [catalogStatus, setCatalogStatus] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState('');
 
-export function SetupPanel({ initialImportId, account, onChanged, locked, onBusy, onLogout }: { initialImportId?: string | null; account: Account | null; onChanged: () => Promise<void>; locked: boolean; onBusy: (v: boolean) => void; onLogout: () => void }) {
-  const [user, setUser] = useState(account), [config, setConfig] = useState<Config>(account?.settings ?? {}), [secret, setSecret] = useState(''), [persist, setPersist] = useState(true), [keyAction, setKeyAction] = useState('keep');
-  const [models, setModels] = useState<Model[]>([]), [catalogStatus, setCatalogStatus] = useState(''), [error, setError] = useState(''), [message, setMessage] = useState('');
-  const [jobs, setJobs] = useState<Job[]>([]), [job, setJob] = useState<Job | null>(null), [parse, setParse] = useState<Config>(parseDefaults), [chunks, setChunks] = useState<Config>(chunkDefaults), [collection, setCollection] = useState('replace');
-  const [plan, setPlan] = useState<Plan | null>(null), [maxCalls, setMaxCalls] = useState(30), [maxTokens, setMaxTokens] = useState(300000), [busy, setBusy] = useState(''), [docId, setDocId] = useState(''), [unitIndex, setUnitIndex] = useState(0), [dirtyParse, setDirtyParse] = useState(false);
+  // Centralized MCP preview state for SetupPanel management
+  const [mcpSelection, setMcpSelection] = useState<Record<string, unknown>>({});
+
+  // Centralized Jev/Laya decision connections state
+  const [decisionConnections, setDecisionConnections] = useState<DecisionConnection[]>([]);
+  const [decisionFormOpen, setDecisionFormOpen] = useState(false);
+  const [decisionProvider, setDecisionProvider] = useState<'jev' | 'laya'>('jev');
+  const [decisionName, setDecisionName] = useState('');
+  const [decisionUrl, setDecisionUrl] = useState('');
+  const [decisionToken, setDecisionToken] = useState('');
+  const [confirmDeleteDecisionId, setConfirmDeleteDecisionId] = useState<string | null>(null);
+
   const disabled = locked || !!busy;
-  const hasPdf = !!job?.files.some(f => f.name.toLowerCase().endsWith('.pdf'));
-  const hasMarkdown = !!job?.files.some(f => f.name.toLowerCase().endsWith('.md'));
-  const [chunkCalls, setChunkCalls] = useState(50), [chunkTokens, setChunkTokens] = useState(500000);
-  useEffect(() => { if (initialImportId) chooseJob(initialImportId); }, [initialImportId]);
   const embedding = (config.embedding ?? {}) as Config;
-  useEffect(() => { if (account) api<Account>('/api/account').then(next => { setUser(next); setConfig(next.settings); }).catch(e => setError(e.message)); api<Job[]>('/api/imports').then(setJobs).catch(e => setError(e.message)); }, []);
-  async function action(name: string, fn: () => Promise<void>) { setBusy(name); onBusy(true); setError(''); setMessage(''); try { await fn(); } catch (e) { setError((e as Error).message); if (job) api<Job>(`/api/imports/${job.id}`).then(setJob).catch(() => {}); } finally { setBusy(''); onBusy(false); } }
-  async function save(e: React.FormEvent) { e.preventDefault(); await action('Salvataggio', async () => { const next = await api<Account>('/api/account/settings', { settings: config, key_action: secret ? 'replace' : keyAction, api_key: secret, persist_key: persist }); setSecret(''); setKeyAction('keep'); setUser(next); setConfig(next.settings); setMessage('Configurazione personale salvata. Nessuna chiamata ai modelli.'); await onChanged(); }); }
-  function p(key: string, value: unknown) { setParse(c => ({ ...c, [key]: value })); setPlan(null); setDirtyParse(true); }
-  const select = (target: Config, change: (key: string, value: unknown) => void, key: string, label: string, choices: Record<string, string>) => <label>{label}<select aria-label={label} disabled={disabled} value={String(target[key] ?? '')} onChange={e => change(key, e.target.value)}>{Object.entries(choices).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>;
-  const n = (target: Config, change: (key: string, value: unknown) => void, key: string, label: string, min: number, max: number, step = 1) => <label>{label}<input aria-label={label} disabled={disabled} type="number" min={min} max={max} step={step} value={Number(target[key] ?? min)} onChange={e => change(key, Number(e.target.value))}/></label>;
-  function modelField(key: string, label: string, vision = false) { return <label>{label}<input aria-label={label} disabled={disabled} list={vision ? 'vision-models' : 'chat-models'} value={String(config[key] ?? '')} onChange={e => setConfig(c => ({ ...c, [key]: e.target.value }))}/></label>; }
-  async function chooseJob(id: string) { await action('Caricamento', async () => { const next = await api<Job>(`/api/imports/${id}`); setJob(next); setDocId(next.documents?.[0]?.id ?? ''); setUnitIndex(0); setPlan(null); setDirtyParse(!['parsed', 'indexed'].includes(next.status)); if ('source_index_id' in next) setCollection('append'); if ('chunking_config' in next) setChunks(next.chunking_config as Config); if ('parsing_config' in next) setParse(next.parsing_config as Config); if ('parsing_budget' in next) { const budget = next.parsing_budget as { max_calls: number; max_tokens: number }; setMaxCalls(budget.max_calls); setMaxTokens(budget.max_tokens); } }); }
-  const doc = job?.documents?.find(d => d.id === docId) ?? job?.documents?.[0], unit = doc?.units[unitIndex];
-  const setChunk = (key: string, value: unknown) => setChunks(c => { const next = { ...c, [key]: value }; if (key === 'max_tokens') { next.overlap = Math.min(Number(next.overlap), Number(value) - 1); next.parent_tokens = Math.max(Number(next.parent_tokens), Number(value)); next.semantic_min_tokens = Math.min(Number(next.semantic_min_tokens), Number(value)); } return next; });
-  return <div className="setup-page">
-    {error && <p role="alert" className="setup-error">{error}</p>}{message && <p role="status" className="setup-success"><Check size={15}/>{message}</p>}
-    <form className="panel setup-card" onSubmit={save}><div className="setup-heading"><div><span className="eyebrow">01 / ACCOUNT E OPENROUTER</span><h2>I tuoi modelli.</h2><p>{user ? `Account: ${user.username}. Dati e chiave separati dagli altri utenti.` : 'Avvia con raglab serve per abilitare gli account personali.'}</p></div>{account && <button type="button" className="secondary-button" disabled={disabled} onClick={onLogout}><LogOut size={14}/>Esci</button>}</div><fieldset disabled={disabled || !account}>
-      <div className="setup-grid"><label>Chiave API OpenRouter<input aria-label="Chiave API OpenRouter" type="password" autoComplete="new-password" value={secret} placeholder={user?.key_configured ? 'Chiave configurata · inserisci solo per sostituirla' : 'sk-or-…'} onChange={e => setSecret(e.target.value)}/><small>{user?.key_configured ? user.key_persisted ? 'Salvata cifrata sul server' : 'Disponibile fino al riavvio del server' : 'Nessuna chiave personale configurata'}</small></label><label className="setup-check"><input type="checkbox" checked={persist} onChange={e => setPersist(e.target.checked)}/>Conserva cifrata sul server la nuova chiave</label>{user?.key_configured && <label className="setup-check"><input type="checkbox" checked={keyAction === 'remove'} onChange={e => setKeyAction(e.target.checked ? 'remove' : 'keep')}/>Rimuovi la chiave al salvataggio</label>}
-      {modelField('model', 'Modello generativo predefinito')}{modelField('vision_model', 'Modello immagini e OCR predefinito', true)}<label>Provider generativi ammessi<input aria-label="Provider generativi ammessi" value={String(config.providers ?? '')} placeholder="Vuoto: instradamento OpenRouter" onChange={e => setConfig(c => ({ ...c, providers: e.target.value }))}/></label>{select(config, (k, v) => setConfig(c => ({ ...c, [k]: v })), 'reasoning', 'Reasoning dei modelli', { default: 'Default del modello', false: 'Disattivato', true: 'Attivato' })}{n(config, (k, v) => setConfig(c => ({ ...c, [k]: v })), 'output_tokens', 'Token massimi risposta', 128, 8192)}{n(config, (k, v) => setConfig(c => ({ ...c, [k]: v })), 'total_tokens', 'Budget input e output generativo', 2000, 500000)}
-      </div><details className="setup-details" open><summary>Embedding testuali e multimodali</summary><div className="setup-grid"><label>Modello embedding<input aria-label="Modello embedding" list="embedding-models" value={String(embedding.model ?? '')} onChange={e => { const model = e.target.value; setConfig(c => ({ ...c, embedding: { ...embedding, model, dimensions: models.find(m => m.kind === 'embedding' && m.id === model)?.recommended_dimensions ?? embedding.dimensions, provider: '', query_template: '{}', cache_revision: 'user-v1', price_per_million_snapshot: null, price_date: 'non configurato' } })); }}/></label>{n(embedding, (k, v) => setConfig(c => ({ ...c, embedding: { ...embedding, [k]: v } })), 'dimensions', 'Dimensioni embedding', 1, 65536)}<label>Provider embedding<input aria-label="Provider embedding" value={String(embedding.provider ?? '')} placeholder="Vuoto: instradamento OpenRouter" onChange={e => setConfig(c => ({ ...c, embedding: { ...embedding, provider: e.target.value } }))}/></label>{select(embedding, (k, v) => setConfig(c => ({ ...c, embedding: { ...embedding, [k]: v } })), 'multimodal_mode', 'Input embedding delle figure', { text: 'Descrizione testuale', image: 'Immagine · modello multimodale', joint: 'Immagine + descrizione · modello multimodale' })}<label>Template domanda embedding<input aria-label="Template domanda embedding" value={String(embedding.query_template ?? '{}')} onChange={e => setConfig(c => ({ ...c, embedding: { ...embedding, query_template: e.target.value } }))}/><small>Un solo segnaposto {'{}'}. Usa le istruzioni richieste dal modello scelto.</small></label><label className="setup-check"><input type="checkbox" checked={Boolean(embedding.send_dimensions)} onChange={e => setConfig(c => ({ ...c, embedding: { ...embedding, send_dimensions: e.target.checked } }))}/>Invia il parametro dimensions · solo se supportato</label></div><p>Il cambio di modello o dimensioni richiede un indice vettoriale compatibile. I vettori dei modelli diversi restano separati. Gli input immagine richiedono un modello che accetti immagini: il catalogo li segnala.</p></details>
-      <div className="setup-actions"><button className="primary-button" disabled={disabled || !account}><Save size={15}/>Salva configurazione</button>{user?.local_key_available && <button className="secondary-button" type="button" disabled={disabled} onClick={() => action('Importazione chiave', async () => { const next = await api<Account>('/api/account/import-local-key', {}); setUser(next); setMessage('Chiave locale associata al tuo account e salvata cifrata.'); await onChanged(); })}>Usa la chiave locale già configurata</button>}<button type="button" className="secondary-button" disabled={disabled} onClick={() => action('Catalogo', async () => { const result = await api<{ models: Model[] }>('/api/models/catalog'); setModels(result.models); setCatalogStatus(`${result.models.length} modelli nel catalogo OpenRouter. Nessuna inferenza.`); })}>Carica catalogo OpenRouter</button></div><p>{catalogStatus}</p><datalist id="chat-models">{models.filter(m => m.kind === 'chat').map(m => <option key={m.id} value={m.id}/>)}</datalist><datalist id="vision-models">{models.filter(m => m.kind === 'chat' && m.input_modalities.includes('image')).map(m => <option key={m.id} value={m.id}/>)}</datalist><datalist id="embedding-models">{models.filter(m => m.kind === 'embedding').map(m => <option key={m.id} value={m.id}>{m.input_modalities.includes('image') ? 'Multimodale · testo e immagini' : 'Testo'}</option>)}</datalist>
-    </fieldset></form>
-    {account && <ParsingDefaultsPanel locked={disabled} onBusy={onBusy} model={String(config.vision_model ?? '')} onSaved={next => { setUser(next); setConfig(next.settings); }}/> }
-    <section className="panel setup-card"><div className="setup-heading"><div><span className="eyebrow">03 / DOCUMENTI PERSONALI</span><h2>Carica le tue fonti.</h2><p>PDF e Markdown con immagini PNG/JPEG/WebP allegate · 20 MiB per file · fino a 30 file. Il caricamento conserva gli originali e non chiama modelli.</p></div></div><div className="setup-actions"><label className="secondary-button setup-upload"><FileUp size={15}/>Carica documenti<input aria-label="Carica documenti" type="file" accept=".pdf,.md,.png,.jpg,.jpeg,.webp" multiple disabled={disabled} onChange={e => { const files = Array.from(e.target.files ?? []); if (!files.length) return; const form = new FormData(); files.forEach(f => form.append('files', f)); action('Upload', async () => { const next = await api<Job>('/api/documents/upload', form); setJob(next); if ('parsing_config' in next) setParse(next.parsing_config as Config); if ('parsing_budget' in next) { const budget = next.parsing_budget as { max_calls: number; max_tokens: number }; setMaxCalls(budget.max_calls); setMaxTokens(budget.max_tokens); } setJobs(await api<Job[]>('/api/imports')); setPlan(null); setDirtyParse(true); setMessage('File caricati. Configura il parser e controlla il piano prima di eseguirlo.'); }); e.target.value = ''; }}/></label><label>Importazioni<select aria-label="Importazioni documenti" value={job?.id ?? ''} disabled={disabled} onChange={e => chooseJob(e.target.value)}><option value="">Scegli un caricamento</option>{jobs.map(j => <option key={j.id} value={j.id}>{j.files.map(f => f.name).join(', ')} · {j.status}</option>)}</select></label></div>{job && <><button type="button" className="secondary-button" disabled={disabled || !account} onClick={() => action('Caricamento predefiniti', async () => { const saved = await api<ParsingDefaults>('/api/account/parsing-defaults'); setParse(saved.config); setMaxCalls(saved.max_calls); setMaxTokens(saved.max_tokens); setPlan(null); setDirtyParse(true); setMessage('Predefiniti salvati applicati a questa importazione. Calcola il piano ed esegui il parsing per usarli.'); })}>Usa predefiniti salvati per questa importazione</button><p>{job.files.map(f => `${f.name} (${(f.bytes / 1024).toFixed(1)} KiB)`).join(' · ')}</p>
-      <ParsingFields value={parse} onChange={p} disabled={disabled} hasPdf={hasPdf} hasMarkdown={hasMarkdown} model={String(config.vision_model ?? '')}/>
-      <div className="setup-grid"><label>Massimo chiamate parsing<input aria-label="Massimo chiamate parsing" type="number" min={0} max={500} value={maxCalls} disabled={disabled} onChange={e => { setMaxCalls(Number(e.target.value)); setPlan(null); }}/></label><label>Budget token stimati parsing<input aria-label="Budget token stimati parsing" type="number" min={1000} max={5000000} value={maxTokens} disabled={disabled} onChange={e => { setMaxTokens(Number(e.target.value)); setPlan(null); }}/></label></div><div className="setup-actions"><button className="secondary-button" disabled={disabled} onClick={() => action('Piano', async () => setPlan(await api<Plan>(`/api/imports/${job.id}/plan`, { config: parse, max_calls: maxCalls, max_tokens: maxTokens })))}>Calcola piano · nessuna inferenza</button><button className="primary-button" disabled={disabled || !plan?.within_budget || (plan.max_api_calls > 0 && !user?.key_configured)} onClick={() => action('Parsing', async () => { await api(`/api/imports/${job.id}/parse`, { config: parse, max_calls: maxCalls, max_tokens: maxTokens }); const next = await api<Job>(`/api/imports/${job.id}`); setJob(next); setDocId(next.documents?.[0]?.id ?? ''); setUnitIndex(0); setDirtyParse(false); setJobs(await api<Job[]>('/api/imports')); setMessage('Parsing completato. Controlla anteprima e copertura prima di indicizzare.'); })}>{busy === 'Parsing' ? <LoaderCircle size={15} className="spin"/> : <FileUp size={15}/>}Esegui parsing{plan ? ` · fino a ${plan.max_api_calls} chiamate OpenRouter` : ''}</button></div>{plan && <div className="setup-plan"><strong>Fino a {plan.max_api_calls} chiamate · {plan.estimated_tokens.toLocaleString('it-IT')} token stimati · {plan.within_budget ? 'entro il cap' : 'cap superato'}</strong>{plan.files.map(f => <p key={f.name}>{f.name}: {f.pages} pagine · {f.tables} tabelle · {f.images} figure{f.warnings.length ? ` · ${f.warnings.join('; ')}` : ''}</p>)}<small>Il riuso della cache può ridurre le chiamate. Consumi e costi effettivi sono registrati; motori PDF e modelli possono avere tariffe diverse.</small></div>}{job.error && <p className="setup-error">{job.error}</p>}
-      {doc && <div className="setup-preview"><div className="setup-grid"><label>Documento in anteprima<select aria-label="Documento in anteprima" disabled={disabled} value={doc.id} onChange={e => { setDocId(e.target.value); setUnitIndex(0); }}>{job.documents?.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label><label>Elemento estratto<select aria-label="Elemento estratto" value={unitIndex} onChange={e => setUnitIndex(Number(e.target.value))}>{doc.units.map((u, i) => <option key={i} value={i}>{i + 1} · pag. {u.page ?? '—'} · {u.section ?? 'Testo'} · {u.metadata?.evidence_type ?? 'estratto'}</option>)}</select></label></div>{unit?.metadata.image_artifact && <img src={`/api/assets/${unit.metadata.image_artifact}`} alt="Regione originale della pagina"/>}<pre>{unit ? Array.from(doc.text).slice(unit.start, unit.end).join('') : doc.text.slice(0, 20000)}</pre>{doc.parse_report?.warnings?.map((w, i) => <p className="setup-error" key={i}>{w}</p>)}<details><summary>Copertura e provenienza del parsing</summary><pre>{JSON.stringify({ ...doc.parse_report, elemento: unit?.metadata, chiamate: job.pipeline, storico_parsing: job.parsing_runs }, null, 2)}</pre></details></div>}
-      {job.pipeline && <p>{job.pipeline.requests_attempted} richieste API · costo riportato: {job.pipeline.cost_reported_usd == null ? 'non disponibile' : `${job.pipeline.cost_reported_usd.toFixed(8)} USD`}</p>}
-      {doc && <div className="setup-index"><span className="eyebrow">03 / CREA L’INDICE</span><div className="setup-grid">{select(chunks, setChunk, 'strategy', 'Chunking dei documenti caricati', strategies)}{n(chunks, setChunk, 'max_tokens', 'Token massimi chunk caricati', 8, 480)}{!['semantic', 'sentence_window'].includes(String(chunks.strategy)) && n(chunks, setChunk, 'overlap', 'Overlap chunk caricati', 0, Math.max(0, Number(chunks.max_tokens) - 1))}{['parent_child', 'sentence_window'].includes(String(chunks.strategy)) && n(chunks, setChunk, 'parent_tokens', chunks.strategy === 'parent_child' ? 'Token massimi parent caricati' : 'Token massimi finestra caricati', 64, 4096)}{chunks.strategy === 'sentence_window' && n(chunks, setChunk, 'window_sentences', 'Frasi vicine dei documenti caricati', 0, 5)}{chunks.strategy === 'characters' && n(chunks, setChunk, 'character_size', 'Caratteri per chunk caricati', 32, 16000)}{chunks.strategy === 'semantic' && <>{n(chunks, setChunk, 'semantic_threshold', 'Soglia semantica documenti caricati', 0, 2, .01)}{n(chunks, setChunk, 'semantic_min_tokens', 'Token minimi semantici caricati', 8, Number(chunks.max_tokens))}{n(chunks, setChunk, 'semantic_buffer', 'Gruppi vicini per embedding caricati', 0, 2)}<label>Massimo chiamate chunking semantico<input aria-label="Massimo chiamate chunking semantico" disabled={disabled} type="number" min={1} max={100} value={chunkCalls} onChange={e => setChunkCalls(Number(e.target.value))}/></label><label>Budget token chunking semantico<input aria-label="Budget token chunking semantico" disabled={disabled} type="number" min={1000} max={5000000} value={chunkTokens} onChange={e => setChunkTokens(Number(e.target.value))}/></label></>}<label>Destinazione documenti<select aria-label="Destinazione documenti" disabled={disabled} value={collection} onChange={e => setCollection(e.target.value)}><option value="replace">Nuova raccolta · conserva gli indici precedenti</option><option value="append">Aggiungi all’indice attivo · sostituisci file omonimi</option></select></label></div>{dirtyParse && <p className="setup-error">Le impostazioni del parser sono cambiate: esegui nuovamente il parsing prima di indicizzare.</p>}<button className="primary-button" disabled={disabled || dirtyParse || !['parsed', 'indexed'].includes(job.status)} onClick={() => action('Indicizzazione', async () => { const result = await api<{ index_id: string; documents: number; chunks: number }>(`/api/imports/${job.id}/index`, { chunking: chunks, collection_mode: collection, max_embedding_calls: chunkCalls, max_embedding_tokens: chunkTokens }); setJob(await api<Job>(`/api/imports/${job.id}`)); await onChanged(); setMessage(`Indice attivo: ${result.documents} documenti, ${result.chunks} chunk. Puoi aprire il Playground.`); })}>Crea e attiva indice{chunks.strategy === 'semantic' ? ' · embedding OpenRouter' : ' · locale'}</button></div>}
-    </>}</section>
-  </div>;
+
+  async function loadDecisionConnections() {
+    const rows = await api<DecisionConnection[]>('/api/decisions/connections');
+    setDecisionConnections(rows);
+  }
+
+  useEffect(() => {
+    if (account) {
+      api<Account>('/api/account')
+        .then(next => {
+          setUser(next);
+          setConfig(next.settings);
+        })
+        .catch(e => setError(e instanceof Error ? e.message : 'Errore caricamento account'));
+    }
+    loadDecisionConnections().catch(e =>
+      setError(e instanceof Error ? e.message : 'Errore caricamento connessioni decisionali'),
+    );
+  }, []);
+
+  async function action(name: string, fn: () => Promise<void>) {
+    setBusy(name);
+    onBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Operazione non completata.');
+    } finally {
+      setBusy('');
+      onBusy(false);
+    }
+  }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    await action('Salvataggio', async () => {
+      const next = await api<Account>('/api/account/settings', {
+        settings: config,
+        key_action: secret ? 'replace' : keyAction,
+        api_key: secret,
+        persist_key: persist,
+      });
+      setSecret('');
+      setKeyAction('keep');
+      setUser(next);
+      setConfig(next.settings);
+      setMessage('Configurazione personale salvata. Nessuna chiamata ai modelli.');
+      await onChanged();
+    });
+  }
+
+  async function createDecisionConnection() {
+    await action('Connessione decisionale', async () => {
+      const created = await api<DecisionConnection>('/api/decisions/connections', {
+        name: decisionName.trim() || decisionProvider,
+        provider: decisionProvider,
+        url:
+          decisionUrl.trim() ||
+          (decisionProvider === 'jev'
+            ? 'https://api.typesafe.ai/v1/systemone'
+            : 'http://127.0.0.1:8001/v1/systemone'),
+        token: decisionToken,
+      });
+      await loadDecisionConnections();
+      setDecisionName('');
+      setDecisionUrl('');
+      setDecisionToken('');
+      setDecisionFormOpen(false);
+      setMessage(`Connessione ${created.provider.toUpperCase()} «${created.name}» salvata.`);
+    });
+  }
+
+  async function deleteDecisionConnection(conn: DecisionConnection) {
+    await action('Eliminazione connessione', async () => {
+      await api.delete<{ deleted: boolean }>(`/api/decisions/connections/${conn.id}`);
+      setDecisionConnections(previous => previous.filter(item => item.id !== conn.id));
+      setConfirmDeleteDecisionId(null);
+      setMessage(`Connessione «${conn.name}» eliminata.`);
+    });
+  }
+
+  const select = (
+    target: Config,
+    change: (key: string, value: unknown) => void,
+    key: string,
+    label: string,
+    choices: Record<string, string>,
+  ) => (
+    <label>
+      {label}
+      <select
+        aria-label={label}
+        disabled={disabled}
+        value={String(target[key] ?? '')}
+        onChange={e => change(key, e.target.value)}
+      >
+        {Object.entries(choices).map(([k, v]) => (
+          <option key={k} value={k}>
+            {v}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
+  const n = (
+    target: Config,
+    change: (key: string, value: unknown) => void,
+    key: string,
+    label: string,
+    min: number,
+    max: number,
+    step = 1,
+  ) => (
+    <label>
+      {label}
+      <input
+        aria-label={label}
+        disabled={disabled}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={Number(target[key] ?? min)}
+        onChange={e => change(key, Number(e.target.value))}
+      />
+    </label>
+  );
+
+  function modelField(key: string, label: string, vision = false) {
+    return (
+      <label>
+        {label}
+        <input
+          aria-label={label}
+          disabled={disabled}
+          list={vision ? 'vision-models' : 'chat-models'}
+          value={String(config[key] ?? '')}
+          onChange={e => setConfig(c => ({ ...c, [key]: e.target.value }))}
+        />
+      </label>
+    );
+  }
+
+  return (
+    <div className="setup-page">
+      {error && (
+        <p role="alert" className="setup-error">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p role="status" className="setup-success">
+          <Check size={15} />
+          {message}
+        </p>
+      )}
+
+      <form className="panel setup-card" onSubmit={save}>
+        <div className="setup-heading">
+          <div>
+            <span className="eyebrow">01 / ACCOUNT E OPENROUTER</span>
+            <h2>I tuoi modelli e credenziali.</h2>
+            <p>
+              {user
+                ? `Account: ${user.username}. Dati e chiave separati dagli altri utenti.`
+                : 'Avvia con raglab serve per abilitare gli account personali.'}
+            </p>
+          </div>
+          {account && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={disabled}
+              onClick={onLogout}
+            >
+              <LogOut size={14} />
+              Esci
+            </button>
+          )}
+        </div>
+        <fieldset disabled={disabled || !account}>
+          <div className="setup-grid">
+            <label>
+              Chiave API OpenRouter
+              <input
+                aria-label="Chiave API OpenRouter"
+                type="password"
+                autoComplete="new-password"
+                value={secret}
+                placeholder={
+                  user?.key_configured
+                    ? 'Chiave configurata · inserisci solo per sostituirla'
+                    : 'sk-or-…'
+                }
+                onChange={e => setSecret(e.target.value)}
+              />
+              <small>
+                {user?.key_configured
+                  ? user.key_persisted
+                    ? 'Salvata cifrata sul server'
+                    : 'Disponibile fino al riavvio del server'
+                  : 'Nessuna chiave personale configurata'}
+              </small>
+            </label>
+            <label className="setup-check">
+              <input
+                type="checkbox"
+                checked={persist}
+                onChange={e => setPersist(e.target.checked)}
+              />
+              Conserva cifrata sul server la nuova chiave
+            </label>
+            {user?.key_configured && (
+              <label className="setup-check">
+                <input
+                  type="checkbox"
+                  checked={keyAction === 'remove'}
+                  onChange={e => setKeyAction(e.target.checked ? 'remove' : 'keep')}
+                />
+                Rimuovi la chiave al salvataggio
+              </label>
+            )}
+            {modelField('model', 'Modello generativo predefinito')}
+            {modelField('vision_model', 'Modello immagini e OCR predefinito', true)}
+            <label>
+              Provider generativi ammessi
+              <input
+                aria-label="Provider generativi ammessi"
+                value={String(config.providers ?? '')}
+                placeholder="Vuoto: instradamento OpenRouter"
+                onChange={e => setConfig(c => ({ ...c, providers: e.target.value }))}
+              />
+            </label>
+            {select(
+              config,
+              (k, v) => setConfig(c => ({ ...c, [k]: v })),
+              'reasoning',
+              'Reasoning dei modelli',
+              {
+                default: 'Default del modello',
+                false: 'Disattivato',
+                true: 'Attivato',
+              },
+            )}
+            {n(
+              config,
+              (k, v) => setConfig(c => ({ ...c, [k]: v })),
+              'output_tokens',
+              'Token massimi risposta',
+              128,
+              8192,
+            )}
+            {n(
+              config,
+              (k, v) => setConfig(c => ({ ...c, [k]: v })),
+              'total_tokens',
+              'Budget input e output generativo',
+              2000,
+              500000,
+            )}
+          </div>
+          <details className="setup-details" open>
+            <summary>Embedding testuali e multimodali</summary>
+            <div className="setup-grid">
+              <label>
+                Modello embedding
+                <input
+                  aria-label="Modello embedding"
+                  list="embedding-models"
+                  value={String(embedding.model ?? '')}
+                  onChange={e => {
+                    const model = e.target.value;
+                    setConfig(c => ({
+                      ...c,
+                      embedding: {
+                        ...embedding,
+                        model,
+                        dimensions:
+                          models.find(m => m.kind === 'embedding' && m.id === model)
+                            ?.recommended_dimensions ?? embedding.dimensions,
+                        provider: '',
+                        query_template: '{}',
+                        cache_revision: 'user-v1',
+                        price_per_million_snapshot: null,
+                        price_date: 'non configurato',
+                      },
+                    }));
+                  }}
+                />
+              </label>
+              {n(
+                embedding,
+                (k, v) => setConfig(c => ({ ...c, embedding: { ...embedding, [k]: v } })),
+                'dimensions',
+                'Dimensioni embedding',
+                1,
+                65536,
+              )}
+              <label>
+                Provider embedding
+                <input
+                  aria-label="Provider embedding"
+                  value={String(embedding.provider ?? '')}
+                  placeholder="Vuoto: instradamento OpenRouter"
+                  onChange={e =>
+                    setConfig(c => ({ ...c, embedding: { ...embedding, provider: e.target.value } }))
+                  }
+                />
+              </label>
+              {select(
+                embedding,
+                (k, v) => setConfig(c => ({ ...c, embedding: { ...embedding, [k]: v } })),
+                'multimodal_mode',
+                'Input embedding delle figure',
+                {
+                  text: 'Descrizione testuale',
+                  image: 'Immagine · modello multimodale',
+                  joint: 'Immagine + descrizione · modello multimodale',
+                },
+              )}
+              <label>
+                Template domanda embedding
+                <input
+                  aria-label="Template domanda embedding"
+                  value={String(embedding.query_template ?? '{}')}
+                  onChange={e =>
+                    setConfig(c => ({
+                      ...c,
+                      embedding: { ...embedding, query_template: e.target.value },
+                    }))
+                  }
+                />
+                <small>
+                  Un solo segnaposto {'{}'}. Usa le istruzioni richieste dal modello scelto.
+                </small>
+              </label>
+              <label className="setup-check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(embedding.send_dimensions)}
+                  onChange={e =>
+                    setConfig(c => ({
+                      ...c,
+                      embedding: { ...embedding, send_dimensions: e.target.checked },
+                    }))
+                  }
+                />
+                Invia il parametro dimensions · solo se supportato
+              </label>
+            </div>
+            <p>
+              Il cambio di modello o dimensioni richiede un indice vettoriale compatibile. I vettori
+              dei modelli diversi restano separati. Gli input immagine richiedono un modello che
+              accetti immagini: il catalogo li segnala.
+            </p>
+          </details>
+          <div className="setup-actions">
+            <button className="primary-button" disabled={disabled || !account}>
+              <Save size={15} />
+              Salva configurazione
+            </button>
+            {user?.local_key_available && (
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={disabled}
+                onClick={() =>
+                  action('Importazione chiave', async () => {
+                    const next = await api<Account>('/api/account/import-local-key', {});
+                    setUser(next);
+                    setMessage('Chiave locale associata al tuo account e salvata cifrata.');
+                    await onChanged();
+                  })
+                }
+              >
+                Usa la chiave locale già configurata
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={disabled}
+              onClick={() =>
+                action('Catalogo', async () => {
+                  const result = await api<{ models: Model[] }>('/api/models/catalog');
+                  setModels(result.models);
+                  setCatalogStatus(
+                    `${result.models.length} modelli nel catalogo OpenRouter. Nessuna inferenza.`,
+                  );
+                })
+              }
+            >
+              Carica catalogo OpenRouter
+            </button>
+          </div>
+          {catalogStatus && <p>{catalogStatus}</p>}
+          <datalist id="chat-models">
+            {models
+              .filter(m => m.kind === 'chat')
+              .map(m => (
+                <option key={m.id} value={m.id} />
+              ))}
+          </datalist>
+          <datalist id="vision-models">
+            {models
+              .filter(m => m.kind === 'chat' && m.input_modalities.includes('image'))
+              .map(m => (
+                <option key={m.id} value={m.id} />
+              ))}
+          </datalist>
+          <datalist id="embedding-models">
+            {models
+              .filter(m => m.kind === 'embedding')
+              .map(m => (
+                <option key={m.id} value={m.id}>
+                  {m.input_modalities.includes('image') ? 'Multimodale · testo e immagini' : 'Testo'}
+                </option>
+              ))}
+          </datalist>
+        </fieldset>
+      </form>
+
+      <section className="panel setup-card">
+        <div className="setup-heading">
+          <div>
+            <span className="eyebrow">02 / INTEGRAZIONI CENTRALIZZATE</span>
+            <h2>Connessioni MCP e Decision Model.</h2>
+            <p>
+              Configura qui i server MCP (OAuth o Bearer) e i Decision Model Jev/Laya usati dai
+              nodi del Flowgraph.
+            </p>
+          </div>
+        </div>
+        <div className="setup-integrations-grid">
+          <div className="setup-subpanel">
+            <h3>Server MCP</h3>
+            <MCPConnections
+              value={mcpSelection}
+              onChange={(key, val) => setMcpSelection(prev => ({ ...prev, [key]: val }))}
+              disabled={disabled}
+            />
+          </div>
+          <div className="setup-subpanel">
+            <div className="setup-subpanel-header">
+              <h3>Decision Model (Jev / Laya)</h3>
+              <div className="integration-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled}
+                  onClick={() => action('Aggiorna connessioni', loadDecisionConnections)}
+                >
+                  <RefreshCw size={14} />
+                  Aggiorna
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled}
+                  onClick={() => setDecisionFormOpen(!decisionFormOpen)}
+                >
+                  <Plus size={14} />
+                  Nuova connessione
+                </button>
+              </div>
+            </div>
+            {decisionConnections.length === 0 ? (
+              <p className="muted-text" style={{ padding: '12px 0' }}>
+                Nessuna connessione Jev o Laya configurata.
+              </p>
+            ) : (
+              <div className="decision-connections-list">
+                {decisionConnections.map(conn => (
+                  <div className="decision-connection-item" key={conn.id}>
+                    <div>
+                      <strong>{conn.name}</strong>
+                      <small>
+                        {conn.provider.toUpperCase()}
+                        {conn.url ? ` · ${conn.url}` : ''}
+                      </small>
+                    </div>
+                    {confirmDeleteDecisionId === conn.id ? (
+                      <div className="integration-actions">
+                        <button
+                          type="button"
+                          className="studio-remove"
+                          disabled={disabled}
+                          onClick={() => deleteDecisionConnection(conn)}
+                        >
+                          <Trash2 size={14} />
+                          Conferma
+                        </button>
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={disabled}
+                          onClick={() => setConfirmDeleteDecisionId(null)}
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="studio-remove"
+                        aria-label={`Elimina connessione ${conn.name}`}
+                        disabled={disabled}
+                        onClick={() => setConfirmDeleteDecisionId(conn.id)}
+                      >
+                        <Trash2 size={14} />
+                        Elimina
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {decisionFormOpen && (
+              <div className="mcp-connection-form" style={{ marginTop: '12px' }}>
+                <label>
+                  Provider
+                  <select
+                    aria-label="Provider decision model"
+                    disabled={disabled}
+                    value={decisionProvider}
+                    onChange={e => setDecisionProvider(e.target.value as 'jev' | 'laya')}
+                  >
+                    <option value="jev">Jev · TypeSafe System One</option>
+                    <option value="laya">Laya · server locale</option>
+                  </select>
+                </label>
+                <label>
+                  Nome connessione
+                  <input
+                    aria-label="Nome connessione decision model"
+                    disabled={disabled}
+                    value={decisionName}
+                    placeholder={decisionProvider === 'jev' ? 'Jev produzione' : 'Laya locale'}
+                    onChange={e => setDecisionName(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Endpoint /v1/systemone
+                  <input
+                    aria-label="Endpoint decision model impostazioni"
+                    disabled={disabled}
+                    value={decisionUrl}
+                    placeholder={
+                      decisionProvider === 'jev'
+                        ? 'https://api.typesafe.ai/v1/systemone'
+                        : 'http://127.0.0.1:8001/v1/systemone'
+                    }
+                    onChange={e => setDecisionUrl(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Chiave API
+                  <input
+                    aria-label="Chiave API decision model impostazioni"
+                    type="password"
+                    autoComplete="new-password"
+                    disabled={disabled}
+                    value={decisionToken}
+                    onChange={e => setDecisionToken(e.target.value)}
+                  />
+                </label>
+                <div className="integration-actions">
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={disabled}
+                    onClick={createDecisionConnection}
+                  >
+                    <Plus size={14} />
+                    Salva connessione
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={disabled}
+                    onClick={() => setDecisionFormOpen(false)}
+                  >
+                    Chiudi
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="panel setup-card">
+        <div className="setup-heading">
+          <div>
+            <span className="eyebrow">03 / FUNZIONALITÀ SPERIMENTALI</span>
+            <h2>Consulente di progetto.</h2>
+            <p>
+              Lo sviluppo del Consulente multi-agente è temporaneamente in pausa. Puoi riattivarlo
+              nella barra laterale quando vuoi consultare gli esperti teorici.
+            </p>
+          </div>
+          <span className="tag purple">Beta / In pausa</span>
+        </div>
+        <label className="setup-check beta-toggle-row">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="Abilita Consulente (Beta / In pausa)"
+            checked={advisorBetaEnabled}
+            onChange={e => onToggleAdvisorBeta(e.target.checked)}
+          />
+          <span>
+            <Bot size={15} style={{ verticalAlign: 'text-bottom', marginRight: '6px' }} />
+            Mostra <strong>Consulente (Beta / In pausa)</strong> nella barra laterale
+          </span>
+        </label>
+      </section>
+    </div>
+  );
 }
