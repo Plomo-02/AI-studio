@@ -100,6 +100,14 @@ def install(app, store, ask, request_model):
                 raise HTTPException(404, "Esecuzione non presente in questo account o server riavviato")
             return jobs[identifier]
 
+    @app.get("/api/executions/active")
+    def active_execution():
+        with guard:
+            active_id = next(
+                (j["id"] for j in reversed(list(jobs.values())) if j["status"] == "running"), None
+            )
+            return {"active_id": active_id}
+
     @app.get("/api/executions/{identifier}")
     def poll(identifier: str, after: int = 0):
         job = find(identifier)

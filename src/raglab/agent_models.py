@@ -183,13 +183,13 @@ def output_node(graph):
 
     if getattr(graph, "result_node", None):
         selected = next((n for n in graph.nodes if n.id == graph.result_node), None)
-        if selected is None or "answer" not in QUERY[selected.type][1]:
+        if selected is None or selected.type not in QUERY or "answer" not in QUERY[selected.type][1]:
             raise ValueError("Seleziona un nodo con uscita risposta come risultato della pipeline")
         return selected
     candidates = [
         n
         for n in graph.nodes
-        if "answer" in QUERY[n.type][1] and not any(e.source == n.id for e in graph.edges)
+        if n.type in QUERY and "answer" in QUERY[n.type][1] and not any(e.source == n.id for e in graph.edges)
     ]
     if len(candidates) != 1:
         raise ValueError(

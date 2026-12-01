@@ -2,7 +2,8 @@ export type GraphNode = { id: string; type: string; parameters: Record<string, u
 export type GraphEdge = { source: string; source_port: string; target: string; target_port: string };
 export type Graph = { schema_version: 1; kind: 'query'; result_node?: string; nodes: GraphNode[]; edges: GraphEdge[]; layout: Record<string, { x: number; y: number; reverse?: boolean }> };
 export type NodeDefinition = { type: string; label: string; description: string; cost: string; category?: string; category_label?: string; inputs: Record<string, string>; outputs: Record<string, string>; defaults: Record<string, unknown>; optional: boolean; optional_inputs?: string[] };
-export type GraphPlan = { valid: boolean; graph_hash: string; order: string[]; index_refs?: Record<string, string>; requires_dense_index: boolean; requires_llm?: boolean; dense_ready: boolean; knowledge_ready: boolean; knowledge_vectors_ready: boolean; knowledge_graph_id: string | null; max_search_queries: number; max_api_calls_estimate: number; can_run: boolean; warnings: string[]; cache_note: string };
+export type GraphPlanError = { code: string; message: string; node_id: string | null };
+export type GraphPlan = { valid: boolean; errors?: GraphPlanError[]; draft?: boolean; graph_hash: string | null; order: string[]; index_id?: string | null; index_refs?: Record<string, string>; requires_dense_index: boolean; requires_llm?: boolean; dense_ready: boolean; knowledge_ready: boolean; knowledge_vectors_ready: boolean; knowledge_graph_id: string | null; max_search_queries: number; max_api_calls_estimate: number; can_run: boolean; warnings: string[]; cache_note: string };
 export type GraphVersion = { id: string; name: string; created_at: string };
 
 export function pipelineOrder(graph: Graph): string[] {
@@ -149,7 +150,7 @@ function canonicalizeValue(value: unknown): unknown {
   return value;
 }
 
-export function graphSignature(graph: Graph): string {
+export function graphSemanticSignature(graph: Graph): string {
   const normalized = normalizeGraph(graph);
   const nodes = [...normalized.nodes]
     .sort((a, b) => a.id.localeCompare(b.id))
@@ -162,6 +163,17 @@ export function graphSignature(graph: Graph): string {
       a.target.localeCompare(b.target) ||
       a.target_port.localeCompare(b.target_port),
     );
+  return JSON.stringify({
+    schema_version: normalized.schema_version,
+    kind: normalized.kind,
+    result_node: normalized.result_node || null,
+    nodes,
+    edges,
+  });
+}
+
+export function graphSignature(graph: Graph): string {
+  const normalized = normalizeGraph(graph);
   const layout: Record<string, { x: number; y: number; reverse: boolean }> = {};
   for (const id of Object.keys(normalized.layout ?? {}).sort()) {
     const pos = normalized.layout[id];
@@ -174,11 +186,7 @@ export function graphSignature(graph: Graph): string {
     }
   }
   return JSON.stringify({
-    schema_version: normalized.schema_version,
-    kind: normalized.kind,
-    result_node: normalized.result_node || null,
-    nodes,
-    edges,
+    semantic: graphSemanticSignature(normalized),
     layout,
   });
 }

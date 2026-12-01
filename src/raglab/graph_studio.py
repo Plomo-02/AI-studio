@@ -311,6 +311,7 @@ def execution_plan(
     max_api_calls=12,
     conversation_id=None,
     task_generator=None,
+    allow_invalid=False,
 ):
     graph = graph.normalized()
     if is_composable(graph):
@@ -325,13 +326,50 @@ def execution_plan(
             max_api_calls=max_api_calls,
             conversation_id=conversation_id,
             task_generator=task_generator,
+            allow_invalid=allow_invalid,
         )
-    order = graph.validate_graph()
+    order, struct_errors = graph.validate_detailed()
+    errors: list[dict[str, str | None]] = list(struct_errors)
     if graph.kind != "query":
-        raise ValueError("L'editor esegue pipeline query; il chunking si configura nella scheda dedicata")
+        errors.append(
+            {
+                "code": "invalid_graph_kind",
+                "message": "L'editor esegue pipeline query; il chunking si configura nella scheda dedicata",
+                "node_id": None,
+            }
+        )
+    if errors and not allow_invalid:
+        raise ValueError(errors[0]["message"])
+
+    if errors:
+        return {
+            "valid": False,
+            "errors": errors,
+            "draft": index is None,
+            "graph_hash": None,
+            "order": order,
+            "index_id": index.id if index is not None else None,
+            "requires_dense_index": False,
+            "dense_ready": False,
+            "max_search_queries": 0,
+            "max_api_calls_estimate": 0,
+            "can_run": False,
+            "knowledge_graph_id": None,
+            "knowledge_ready": False,
+            "knowledge_vectors_ready": False,
+            "agent_choices": None,
+            "conversation_memory": None,
+            "warnings": (
+                ["Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline."]
+                if index is None
+                else []
+            ),
+            "cache_note": "Correggi gli errori strutturali o di configurazione per stimare le chiamate.",
+        }
+
     nodes = {n.type: n for n in graph.nodes}
     conversation_memory = None
-    if "rewrite" in nodes:
+    if "rewrite" in nodes and index is not None:
         from raglab.memory import memory_plan, validate_conversation
 
         session = validate_conversation(store, conversation_id, index.id)
@@ -347,9 +385,22 @@ def execution_plan(
         if "graph_retrieve" in nodes
         else None
     )
+    retrieve_node = nodes.get("graph_retrieve") or nodes["retrieve"]
     config = graph_config or RetrievalConfig.model_validate(nodes["retrieve"].parameters)
-    if config.filters.get("name") and config.filters["name"] not in {d.name for d in index.documents}:
-        raise ValueError("Il filtro documento non è presente nella versione dell'indice selezionata")
+    if (
+        index is not None
+        and config.filters.get("name")
+        and config.filters["name"] not in {d.name for d in index.documents}
+    ):
+        errors.append(
+            {
+                "code": "missing_document_filter",
+                "message": "Il filtro documento non è presente nella versione dell'indice selezionata",
+                "node_id": retrieve_node.id,
+            }
+        )
+        if not allow_invalid:
+            raise ValueError(errors[-1]["message"])
     variants = 1
     if "multi_query" in nodes:
         multi = MultiQueryConfig.model_validate(nodes["multi_query"].parameters)
@@ -362,51 +413,73 @@ def execution_plan(
         requirements["chunk_vectors"] if requirements else config.mode != "bm25"
     ) or "mmr" in nodes
     dense_ready, warnings = True, graph.compatibility_warnings()
+    if index is None:
+        warnings.append(
+            "Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline."
+        )
     knowledge_ready, knowledge_vectors_ready, knowledge_id = True, True, None
     agent_choices = None
     if graph_config:
-        try:
-            knowledge = store.load_knowledge_graph(graph_config.knowledge_graph_id, index_id=index.id)
-        except ValueError as error:
+        if index is None:
             knowledge_ready = False
-            warnings.append(str(error))
+            knowledge_vectors_ready = False
+            warnings.append("Indicizza almeno un documento e prepara GraphRAG prima dell'esecuzione.")
         else:
-            knowledge_id = knowledge.id
-            validate_knowledge_query(knowledge, index, graph_config)
-            if agent:
-                agent_choices = capabilities(
-                    knowledge, index, store, embedding_config, agent, graph_config, has_hyde="hyde" in nodes
-                )
-                if any(
-                    not agent_choices[key]
-                    for key in ("search_modes", "seed_modes", "traversals", "chunk_modes")
-                ):
-                    warnings.append(
-                        "Nessuna scelta agente disponibile: modifica politica o prepara gli indici"
+            try:
+                knowledge = store.load_knowledge_graph(graph_config.knowledge_graph_id, index_id=index.id)
+            except ValueError as error:
+                knowledge_ready = False
+                warnings.append(str(error))
+            else:
+                knowledge_id = knowledge.id
+                validate_knowledge_query(knowledge, index, graph_config)
+                if agent:
+                    agent_choices = capabilities(
+                        knowledge,
+                        index,
+                        store,
+                        embedding_config,
+                        agent,
+                        graph_config,
+                        has_hyde="hyde" in nodes,
                     )
-                    knowledge_ready = False
-                else:
-                    warnings.append(
-                        "Agent Graph effettua una decisione OpenRouter; la scelta è registrata nella run"
-                    )
-                if not agent_choices["graph_vectors_ready"]:
-                    warnings.append("Seed densi/ibridi esclusi dall'agente: embedding del grafo non pronti")
-                if not agent_choices["chunk_vectors_ready"]:
-                    warnings.append("Ricerca densa/ibrida sui chunk esclusa dall'agente: vettori non pronti")
-            if requirements["graph_vectors"] and (not agent or agent.on_error == "manual"):
-                try:
-                    descriptor_for(knowledge, store, embedding_config)
-                except ValueError as error:
-                    knowledge_vectors_ready = False
-                    warnings.append(str(error))
+                    if any(
+                        not agent_choices[key]
+                        for key in ("search_modes", "seed_modes", "traversals", "chunk_modes")
+                    ):
+                        warnings.append(
+                            "Nessuna scelta agente disponibile: modifica politica o prepara gli indici"
+                        )
+                        knowledge_ready = False
+                    else:
+                        warnings.append(
+                            "Agent Graph effettua una decisione OpenRouter; la scelta è registrata nella run"
+                        )
+                    if not agent_choices["graph_vectors_ready"]:
+                        warnings.append(
+                            "Seed densi/ibridi esclusi dall'agente: embedding del grafo non pronti"
+                        )
+                    if not agent_choices["chunk_vectors_ready"]:
+                        warnings.append(
+                            "Ricerca densa/ibrida sui chunk esclusa dall'agente: vettori non pronti"
+                        )
+                if requirements["graph_vectors"] and (not agent or agent.on_error == "manual"):
+                    try:
+                        descriptor_for(knowledge, store, embedding_config)
+                    except ValueError as error:
+                        knowledge_vectors_ready = False
+                        warnings.append(str(error))
     if agent and agent.on_error == "stop":
         requires_dense = "mmr" in nodes
     if requires_dense:
-        try:
-            dense_descriptor(index, store, embedding_config)
-        except ValueError as error:
+        if index is None:
             dense_ready = False
-            warnings.append(str(error))
+        else:
+            try:
+                dense_descriptor(index, store, embedding_config)
+            except ValueError as error:
+                dense_ready = False
+                warnings.append(str(error))
     calls = (
         int("multi_query" in nodes)
         + int("hyde" in nodes)
@@ -445,16 +518,26 @@ def execution_plan(
             warnings.append(
                 "Per diversificare dopo il reranking, conviene dare a MMR più candidati del suo top-k"
             )
+    valid = len(errors) == 0
     return {
-        "valid": True,
+        "valid": valid,
+        "errors": errors,
+        "draft": index is None,
         "graph_hash": graph.semantic_hash(),
         "order": order,
-        "index_id": index.id,
+        "index_id": index.id if index is not None else None,
         "requires_dense_index": requires_dense,
         "dense_ready": dense_ready,
         "max_search_queries": variants,
         "max_api_calls_estimate": calls,
-        "can_run": dense_ready and knowledge_ready and knowledge_vectors_ready and calls <= max_api_calls,
+        "can_run": (
+            valid
+            and index is not None
+            and dense_ready
+            and knowledge_ready
+            and knowledge_vectors_ready
+            and calls <= max_api_calls
+        ),
         "knowledge_graph_id": knowledge_id,
         "knowledge_ready": knowledge_ready,
         "knowledge_vectors_ready": knowledge_vectors_ready,

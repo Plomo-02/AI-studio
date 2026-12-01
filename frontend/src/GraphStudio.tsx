@@ -47,6 +47,7 @@ import {
   ScanSearch,
   Settings2,
   ShieldCheck,
+  Square,
   Terminal,
   Trash2,
   Undo2,
@@ -55,15 +56,28 @@ import {
 import '@xyflow/react/dist/style.css';
 import './graph-studio.css';
 import './experiments.css';
-import { api } from './api';
+import { ApiError, api } from './api';
 import { AgentFields, ToolFields, agentKinds } from './AgentFields';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConnectionFields } from './ConnectionFields';
 import { RouterFields } from './DecisionFields';
+import {
+  clearActiveExecution,
+  findActiveExecutionId,
+  pollExecution,
+  saveActiveExecution,
+  type ExecutionPollUpdate,
+} from './executionMonitor';
 import { ExperimentPanel } from './ExperimentPanel';
+import {
+  isRunOverlayModified,
+  normalizePlanValidationErrors,
+  projectLiveEdges,
+  projectNodeStates,
+} from './flowProjection';
 import { GraphAgentFields } from './GraphAgentFields';
 import { GraphAgentResult } from './GraphAgentResult';
-import { displayEdges, EdgeFlowDetails, FlowIcon, FlowLegend, stateLabels } from './GraphFlow';
+import { EdgeFlowDetails, FlowIcon, FlowLegend, stateLabels } from './GraphFlow';
 import { GraphHistory } from './graphHistory';
 import {
   StudioNode,
@@ -74,6 +88,7 @@ import {
 import {
   arranged,
   duplicateNode,
+  graphSemanticSignature,
   graphSignature,
   insertOptional,
   isGraphDirty,
@@ -197,7 +212,9 @@ export function GraphStudio({
   const [plan, setPlan] = useState<GraphPlan | null>(null);
   const [planBody, setPlanBody] = useState('');
   const [toolRevision, setToolRevision] = useState(0);
-  const [validationError, setValidationError] = useState('');
+  const [validationError, setValidationError] = useState<unknown>(null);
+  const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
+  const [highlightedErrorNodeId, setHighlightedErrorNodeId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [question, setQuestion] = useState(lastRun?.question ?? '');
@@ -221,6 +238,8 @@ export function GraphStudio({
   const canvasRef = useRef<HTMLDivElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const executionAbortRef = useRef<AbortController | null>(null);
+  const reconnectCheckedRef = useRef(false);
 
   const historyRef = useRef<GraphHistory<Graph> | null>(null);
   if (!historyRef.current) {
@@ -238,8 +257,15 @@ export function GraphStudio({
     return () => {
       historyRef.current?.dispose();
       resizeCleanupRef.current?.();
+      executionAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (lastRun?.run_id) {
+      setDismissedRunId(null);
+    }
+  }, [lastRun?.run_id]);
 
   useEffect(() => {
     if (experimentRevision > 0) {
@@ -324,14 +350,20 @@ export function GraphStudio({
     });
   }, [editorLoaded, graph, savedBaseline, name]);
 
-  const body = JSON.stringify({
-    graph,
-    index_id: index?.id ?? null,
-    generate,
-    max_api_calls: maxCalls,
-    conversation_id: conversation?.id ?? null,
-    conversation_revision: conversation?.revision ?? null,
-  });
+  const semanticSig = useMemo(() => graphSemanticSignature(graph), [graph]);
+  const validationKey = useMemo(
+    () =>
+      JSON.stringify({
+        semanticSig,
+        index_id: index?.id ?? null,
+        generate,
+        maxCalls,
+        conversation_id: conversation?.id ?? null,
+        conversation_revision: conversation?.revision ?? null,
+        toolRevision,
+      }),
+    [semanticSig, index?.id, generate, maxCalls, conversation?.id, conversation?.revision, toolRevision],
+  );
 
   const selected = nodes.find(n => n.id === selectedId);
   useEffect(() => {
@@ -339,23 +371,39 @@ export function GraphStudio({
     setRenameError('');
   }, [selected?.id]);
 
-  const activePlan = planBody === body ? plan : null;
-  const matchingRun =
-    !running &&
-    lastRun &&
-    lastRun.flow &&
-    activePlan &&
-    lastRun.graph_hash === activePlan.graph_hash &&
-    (lastRun.generation_enabled == null || lastRun.generation_enabled === generate) &&
-    Object.entries(activePlan?.index_refs ?? {}).every(
-      ([node, id]) => (lastRun.flow?.index_refs?.[node] ?? lastRun.index_id) === id,
-    )
-      ? lastRun
-      : null;
+  const activePlan = planBody === validationKey ? plan : null;
+  const validationErrors = useMemo(
+    () => normalizePlanValidationErrors(activePlan, validationError),
+    [activePlan, validationError],
+  );
+  const hasValidationErrors = validationErrors.length > 0 || (activePlan !== null && !activePlan.valid);
+  const errorNodeIds = useMemo(
+    () => new Set(validationErrors.map(e => e.node_id).filter((id): id is string => Boolean(id))),
+    [validationErrors],
+  );
+
+  const displayedRun =
+    !running && lastRun && lastRun.flow && dismissedRunId !== lastRun.run_id ? lastRun : null;
+  const runOverlayModified = useMemo(
+    () => isRunOverlayModified(graph, displayedRun, activePlan, generate),
+    [graph, displayedRun, activePlan, generate],
+  );
+
+  const projectedNodeStates = useMemo(
+    () => projectNodeStates({ nodes, liveEvents, running, displayedRun, plan: activePlan }),
+    [nodes, liveEvents, running, displayedRun, activePlan],
+  );
 
   const renderedEdges = useMemo(
-    () => displayEdges(edges, matchingRun, activePlan),
-    [edges, matchingRun, activePlan],
+    () =>
+      projectLiveEdges({
+        edges,
+        nodeStates: projectedNodeStates,
+        running,
+        displayedRun,
+        plan: activePlan,
+      }),
+    [edges, projectedNodeStates, running, displayedRun, activePlan],
   );
   const disabled = locked || running || saving;
 
@@ -364,6 +412,33 @@ export function GraphStudio({
     setSelectedEdge(null);
     setInspectorOpen(true);
   }, []);
+
+  const inspectNodeArtifacts = useCallback((id: string) => {
+    if (!id) return;
+    setSelectedId(id);
+    setSelectedEdge(null);
+    setInspectorOpen(true);
+    setArtifactExpanded(true);
+  }, []);
+
+  const focusNodeOnCanvas = useCallback(
+    (nodeId: string) => {
+      if (!nodeId) return;
+      setSelectedId(nodeId);
+      setSelectedEdge(null);
+      setInspectorOpen(true);
+      setHighlightedErrorNodeId(nodeId);
+      const target = nodes.find(n => n.id === nodeId) ?? rf.current?.getNode(nodeId);
+      if (target && rf.current) {
+        const currentZoom = rf.current.getZoom();
+        rf.current.setCenter(target.position.x + 115, target.position.y + 70, {
+          zoom: Math.max(currentZoom, 0.85),
+          duration: 240,
+        });
+      }
+    },
+    [nodes],
+  );
 
   const fitCanvasView = useCallback((targetNodes?: StudioFlowNode[]) => {
     window.setTimeout(() => {
@@ -474,10 +549,7 @@ export function GraphStudio({
   const renderedNodes: StudioFlowNode[] = useMemo(
     () =>
       nodes.map(n => {
-        const event = matchingRun?.trace.find(e => e.node_id === n.id);
-        const liveNode = running
-          ? liveEvents.filter(e => e.node_id === n.id && ['node_started', 'node_finished'].includes(e.kind)).at(-1)
-          : undefined;
+        const projected = projectedNodeStates[n.id];
         const sourceIndex =
           n.data.kind === 'index_ref'
             ? indexDetails[String(n.data.parameters.index_id ?? index?.id ?? '')] ??
@@ -488,18 +560,17 @@ export function GraphStudio({
           selected: n.id === selectedId,
           data: {
             ...n.data,
-            status: liveNode
-              ? liveNode.kind === 'node_started'
-                ? 'running'
-                : liveNode.status
-              : matchingRun?.flow?.node_states[n.id] ??
-                event?.status ??
-                (activePlan && !activePlan.order.includes(n.id) ? 'excluded' : undefined),
-            order: event ? event.sequence : undefined,
-            reason:
-              event?.error ??
-              (typeof event?.diagnostics?.reason === 'string' ? event.diagnostics.reason : undefined),
-            duration: event?.duration_ms,
+            status: projected?.status,
+            order: projected?.order,
+            reason: projected?.reason,
+            duration: projected?.duration,
+            step: projected?.step,
+            iteration: projected?.iteration,
+            maxIterations: projected?.maxIterations,
+            activeTool: projected?.activeTool,
+            operation: projected?.operation,
+            route: projected?.route,
+            hasError: errorNodeIds.has(n.id) || highlightedErrorNodeId === n.id,
             disabled,
             connectingPort,
             indexSummary: sourceIndex
@@ -516,7 +587,18 @@ export function GraphStudio({
           },
         };
       }),
-    [nodes, matchingRun, running, liveEvents, selectedId, activePlan, disabled, connectingPort, indexDetails, index, openSettings],
+    [
+      nodes,
+      projectedNodeStates,
+      errorNodeIds,
+      highlightedErrorNodeId,
+      selectedId,
+      disabled,
+      connectingPort,
+      indexDetails,
+      index,
+      openSettings,
+    ],
   );
 
   const referencedIndexes = JSON.stringify(
@@ -653,41 +735,55 @@ export function GraphStudio({
   }, [editorLoaded, graph, name, generate, maxCalls, maxTokens, question, exampleId]);
 
   useEffect(() => {
-    if (!index || !nodes.length) {
+    if (!nodes.length) {
       setPlan(null);
       setPlanBody('');
-      setValidationError('');
+      setValidationError(null);
+      setHighlightedErrorNodeId(null);
       return;
     }
     let cancelled = false;
-    setValidationError('');
+    const controller = new AbortController();
+    setValidationError(null);
+    const payload = {
+      graph: graphRef.current,
+      index_id: index?.id ?? null,
+      generate,
+      max_api_calls: maxCalls,
+      conversation_id: conversation?.id ?? null,
+      conversation_revision: conversation?.revision ?? null,
+    };
     const timer = window.setTimeout(() => {
-      api<GraphPlan>('/api/graphs/validate', JSON.parse(body))
+      api<GraphPlan>('/api/graphs/validate', payload, { signal: controller.signal })
         .then(value => {
           if (!cancelled) {
             setPlan(value);
-            setPlanBody(body);
+            setPlanBody(validationKey);
+            setHighlightedErrorNodeId(prev =>
+              prev && value.errors?.some(err => err.node_id === prev) ? prev : null,
+            );
           }
         })
         .catch(e => {
-          if (!cancelled) {
+          if (!cancelled && !(e instanceof Error && e.name === 'AbortError')) {
             setPlan(null);
-            setValidationError(e.message);
-            setPlanBody(body);
+            setValidationError(e);
+            setPlanBody(validationKey);
           }
         });
     }, 350);
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [body, nodes.length, conversation?.revision, toolRevision, index?.id]);
+  }, [validationKey, nodes.length, index?.id, generate, maxCalls, conversation?.id, conversation?.revision]);
 
   useEffect(() => {
     setArtifacts(null);
-    if (!matchingRun || !selectedId || !matchingRun.trace.some(e => e.node_id === selectedId)) return;
+    if (!displayedRun || !selectedId || !displayedRun.trace.some(e => e.node_id === selectedId)) return;
     let cancelled = false;
-    api<ArtifactView>(`/api/runs/${matchingRun.run_id}/nodes/${encodeURIComponent(selectedId)}`)
+    api<ArtifactView>(`/api/runs/${displayedRun.run_id}/nodes/${encodeURIComponent(selectedId)}`)
       .then(data => {
         if (!cancelled) setArtifacts(data);
       })
@@ -697,7 +793,7 @@ export function GraphStudio({
     return () => {
       cancelled = true;
     };
-  }, [matchingRun?.run_id, selectedId]);
+  }, [displayedRun?.run_id, selectedId]);
 
   const handleUndo = useCallback(() => {
     if (disabled) return;
@@ -1088,6 +1184,107 @@ export function GraphStudio({
     Boolean(activePlan?.can_run) &&
     !((activePlan?.requires_llm ?? (activePlan?.max_api_calls_estimate ?? 0) > 0) && !status.llm_configured);
 
+  const applyExecutionOutcome = useCallback(
+    async (update: ExecutionPollUpdate) => {
+      if (!update.result) {
+        if (update.status === 'cancelled') {
+          setMessage(update.error ?? 'Esecuzione interrotta dall’utente.');
+          return;
+        }
+        throw new Error(update.error ?? 'Esecuzione interrotta senza risultato.');
+      }
+      await onRun(update.result);
+      if (!['completed', 'retrieval_only'].includes(update.result.status)) {
+        setError(
+          update.result.error ?? 'Esecuzione non completata. Seleziona il nodo fallito per i dettagli.',
+        );
+      }
+    },
+    [onRun],
+  );
+
+  const monitorExecution = useCallback(
+    async (id: string, initialEvents: LiveEvent[] = []) => {
+      executionAbortRef.current?.abort();
+      const controller = new AbortController();
+      executionAbortRef.current = controller;
+      saveActiveExecution(id);
+      setExecutionId(id);
+      setLiveEvents(initialEvents);
+      setRunning(true);
+      onBusy(true);
+      try {
+        const update = await pollExecution(id, {
+          initialCursor: initialEvents.length,
+          signal: controller.signal,
+          onEvents: incoming => setLiveEvents(prev => [...prev, ...incoming]),
+          onTransientError: attempt => {
+            setMessage(`Connessione temporaneamente persa, riconnessione in corso (tentativo ${attempt})…`);
+          },
+          onRecovered: () => {
+            setMessage('Connessione live ripristinata.');
+          },
+        });
+        await applyExecutionOutcome(update);
+      } catch (e) {
+        if (!(e instanceof Error && e.name === 'AbortError')) {
+          setError((e as Error).message);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setRunning(false);
+          onBusy(false);
+        }
+      }
+    },
+    [applyExecutionOutcome, onBusy],
+  );
+
+  const cancelActiveExecution = useCallback(() => {
+    if (!executionId) return;
+    api(`/api/executions/${executionId}/cancel`, {})
+      .then(() =>
+        setMessage('Interruzione richiesta: attendo il completamento dell’azione in corso.'),
+      )
+      .catch(e => setError((e as Error).message));
+  }, [executionId]);
+
+  useEffect(() => {
+    if (!editorLoaded || reconnectCheckedRef.current) return;
+    reconnectCheckedRef.current = true;
+    const controller = new AbortController();
+    findActiveExecutionId(controller.signal)
+      .then(async activeId => {
+        if (!activeId || controller.signal.aborted) return;
+        const snapshot = await api<ExecutionPollUpdate>(
+          `/api/executions/${encodeURIComponent(activeId)}?after=0`,
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        if (snapshot.status === 'running') {
+          setDockOpen(true);
+          setDockTab('trace');
+          setMessage('Riconnesso all’esecuzione attiva.');
+          await monitorExecution(activeId, snapshot.events);
+        } else {
+          clearActiveExecution();
+          setExecutionId(activeId);
+          setLiveEvents(snapshot.events);
+          if (snapshot.result) {
+            await applyExecutionOutcome(snapshot);
+          }
+        }
+      })
+      .catch(e => {
+        if (!(e instanceof Error && e.name === 'AbortError')) {
+          clearActiveExecution();
+        }
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [editorLoaded, monitorExecution, applyExecutionOutcome]);
+
   const runExecution = useCallback(async () => {
     if (!index) {
       setError('Prepara il laboratorio e indicizza i documenti prima di eseguire il Flowgraph.');
@@ -1096,12 +1293,8 @@ export function GraphStudio({
     if (!question.trim() || disabled || !activePlan?.can_run) return;
     if ((activePlan.requires_llm ?? activePlan.max_api_calls_estimate > 0) && !status.llm_configured) return;
     historyRef.current?.commitPending(false);
-    setRunning(true);
-    onBusy(true);
     setError('');
     setMessage('');
-    setLiveEvents([]);
-    setExecutionId('');
     setDockOpen(true);
     try {
       const started = await api<{ id: string }>('/api/executions', {
@@ -1115,29 +1308,34 @@ export function GraphStudio({
         conversation_id: conversation?.id ?? null,
         conversation_revision: conversation?.revision ?? null,
       });
-      setExecutionId(started.id);
-      let cursor = 0;
-      while (true) {
-        const update = await api<{ status: string; events: LiveEvent[]; result: Run | null; error: string | null }>(
-          `/api/executions/${started.id}?after=${cursor}`,
-        );
-        cursor += update.events.length;
-        setLiveEvents(events => [...events, ...update.events]);
-        if (update.status !== 'running') {
-          if (!update.result) throw new Error(update.error ?? 'Esecuzione interrotta senza risultato.');
-          await onRun(update.result);
-          if (!['completed', 'retrieval_only'].includes(update.result.status)) {
-            setError(update.result.error ?? 'Esecuzione non completata. Seleziona il nodo fallito per i dettagli.');
-          }
-          break;
-        }
-        await new Promise(resolve => window.setTimeout(resolve, 350));
-      }
+      await monitorExecution(started.id);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          const activeId = await findActiveExecutionId();
+          if (activeId) {
+            const snapshot = await api<ExecutionPollUpdate>(
+              `/api/executions/${encodeURIComponent(activeId)}?after=0`,
+            );
+            if (snapshot.status === 'running') {
+              setDockOpen(true);
+              setDockTab('trace');
+              setMessage('Un’esecuzione era già in corso: riconnessione automatica attiva.');
+              await monitorExecution(activeId, snapshot.events);
+              return;
+            }
+            clearActiveExecution();
+            if (snapshot.result) {
+              await applyExecutionOutcome(snapshot);
+              return;
+            }
+          }
+        } catch (reconnectErr) {
+          setError((reconnectErr as Error).message);
+          return;
+        }
+      }
       setError((e as Error).message);
-    } finally {
-      setRunning(false);
-      onBusy(false);
     }
   }, [
     index,
@@ -1145,14 +1343,14 @@ export function GraphStudio({
     disabled,
     activePlan,
     status.llm_configured,
-    onBusy,
     exampleId,
     generate,
     maxCalls,
     maxTokens,
     conversation?.id,
     conversation?.revision,
-    onRun,
+    monitorExecution,
+    applyExecutionOutcome,
   ]);
 
   function execute(event: FormEvent) {
@@ -1612,6 +1810,26 @@ export function GraphStudio({
             <span>
               Trascina i nodi o clicca per inserire · collega porte dello stesso colore · Canc rimuove
             </span>
+            {displayedRun && (
+              <div className="studio-overlay-bar">
+                {runOverlayModified ? (
+                  <span className="studio-overlay-stale-badge" role="status">
+                    Bozza modificata rispetto alla run
+                  </span>
+                ) : (
+                  <span className="studio-overlay-run-badge">
+                    Overlay run {displayedRun.run_id.slice(0, 8)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="text-button studio-overlay-dismiss"
+                  onClick={() => setDismissedRunId(displayedRun.run_id)}
+                >
+                  Chiudi overlay
+                </button>
+              </div>
+            )}
           </div>
           <ReactFlow<StudioFlowNode, Edge>
             nodes={renderedNodes}
@@ -1754,7 +1972,7 @@ export function GraphStudio({
                 {edges.find(e => e.id === selectedEdge)?.targetHandle}
               </p>
               <EdgeFlowDetails
-                edge={matchingRun?.flow?.edges.find(e => edgeId(e) === selectedEdge)}
+                edge={displayedRun?.flow?.edges.find(e => edgeId(e) === selectedEdge)}
                 onInspect={() => {
                   const edge = edges.find(e => e.id === selectedEdge);
                   if (edge) {
@@ -2197,10 +2415,33 @@ export function GraphStudio({
                           className={artifactTab === t ? 'selected' : ''}
                           onClick={() => setArtifactTab(t)}
                         >
-                          {t === 'calls' ? 'API' : t}
+                          {t === 'calls' ? `API (${artifacts.calls.length})` : t}
                         </button>
                       ))}
                     </div>
+                    {artifacts.calls.length > 0 && (
+                      <div className="studio-artifact-calls-summary">
+                        {(() => {
+                          const typedCalls = artifacts.calls as {
+                            usage?: { total_tokens?: number };
+                            cost?: number | null;
+                          }[];
+                          const totalTokens = typedCalls.reduce(
+                            (sum, call) => sum + (call.usage?.total_tokens ?? 0),
+                            0,
+                          );
+                          const hasKnownCost = typedCalls.some(call => call.cost != null);
+                          const totalCost = typedCalls.reduce((sum, call) => sum + (call.cost ?? 0), 0);
+                          return (
+                            <>
+                              <span>{typedCalls.length} chiamate API</span>
+                              <span>{totalTokens.toLocaleString('it-IT')} token</span>
+                              <span>{hasKnownCost ? fmtCost(totalCost) : 'costo non riportato'} USD</span>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    )}
                     {artifacts.event.error && <p>{artifacts.event.error}</p>}
                     <pre>
                       {JSON.stringify(
@@ -2279,8 +2520,8 @@ export function GraphStudio({
             >
               <ShieldCheck size={13} />
               Validazione
-              {validationError ? (
-                <span className="dock-dot error" />
+              {hasValidationErrors ? (
+                <span className="count-pill error">{validationErrors.length || '!'}</span>
               ) : activePlan ? (
                 <span className="dock-dot valid" />
               ) : null}
@@ -2301,12 +2542,14 @@ export function GraphStudio({
           </div>
 
           <div className="studio-dock-meta">
-            <span className={`dock-status-pill ${validationError ? 'invalid' : activePlan ? 'valid' : 'draft'}`}>
-              {validationError
-                ? 'Da correggere'
-                : activePlan
-                  ? `Valido · ${activePlan.max_api_calls_estimate} API max`
-                  : 'Bozza'}
+            <span className={`dock-status-pill ${hasValidationErrors ? 'invalid' : activePlan ? 'valid' : 'draft'}`}>
+              {hasValidationErrors
+                ? `Da correggere (${validationErrors.length || 1})`
+                : activePlan?.draft
+                  ? 'Bozza valida'
+                  : activePlan
+                    ? `Valido · ${activePlan.max_api_calls_estimate} API max`
+                    : 'Bozza'}
             </span>
             <button
               type="button"
@@ -2325,7 +2568,7 @@ export function GraphStudio({
           <div className="studio-dock-body" style={{ height: dockHeight }}>
             {dockTab === 'run' && (
               <div role="tabpanel" aria-label="Esegui & Risultato" className="studio-dock-pane">
-                <FlowLegend run={matchingRun} />
+                <FlowLegend run={displayedRun} />
                 <form className="studio-execution" onSubmit={execute}>
                   <fieldset disabled={!index} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                     <div className="studio-execution-heading">
@@ -2397,6 +2640,16 @@ export function GraphStudio({
                           onChange={e => setMaxTokens(Number(e.target.value))}
                         />
                       </label>
+                      {running && executionId && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={cancelActiveExecution}
+                        >
+                          <Square size={13} />
+                          Interrompi
+                        </button>
+                      )}
                       <button
                         className="primary-button"
                         type="submit"
@@ -2414,46 +2667,62 @@ export function GraphStudio({
                   </fieldset>
                 </form>
 
-                {matchingRun && (
+                {displayedRun && (
                   <section className="studio-run-result">
                     <div className="studio-result-heading">
                       <div>
                         <span
-                          className={`tag ${['completed', 'retrieval_only'].includes(matchingRun.status) ? 'green' : 'orange'}`}
+                          className={`tag ${['completed', 'retrieval_only'].includes(displayedRun.status) ? 'green' : 'orange'}`}
                         >
-                          {matchingRun.status === 'completed'
+                          {displayedRun.status === 'completed'
                             ? 'Risposta completata'
-                            : matchingRun.status === 'retrieval_only'
+                            : displayedRun.status === 'retrieval_only'
                               ? 'Solo retrieval'
-                              : 'Esecuzione non completata'}
+                              : displayedRun.status === 'cancelled'
+                                ? 'Interrotta'
+                                : 'Esecuzione non completata'}
                         </span>
                         <h2>Risultato della pipeline</h2>
                       </div>
-                      <button type="button" className="secondary-button" onClick={onOpenResult}>
-                        Apri risposta, chunk e metriche
-                        <ArrowRight size={14} />
-                      </button>
+                      <div className="integration-actions">
+                        {runOverlayModified && (
+                          <span className="studio-overlay-stale-badge">
+                            Bozza modificata rispetto alla run
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() => setDismissedRunId(displayedRun.run_id)}
+                        >
+                          Chiudi overlay
+                        </button>
+                        <button type="button" className="secondary-button" onClick={onOpenResult}>
+                          Apri risposta, chunk e metriche
+                          <ArrowRight size={14} />
+                        </button>
+                      </div>
                     </div>
-                    <RewriteResult value={matchingRun.rewrite} />
-                    <GraphAgentResult decision={matchingRun.agent_decision} />
+                    <RewriteResult value={displayedRun.rewrite} />
+                    <GraphAgentResult decision={displayedRun.agent_decision} />
                     <p>
-                      {matchingRun.answer?.text ??
-                        matchingRun.error ??
+                      {displayedRun.answer?.text ??
+                        displayedRun.error ??
                         'Recupero completato. Apri i risultati per leggere i passaggi selezionati.'}
                     </p>
                     <div className="studio-result-metrics">
-                      <span>{matchingRun.retrieved.length} chunk finali</span>
-                      <span>{matchingRun.pipeline?.requests_attempted ?? 0} richieste API</span>
-                      <span>{matchingRun.metrics.api_total_tokens?.toLocaleString('it-IT') ?? '—'} token API</span>
-                      <span>{fmtCost(matchingRun.metrics.query_cost_usd)} USD riportati</span>
-                      <span>{((matchingRun.metrics.total_ms ?? 0) / 1000).toFixed(2)} s</span>
+                      <span>{displayedRun.retrieved.length} chunk finali</span>
+                      <span>{displayedRun.pipeline?.requests_attempted ?? 0} richieste API</span>
+                      <span>{displayedRun.metrics.api_total_tokens?.toLocaleString('it-IT') ?? '—'} token API</span>
+                      <span>{fmtCost(displayedRun.metrics.query_cost_usd)} USD riportati</span>
+                      <span>{((displayedRun.metrics.total_ms ?? 0) / 1000).toFixed(2)} s</span>
                     </div>
                     <div className="studio-run-steps">
-                      {matchingRun.trace.map(e => (
+                      {displayedRun.trace.map(e => (
                         <button
                           key={e.sequence}
                           type="button"
-                          onClick={() => openSettings(e.node_id ?? '')}
+                          onClick={() => inspectNodeArtifacts(e.node_id ?? '')}
                           className={e.status}
                           title={String(e.diagnostics?.reason ?? stateLabels[e.status] ?? e.status)}
                         >
@@ -2469,7 +2738,7 @@ export function GraphStudio({
                     </div>
                     <small className="studio-budget-note">
                       Seleziona un nodo per ispezionare input, output e chiamate reali della run{' '}
-                      {matchingRun.run_id.slice(0, 8)}.
+                      {displayedRun.run_id.slice(0, 8)}.
                     </small>
                   </section>
                 )}
@@ -2483,14 +2752,8 @@ export function GraphStudio({
                     events={liveEvents}
                     running={running}
                     executionId={executionId}
-                    onNode={openSettings}
-                    onCancel={() => {
-                      api(`/api/executions/${executionId}/cancel`, {})
-                        .then(() =>
-                          setMessage('Interruzione richiesta: attendo il completamento dell’azione in corso.'),
-                        )
-                        .catch(e => setError(e.message));
-                    }}
+                    onNode={inspectNodeArtifacts}
+                    onCancel={cancelActiveExecution}
                   />
                 ) : (
                   <div className="studio-dock-empty">
@@ -2504,35 +2767,54 @@ export function GraphStudio({
             {dockTab === 'validation' && (
               <div role="tabpanel" aria-label="Validazione" className="studio-dock-pane">
                 <section className="studio-validation">
-                  <div className={validationError ? 'invalid' : activePlan ? 'valid' : 'pending'}>
-                    {validationError ? (
+                  <div className={hasValidationErrors ? 'invalid' : activePlan ? 'valid' : 'pending'}>
+                    {hasValidationErrors ? (
                       <X size={16} />
                     ) : activePlan ? (
                       <ShieldCheck size={16} />
-                    ) : !index ? (
-                      <GitBranch size={16} />
                     ) : (
                       <LoaderCircle size={15} className="spin" />
                     )}
                     <strong>
-                      {validationError
-                        ? 'Flowgraph da correggere'
-                        : activePlan
-                          ? 'Collegamenti validi'
-                          : !index
-                            ? 'Bozza Flowgraph'
+                      {hasValidationErrors
+                        ? `Flowgraph da correggere (${validationErrors.length || 1})`
+                        : activePlan?.draft
+                          ? 'Bozza Flowgraph valida'
+                          : activePlan
+                            ? 'Collegamenti validi'
                             : 'Validazione in corso…'}
                     </strong>
                     <span>
-                      {validationError ||
-                        (activePlan
+                      {hasValidationErrors
+                        ? 'Clicca su un errore per selezionare e centrare il nodo nel canvas.'
+                        : activePlan
                           ? `${graph.nodes.length} nodi · fino a ${activePlan.max_api_calls_estimate} richieste API · ${activePlan.max_search_queries} query di ricerca`
-                          : !index
-                            ? 'Aggiungi e collega i moduli dalla libreria. Per validare ed eseguire, indicizza i documenti quando vuoi.'
-                            : '')}
+                          : ''}
                     </span>
                   </div>
-                  {activePlan && (
+                  {validationErrors.length > 0 && (
+                    <ul className="studio-validation-errors" aria-label="Errori di validazione Flowgraph">
+                      {validationErrors.map((err, i) => (
+                        <li key={`${err.code}-${err.node_id ?? 'global'}-${i}`}>
+                          {err.node_id ? (
+                            <button
+                              type="button"
+                              className="studio-validation-item clickable"
+                              onClick={() => focusNodeOnCanvas(err.node_id!)}
+                            >
+                              <span className="studio-validation-node-badge">{err.node_id}</span>
+                              <span>{err.message}</span>
+                            </button>
+                          ) : (
+                            <div className="studio-validation-item">
+                              <span>{err.message}</span>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {activePlan && activePlan.valid && activePlan.order.length > 0 && (
                     <p>
                       Ordine previsto:{' '}
                       {activePlan.order
@@ -2540,12 +2822,27 @@ export function GraphStudio({
                         .join(' → ')}
                     </p>
                   )}
-                  {activePlan?.warnings.map((warning, i) => (
-                    <p className="studio-warning" key={i}>
-                      {warning}
-                    </p>
-                  ))}
-                  {activePlan && !activePlan.dense_ready && (
+                  {activePlan?.warnings.map((warning, i) => {
+                    const colonIndex = warning.indexOf(':');
+                    const candidateNode = colonIndex > 0 ? warning.slice(0, colonIndex).trim() : '';
+                    const matchingNode = candidateNode && nodes.some(n => n.id === candidateNode) ? candidateNode : null;
+                    return matchingNode ? (
+                      <button
+                        type="button"
+                        className="studio-warning studio-warning-btn"
+                        key={i}
+                        onClick={() => focusNodeOnCanvas(matchingNode)}
+                      >
+                        <span className="studio-validation-node-badge">{matchingNode}</span>
+                        <span>{warning.slice(colonIndex + 1).trim()}</span>
+                      </button>
+                    ) : (
+                      <p className="studio-warning" key={i}>
+                        {warning}
+                      </p>
+                    );
+                  })}
+                  {activePlan && index && !activePlan.dense_ready && (
                     <button
                       type="button"
                       className="secondary-button"
@@ -2556,7 +2853,7 @@ export function GraphStudio({
                       <ArrowRight size={13} />
                     </button>
                   )}
-                  {activePlan && (!activePlan.knowledge_ready || !activePlan.knowledge_vectors_ready) && (
+                  {activePlan && index && (!activePlan.knowledge_ready || !activePlan.knowledge_vectors_ready) && (
                     <button
                       type="button"
                       className="secondary-button"

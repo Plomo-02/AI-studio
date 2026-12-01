@@ -313,17 +313,25 @@ def create_app(
     def validate_graph(body: GraphRequest):
         from raglab.graph_studio import execution_plan
 
+        if body.index_id:
+            index = current_index(body.index_id)
+        else:
+            try:
+                index = store.load_index()
+            except ValueError:
+                index = None
         try:
             embedding_config = embedder.config if embedder else EmbeddingConfig.from_env()
             return execution_plan(
                 body.graph,
-                current_index(body.index_id),
+                index,
                 store,
                 embedding_config,
                 generate=body.generate,
                 max_api_calls=body.max_api_calls,
                 conversation_id=body.conversation_id,
                 task_generator=task_generator,
+                allow_invalid=True,
             )
         except ValueError as error:
             raise HTTPException(422, str(error)) from None

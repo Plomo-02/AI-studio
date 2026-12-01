@@ -37,6 +37,13 @@ export type StudioNodeData = {
   order?: number;
   reason?: string;
   duration?: number;
+  step?: number;
+  iteration?: number;
+  maxIterations?: number;
+  activeTool?: string;
+  operation?: string;
+  route?: string;
+  hasError?: boolean;
   disabled?: boolean;
   connectingPort?: ConnectingPortInfo | null;
   indexSummary?: {
@@ -163,7 +170,7 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
   const update = useUpdateNodeInternals();
   useEffect(() => {
     update(id);
-  }, [data.reverse, data.kind, data.status, id, update]);
+  }, [data.reverse, data.kind, data.status, data.step, data.iteration, data.activeTool, id, update]);
 
   const Icon = icons[data.kind as keyof typeof icons] ?? Circle;
   const p = { ...data.definition.defaults, ...data.parameters };
@@ -174,10 +181,16 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
     Object.keys(data.definition.outputs).length,
   );
   const connecting = data.connectingPort;
+  const hasRuntimeBadges =
+    data.iteration != null ||
+    data.step != null ||
+    Boolean(data.activeTool) ||
+    Boolean(data.operation && data.status === 'running') ||
+    Boolean(data.route);
 
   return (
     <div
-      className={`studio-node ${selected ? 'selected' : ''} ${data.status ?? ''} ${data.reverse ? 'reverse' : ''}`}
+      className={`studio-node ${selected ? 'selected' : ''} ${data.status ?? ''} ${data.hasError ? 'has-error' : ''} ${data.reverse ? 'reverse' : ''}`}
       data-node-kind={data.kind}
       style={{ minHeight: Math.max(132, 92 + portCount * 20) }}
     >
@@ -225,6 +238,25 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
             {data.order != null ? `${data.order}. ` : ''}
             {stateLabels[data.status] ?? data.status}
           </span>
+        </div>
+      )}
+
+      {hasRuntimeBadges && (
+        <div className="node-live-badges">
+          {data.iteration != null && (
+            <span className="node-runtime-badge">
+              ciclo {data.iteration}
+              {data.maxIterations ? `/${data.maxIterations}` : ''}
+            </span>
+          )}
+          {data.step != null && <span className="node-runtime-badge">passo {data.step}</span>}
+          {data.activeTool && <span className="node-runtime-badge tool">tool: {data.activeTool}</span>}
+          {!data.activeTool && data.operation && data.status === 'running' && (
+            <span className="node-runtime-badge">{data.operation}</span>
+          )}
+          {data.route && (
+            <span className="node-runtime-badge">percorso {data.route.toUpperCase()}</span>
+          )}
         </div>
       )}
 
