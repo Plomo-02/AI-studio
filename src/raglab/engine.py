@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from raglab.graphs import INGESTION, QUERY, Graph
 from raglab.observability import traced
+from raglab.progress import ExecutionCancelledError
 from raglab.storage import Store
 
 
@@ -100,6 +101,9 @@ def execute_graph(
                 else "completed"
             )
             event.update(status=status, output_artifact=store.put_json(serializable(outputs[node_id])))
+        except ExecutionCancelledError as error:
+            event.update(status="cancelled", error=str(error), error_type=type(error).__name__)
+            raise
         except Exception as error:
             event.update(status="failed", error=str(error), error_type=type(error).__name__)
             raise
@@ -136,7 +140,7 @@ def flow_summary(graph: Graph, trace: list[dict]) -> dict:
             (b for b in event.get("input_bindings", []) if b["target_port"] == edge.target_port), None
         )
         status = states[edge.target]
-        if status in {"completed", "failed", "bypassed", "skipped"}:
+        if status in {"completed", "failed", "cancelled", "bypassed", "skipped"}:
             status = (
                 "inactive" if status == "skipped" or not binding or not binding["available"] else "passed"
             )
@@ -155,7 +159,9 @@ def flow_summary(graph: Graph, trace: list[dict]) -> dict:
         "implementation": "edge-flow-v1",
         "result_node": output_node(graph).id,
         "planned_order": planned,
-        "executed_order": [e["node_id"] for e in trace if e["status"] in {"completed", "failed", "bypassed"}],
+        "executed_order": [
+            e["node_id"] for e in trace if e["status"] in {"completed", "failed", "cancelled", "bypassed"}
+        ],
         "node_states": states,
         "index_refs": {
             n.id: events[n.id].get("diagnostics", {}).get("index_id")

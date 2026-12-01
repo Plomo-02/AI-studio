@@ -26,7 +26,7 @@ class Ledger:
         self.node_id = node_id
 
     def call(self, kind, estimate, action):
-        from raglab.progress import checkpoint, emit
+        from raglab.progress import ExecutionCancelledError, checkpoint, emit
 
         checkpoint()
         if self.reserved_calls + 1 > self.max_calls or self.reserved_tokens + estimate > self.max_tokens:
@@ -43,6 +43,9 @@ class Ledger:
         try:
             value, diagnostics = action()
             return value, diagnostics
+        except ExecutionCancelledError:
+            status = "cancelled"
+            raise
         except GenerationError as error:
             diagnostics, status = error.diagnostics, "failed"
             raise

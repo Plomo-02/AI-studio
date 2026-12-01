@@ -630,6 +630,8 @@ def build_knowledge(
     max_seconds=300,
     generator=None,
     activate=True,
+    owner_boot_id: str | None = None,
+    on_progress=None,
 ):
     chunks, _ = scoped_chunks(index, config)
     plan = build_plan(index, config, store, max_calls, max_tokens, generator)
@@ -637,13 +639,20 @@ def build_knowledge(
     ledger = Ledger(store, job_id, max_calls, max_tokens)
     started = time.monotonic()
     report.update(
-        status="running", owner_pid=os.getpid(), plan=plan, processed_chunks=0, cached_extractions=0
+        status="running",
+        owner_pid=os.getpid(),
+        owner_boot_id=owner_boot_id,
+        plan=plan,
+        processed_chunks=0,
+        cached_extractions=0,
     )
 
     def progress():
         report["ledger"] = ledger.summary()
         report["duration_ms"] = (time.monotonic() - started) * 1000
         store.save_knowledge_job(report)
+        if on_progress is not None:
+            on_progress(report)
 
     def check():
         if store.knowledge_cancelled(job_id):

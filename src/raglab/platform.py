@@ -23,6 +23,8 @@ from raglab.accounts import Accounts, UserSettings
 from raglab.api import create_app as create_workspace_app
 from raglab.config import PlatformConfig
 from raglab.http_client import close_http_clients, pooled_client
+from raglab.locks import ResourceLockRegistry
+from raglab.observability import flush as flush_observability
 from raglab.pdf_models import ParsingDefaults
 from raglab.runtime import settings
 
@@ -59,13 +61,14 @@ def create_app(
     async def lifespan(_app: FastAPI):
         yield
         close_http_clients()
+        flush_observability()
 
     app = FastAPI(title="AI Studio · account personali", lifespan=lifespan)
     app.state.accounts = accounts
     app.state.config = platform_config
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform_config.allowed_hosts))
     workspaces, apps_lock, attempts = {}, threading.RLock(), {}
-    catalog = {"at": 0, "models": []}
+    catalog, catalog_lock = {"at": 0, "models": []}, threading.Lock()
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
@@ -85,6 +88,8 @@ def create_app(
                 else:
                     workspace_app = workspace_factory(accounts.workspace(user), tokenizer_dir)
                     workspace_app.state.config = platform_config
+                    if not hasattr(workspace_app.state, "locks"):
+                        workspace_app.state.locks = ResourceLockRegistry()
                 workspaces[user["id"]] = workspace_app
             return workspaces[user["id"]]
 
@@ -176,38 +181,40 @@ def create_app(
     @app.post("/api/account/settings")
     def save_settings(body: SaveSettings, request: Request):
         workspace_app = inner(request.state.user)
-        if not workspace_app.state.active.acquire(blocking=False):
-            raise HTTPException(409, "Attendere la fine dell'operazione in corso")
-        try:
-            if "parsing" not in body.settings.model_fields_set:
-                previous = UserSettings.model_validate(accounts.user(request.state.user["id"])["settings"])
-                body.settings = body.settings.model_copy(update={"parsing": previous.parsing})
-            if body.settings.embedding.multimodal_mode != "text":
-                candidates = models_catalog()["models"]
-                model = next(
-                    (
-                        m
-                        for m in candidates
-                        if m["kind"] == "embedding" and m["id"] == body.settings.embedding.model
-                    ),
-                    None,
-                )
-                if model is None or "image" not in model["input_modalities"]:
-                    raise ValueError(
-                        "Il modello embedding non risulta compatibile con immagini nel catalogo OpenRouter"
+        with workspace_app.state.locks.hold(
+            "account_settings", "Attendere la fine del salvataggio delle impostazioni"
+        ):
+            try:
+                if "parsing" not in body.settings.model_fields_set:
+                    previous = UserSettings.model_validate(
+                        accounts.user(request.state.user["id"])["settings"]
                     )
-            if body.settings.embedding.query_template.count(
-                "{}"
-            ) != 1 or "{" in body.settings.embedding.query_template.replace("{}", ""):
-                raise ValueError("Il template embedding deve contenere un solo segnaposto {}")
-            user = accounts.save(
-                request.state.user, body.settings, body.key_action, body.api_key, body.persist_key
-            )
-            return accounts.public(user)
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from None
-        finally:
-            workspace_app.state.active.release()
+                    body.settings = body.settings.model_copy(update={"parsing": previous.parsing})
+                if body.settings.embedding.multimodal_mode != "text":
+                    candidates = models_catalog()["models"]
+                    model = next(
+                        (
+                            m
+                            for m in candidates
+                            if m["kind"] == "embedding" and m["id"] == body.settings.embedding.model
+                        ),
+                        None,
+                    )
+                    if model is None or "image" not in model["input_modalities"]:
+                        raise ValueError(
+                            "Il modello embedding non risulta compatibile con immagini nel catalogo "
+                            "OpenRouter"
+                        )
+                if body.settings.embedding.query_template.count(
+                    "{}"
+                ) != 1 or "{" in body.settings.embedding.query_template.replace("{}", ""):
+                    raise ValueError("Il template embedding deve contenere un solo segnaposto {}")
+                user = accounts.save(
+                    request.state.user, body.settings, body.key_action, body.api_key, body.persist_key
+                )
+                return accounts.public(user)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
 
     @app.get("/api/account/parsing-defaults")
     def parsing_defaults(request: Request):
@@ -216,14 +223,12 @@ def create_app(
     @app.post("/api/account/parsing-defaults")
     def save_parsing_defaults(body: ParsingDefaults, request: Request):
         workspace_app = inner(request.state.user)
-        if not workspace_app.state.active.acquire(blocking=False):
-            raise HTTPException(409, "Attendere la fine dell'operazione in corso")
-        try:
+        with workspace_app.state.locks.hold(
+            "parsing_defaults", "Attendere la fine del salvataggio delle impostazioni di parsing"
+        ):
             user = accounts.user(request.state.user["id"])
             config = UserSettings.model_validate(user["settings"]).model_copy(update={"parsing": body})
             return accounts.public(accounts.save(user, config))
-        finally:
-            workspace_app.state.active.release()
 
     @app.post("/api/account/import-local-key")
     def import_local(request: Request):
@@ -241,42 +246,43 @@ def create_app(
 
     @app.get("/api/models/catalog")
     def models_catalog():
-        if catalog["at"] < time.monotonic() - 300:
-            try:
-                models = []
-                with pooled_client(timeout=30, follow_redirects=False) as client:
-                    for kind, endpoint in (("chat", "models"), ("embedding", "embeddings/models")):
-                        response = client.get("https://openrouter.ai/api/v1/" + endpoint)
-                        response.raise_for_status()
-                        for model in response.json()["data"]:
-                            models.append(
-                                {
-                                    "id": model["id"],
-                                    "name": model.get("name", model["id"]),
-                                    "kind": kind,
-                                    "input_modalities": model.get("architecture", {}).get(
-                                        "input_modalities", ["text"]
-                                    ),
-                                    "context_length": model.get("context_length"),
-                                    "pricing": model.get("pricing"),
-                                    "supported_parameters": model.get("supported_parameters", []),
-                                    "recommended_dimensions": {
-                                        "google/gemini-embedding-2": 3072,
-                                        "google/gemini-embedding-2-preview": 3072,
-                                        "amazon/titan-embed-image-v1": 1024,
-                                        "qwen/qwen3-embedding-8b": 4096,
-                                        "qwen/qwen3-embedding-4b": 2560,
-                                        "openai/text-embedding-3-small": 1536,
-                                        "openai/text-embedding-3-large": 3072,
-                                    }.get(model["id"]),
-                                }
-                            )
-                catalog.update(at=time.monotonic(), models=models)
-            except (httpx.HTTPError, ValueError, KeyError):
-                raise HTTPException(
-                    502, "Catalogo OpenRouter non disponibile; è possibile inserire manualmente gli ID"
-                ) from None
-        return {"models": catalog["models"], "source": "https://openrouter.ai/api/v1/models"}
+        with catalog_lock:
+            if catalog["at"] < time.monotonic() - 300:
+                try:
+                    models = []
+                    with pooled_client(timeout=30, follow_redirects=False) as client:
+                        for kind, endpoint in (("chat", "models"), ("embedding", "embeddings/models")):
+                            response = client.get("https://openrouter.ai/api/v1/" + endpoint)
+                            response.raise_for_status()
+                            for model in response.json()["data"]:
+                                models.append(
+                                    {
+                                        "id": model["id"],
+                                        "name": model.get("name", model["id"]),
+                                        "kind": kind,
+                                        "input_modalities": model.get("architecture", {}).get(
+                                            "input_modalities", ["text"]
+                                        ),
+                                        "context_length": model.get("context_length"),
+                                        "pricing": model.get("pricing"),
+                                        "supported_parameters": model.get("supported_parameters", []),
+                                        "recommended_dimensions": {
+                                            "google/gemini-embedding-2": 3072,
+                                            "google/gemini-embedding-2-preview": 3072,
+                                            "amazon/titan-embed-image-v1": 1024,
+                                            "qwen/qwen3-embedding-8b": 4096,
+                                            "qwen/qwen3-embedding-4b": 2560,
+                                            "openai/text-embedding-3-small": 1536,
+                                            "openai/text-embedding-3-large": 3072,
+                                        }.get(model["id"]),
+                                    }
+                                )
+                    catalog.update(at=time.monotonic(), models=models)
+                except (httpx.HTTPError, ValueError, KeyError):
+                    raise HTTPException(
+                        502, "Catalogo OpenRouter non disponibile; è possibile inserire manualmente gli ID"
+                    ) from None
+            return {"models": list(catalog["models"]), "source": "https://openrouter.ai/api/v1/models"}
 
     static_dir = Path(__file__).parent / "static"
 

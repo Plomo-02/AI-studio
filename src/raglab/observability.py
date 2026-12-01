@@ -1,16 +1,19 @@
 """Optional local Langfuse tracing. Inference never depends on the trace exporter."""
 
+import atexit
 import functools
 import inspect
 import logging
 import os
 import re
+import threading
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
 log = logging.getLogger(__name__)
 _client = None
+_client_lock = threading.Lock()
 
 
 def redact(value):
@@ -45,31 +48,42 @@ def client():
     global _client
     if _client is not None:
         return _client
-    path = os.environ.get("RAG_TRACE_ENV_FILE")
-    if not path and os.environ.get("RAG_TRACE_ENABLED", "").lower() != "true":
-        return None
-    env = {**(dotenv_values(path) if path else {}), **os.environ}
-    if env.get("RAG_TRACE_ENABLED", "").lower() != "true":
-        return None
-    endpoint = env.get("LANGFUSE_BASE_URL", "http://localhost:3000")
-    if urlsplit(endpoint).hostname not in {"localhost", "127.0.0.1", "::1"}:
-        raise ValueError("Questa integrazione invia trace soltanto a Langfuse locale")
-    from langfuse import Langfuse
+    with _client_lock:
+        if _client is not None:
+            return _client
+        path = os.environ.get("RAG_TRACE_ENV_FILE")
+        if not path and os.environ.get("RAG_TRACE_ENABLED", "").lower() != "true":
+            return None
+        env = {**(dotenv_values(path) if path else {}), **os.environ}
+        if env.get("RAG_TRACE_ENABLED", "").lower() != "true":
+            return None
+        endpoint = env.get("LANGFUSE_BASE_URL", "http://localhost:3000")
+        if urlsplit(endpoint).hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("Questa integrazione invia trace soltanto a Langfuse locale")
+        from langfuse import Langfuse
 
-    _client = Langfuse(
-        public_key=env.get("LANGFUSE_PUBLIC_KEY"),
-        secret_key=env.get("LANGFUSE_SECRET_KEY"),
-        base_url=endpoint,
-        environment="ai-studio-local",
-        timeout=5,
-        mask=lambda data, **kwargs: redact(data),
-    )
-    return _client
+        _client = Langfuse(
+            public_key=env.get("LANGFUSE_PUBLIC_KEY"),
+            secret_key=env.get("LANGFUSE_SECRET_KEY"),
+            base_url=endpoint,
+            environment="ai-studio-local",
+            timeout=5,
+            mask=lambda data, **kwargs: redact(data),
+        )
+        return _client
 
 
 def flush():
-    if _client is not None:
-        _client.flush()
+    with _client_lock:
+        observer = _client
+    if observer is not None:
+        try:
+            observer.flush()
+        except Exception:
+            log.warning("Impossibile scaricare le trace locali alla chiusura")
+
+
+atexit.register(flush)
 
 
 def traced(name, *, kind="span", fields=(), result_fields=None):

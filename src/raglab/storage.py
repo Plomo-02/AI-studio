@@ -54,6 +54,7 @@ def configure_sqlite(connection: sqlite3.Connection) -> sqlite3.Connection:
 class Store:
     def __init__(self, root: Path):
         self.root = root
+        self.boot_id: str | None = None
         self.artifacts = root / "artifacts"
         self.artifacts.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
@@ -63,7 +64,7 @@ class Store:
                 );
                 CREATE TABLE IF NOT EXISTS runs (
                     id TEXT PRIMARY KEY, status TEXT NOT NULL, started_at TEXT NOT NULL,
-                    finished_at TEXT, artifact_hash TEXT
+                    finished_at TEXT, artifact_hash TEXT, boot_id TEXT
                 );
                 CREATE TABLE IF NOT EXISTS web_run_metadata (
                     run_id TEXT PRIMARY KEY, artifact_hash TEXT NOT NULL
@@ -108,6 +109,9 @@ class Store:
                     through_sequence INTEGER NOT NULL, artifact_hash TEXT NOT NULL
                 );
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(runs)").fetchall()}
+            if "boot_id" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN boot_id TEXT")
 
     @contextmanager
     def connection(self):
@@ -318,17 +322,27 @@ class Store:
             )
         return result
 
-    def start_run(self) -> str:
+    def start_run(self, boot_id: str | None = None) -> str:
         run_id = uuid4().hex
         from raglab.progress import emit
 
         emit("run_started", run_id=run_id)
+        effective_boot_id = boot_id if boot_id is not None else self.boot_id
         with self.connection() as db:
             db.execute(
-                "INSERT INTO runs (id,status,started_at) VALUES (?,?,?)",
-                (run_id, "running", datetime.now(UTC).isoformat()),
+                "INSERT INTO runs (id,status,started_at,boot_id) VALUES (?,?,?,?)",
+                (run_id, "running", datetime.now(UTC).isoformat(), effective_boot_id),
             )
         return run_id
+
+    def reconcile_runs(self, current_boot_id: str) -> None:
+        """Mark stale `running` runs from previous boots as `interrupted`."""
+        with self.connection() as db:
+            db.execute(
+                "UPDATE runs SET status='interrupted', finished_at=? "
+                "WHERE status='running' AND (boot_id IS NULL OR boot_id != ?)",
+                (datetime.now(UTC).isoformat(), current_boot_id),
+            )
 
     def save_knowledge_graph(self, graph):
         artifact = self.put_json(graph.model_dump(mode="json"))

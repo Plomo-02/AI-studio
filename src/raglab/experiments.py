@@ -25,7 +25,7 @@ from raglab.judging import judge_answer
 from raglab.metrics import retrieval_quality, run_metrics
 from raglab.models import ChunkConfig, Contract, Hit, RetrievalConfig, digest
 from raglab.pipeline import Ledger
-from raglab.progress import checkpoint, current, emit
+from raglab.progress import ExecutionCancelledError, checkpoint, current, emit
 from raglab.service import query
 from raglab.storage import write_json
 
@@ -442,7 +442,11 @@ def search(
                     winner,
                     *([baseline] if baseline and baseline["id"] != winner["id"] else []),
                 ]:
-                    rows = [trial(candidate, question, "test") for question in test]
+                    rows = []
+                    for question in test:
+                        checkpoint()
+                        rows.append(trial(candidate, question, "test"))
+                        checkpoint()
                     report["holdout"].append(
                         {
                             "variant_id": candidate["id"],
@@ -452,12 +456,12 @@ def search(
                     )
                     update(report)
         report["status"] = "completed"
+    except ExecutionCancelledError as error:
+        report["status"] = "cancelled"
+        report["error"] = str(error)
+        report["best"] = None
     except ConfigurationError as error:
-        report["status"] = (
-            "cancelled"
-            if current.get() and current.get()["cancel"].is_set()
-            else ("budget_exhausted" if "Budget" in str(error) else "failed")
-        )
+        report["status"] = "budget_exhausted" if "Budget" in str(error) else "failed"
         report["error"] = str(error)
         report["best"] = None
     except Exception as error:
@@ -473,7 +477,7 @@ def search(
 def install(
     app,
     store,
-    active,
+    locks,
     get_counter,
     *,
     generator=None,
@@ -481,13 +485,22 @@ def install(
     judge_generator=None,
     embedder=None,
     reranker=None,
+    jobs=None,
 ):
-    jobs = {}
+    boot_id = jobs.boot_id if jobs is not None else uuid4().hex
+    exp_jobs, jobs_lock = {}, threading.Lock()
     directory = store.root / "experiments"
     directory.mkdir(exist_ok=True)
     for path in directory.glob("*.json"):
-        previous = json.loads(path.read_text(encoding="utf-8"))
-        if previous.get("status") == "running":
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if (
+            isinstance(previous, dict)
+            and previous.get("status") == "running"
+            and previous.get("owner_boot_id") != boot_id
+        ):
             write_json(
                 path,
                 {
@@ -510,7 +523,12 @@ def install(
 
     @app.get("/api/experiments")
     def history():
-        records = [detail(p.stem) for p in directory.glob("*.json")]
+        records = []
+        for path in directory.glob("*.json"):
+            try:
+                records.append(detail(path.stem))
+            except (HTTPException, OSError, ValueError, UnicodeDecodeError):
+                continue
         return [
             {
                 "id": r["id"],
@@ -526,8 +544,9 @@ def install(
     def detail(identifier: str):
         if len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
             raise HTTPException(404, "Esperimento non trovato")
-        if identifier in jobs:
-            job = jobs[identifier]
+        with jobs_lock:
+            job = exp_jobs.get(identifier)
+        if job is not None:
             with job["lock"]:
                 snapshot = copy.deepcopy(job["report"])
                 if not job.get("finished"):
@@ -536,7 +555,10 @@ def install(
         path = directory / f"{identifier}.json"
         if not path.is_file():
             raise HTTPException(404, "Esperimento non presente in questo account")
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            raise HTTPException(404, "Esperimento corrotto o illeggibile") from None
 
     @app.post("/api/experiments")
     def start(body: SearchRequest):
@@ -546,7 +568,7 @@ def install(
                 raise ValueError("Nessuna configurazione eseguibile nella griglia")
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
-        if not active.acquire(blocking=False):
+        if locks.has_prefix("execution:") or not locks.try_acquire("experiment"):
             raise HTTPException(409, "Attendi il completamento dell’esecuzione in corso")
         identifier = uuid4().hex
         logs = store.root / "execution-events"
@@ -559,26 +581,29 @@ def install(
             "path": logs / f"{identifier}.jsonl",
             "finished": False,
         }
-        jobs[identifier] = job
         path = directory / f"{identifier}.json"
         initial = {
             "id": identifier,
             "name": body.name,
             "status": "running",
+            "owner_boot_id": boot_id,
             "created_at": datetime.now(UTC).isoformat(),
             "variants": [],
             "plan": overview,
         }
         job["report"] = initial
+        with jobs_lock:
+            exp_jobs[identifier] = job
         try:
             write_json(path, initial)
         except Exception:
-            jobs.pop(identifier, None)
-            active.release()
+            with jobs_lock:
+                exp_jobs.pop(identifier, None)
+            locks.release("experiment")
             raise
 
         def persist(value):
-            snapshot = copy.deepcopy({**value, "id": identifier})
+            snapshot = copy.deepcopy({**value, "id": identifier, "owner_boot_id": boot_id})
             write_json(path, snapshot)
             with job["lock"]:
                 job["report"] = snapshot
@@ -606,20 +631,23 @@ def install(
             finally:
                 current.reset(token)
                 with job["lock"]:
-                    active.release()
                     job["finished"] = True
-                for old in list(jobs)[:-20]:
-                    if jobs[old].get("finished"):
-                        del jobs[old]
+                locks.release("experiment")
+                with jobs_lock:
+                    for old in list(exp_jobs)[:-20]:
+                        if exp_jobs[old].get("finished"):
+                            del exp_jobs[old]
 
         threading.Thread(target=lambda: context.run(run), daemon=True).start()
         return {"id": identifier}
 
     @app.post("/api/experiments/{identifier}/cancel")
     def cancel(identifier: str):
-        if identifier not in jobs or jobs[identifier].get("finished"):
+        with jobs_lock:
+            job = exp_jobs.get(identifier)
+        if job is None or job.get("finished"):
             raise HTTPException(409, "Esperimento già terminato o server riavviato")
-        jobs[identifier]["cancel"].set()
+        job["cancel"].set()
         return {"cancel_requested": True}
 
     @app.post("/api/experiments/{identifier}/recommendation")

@@ -12,6 +12,10 @@ from fastapi.responses import FileResponse
 current = ContextVar("raglab_progress", default=None)
 
 
+class ExecutionCancelledError(Exception):
+    """Raised cooperatively when a live execution or job is cancelled."""
+
+
 def emit(kind, **data):
     job = current.get()
     if job is not None:
@@ -30,9 +34,7 @@ def emit(kind, **data):
 def checkpoint():
     job = current.get()
     if job is not None and job["cancel"].is_set():
-        from raglab.generation import ConfigurationError
-
-        raise ConfigurationError("Esecuzione interrotta dall’utente prima dell’azione successiva")
+        raise ExecutionCancelledError("Esecuzione interrotta dall’utente prima dell’azione successiva")
 
 
 def install(app, store, ask, request_model):
@@ -67,13 +69,25 @@ def install(app, store, ask, request_model):
             try:
                 emit("execution_started")
                 result = ask(body)
-                emit("execution_finished", status=result["status"], run_id=result["run_id"])
+                final_status = result.get("status", "completed")
+                if final_status == "cancelled":
+                    emit("execution_finished", status="cancelled", run_id=result["run_id"])
+                    with job["lock"]:
+                        job.update(result=result, status="cancelled", error=result.get("error"))
+                else:
+                    emit("execution_finished", status=final_status, run_id=result["run_id"])
+                    with job["lock"]:
+                        job.update(result=result, status="completed")
+            except ExecutionCancelledError as error:
+                message = str(error)
+                emit("execution_finished", status="cancelled", error=message)
                 with job["lock"]:
-                    job.update(result=result, status="completed")
+                    job.update(status="cancelled", error=message)
             except Exception as error:
+                message = str(getattr(error, "detail", error))
+                emit("execution_failed", error=message)
                 with job["lock"]:
-                    job.update(status="failed", error=str(getattr(error, "detail", error)))
-                emit("execution_failed", error=job["error"])
+                    job.update(status="failed", error=message)
             finally:
                 current.reset(token)
 
@@ -81,9 +95,10 @@ def install(app, store, ask, request_model):
         return {"id": identifier}
 
     def find(identifier):
-        if identifier not in jobs:
-            raise HTTPException(404, "Esecuzione non presente in questo account o server riavviato")
-        return jobs[identifier]
+        with guard:
+            if identifier not in jobs:
+                raise HTTPException(404, "Esecuzione non presente in questo account o server riavviato")
+            return jobs[identifier]
 
     @app.get("/api/executions/{identifier}")
     def poll(identifier: str, after: int = 0):

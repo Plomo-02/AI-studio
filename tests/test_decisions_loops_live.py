@@ -364,7 +364,9 @@ def test_live_events_arrive_before_completion_and_cancel_stops_next_action(lab):
         if result["status"] != "running":
             break
         time.sleep(0.01)
-    assert result["result"]["status"] == "blocked_configuration"
+    assert result["status"] == "cancelled"
+    assert result["result"]["status"] == "cancelled"
+    assert any(e["kind"] == "execution_finished" and e["status"] == "cancelled" for e in result["events"])
     assert len(result["result"]["pipeline"]["calls"]) == 1
     logs = client.get(f"/api/executions/{identifier}/logs")
     assert logs.status_code == 200 and '"kind": "call_started"' in logs.text

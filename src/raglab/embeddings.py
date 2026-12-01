@@ -259,7 +259,16 @@ def indexing_plan(index: IndexSnapshot, store: Store, config: EmbeddingConfig) -
     }
 
 
-def prepare_vectors(index: IndexSnapshot, store: Store, embedder: OpenRouterEmbedder) -> dict:
+def prepare_vectors(
+    index: IndexSnapshot,
+    store: Store,
+    embedder: OpenRouterEmbedder,
+    *,
+    cancel_check=None,
+    on_progress=None,
+) -> dict:
+    from raglab.progress import ExecutionCancelledError
+
     config = embedder.config
     existing = store.load_vector_index(index.id, config.semantic_hash())
     if existing:
@@ -280,8 +289,11 @@ def prepare_vectors(index: IndexSnapshot, store: Store, embedder: OpenRouterEmbe
     path = store.root / "embedding-preparations" / f"{preparation_id}.json"
     write_json(path, report)
     started = time.perf_counter()
+    total_batches = len(plan["batches"])
     try:
-        for batch in plan["batches"]:
+        for batch_idx, batch in enumerate(plan["batches"], 1):
+            if cancel_check is not None:
+                cancel_check()
             if time.perf_counter() - started > 300:
                 raise ValueError("Tempo massimo di indicizzazione raggiunto; cache parziale conservata")
             vectors, diagnostics = embedder.embed([chunk_input(c, store, config) for c in batch])
@@ -295,6 +307,10 @@ def prepare_vectors(index: IndexSnapshot, store: Store, embedder: OpenRouterEmbe
                     },
                 )
             write_json(path, report)
+            if on_progress is not None:
+                on_progress(batch_idx, total_batches)
+        if cancel_check is not None:
+            cancel_check()
         matrix = np.concatenate(
             [
                 read_vectors(
@@ -323,6 +339,9 @@ def prepare_vectors(index: IndexSnapshot, store: Store, embedder: OpenRouterEmbe
         store.save_vector_index(index.id, config.semantic_hash(), manifest)
         report.update(status="completed", vector_index_id=manifest["id"])
         return {**manifest, "reused": False}
+    except ExecutionCancelledError as error:
+        report.update(status="cancelled", error=str(error))
+        raise
     except Exception as error:
         if isinstance(error, GenerationError):
             report["calls"].append(error.diagnostics)

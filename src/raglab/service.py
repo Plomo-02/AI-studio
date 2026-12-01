@@ -30,6 +30,7 @@ from raglab.observability import traced
 from raglab.parsing import parse_file
 from raglab.pipeline_models import ContextConfig
 from raglab.preparation import E5_REVISION, load_manifest
+from raglab.progress import ExecutionCancelledError
 from raglab.reporting import export_html
 from raglab.retrieval import retrieve
 from raglab.storage import Store, write_json
@@ -683,6 +684,8 @@ def query(
             trace,
             on_node=ledger.begin,
         )
+    except ExecutionCancelledError as error:
+        status, report["error"] = "cancelled", str(error)
     except ClarificationNeeded as error:
         status, report["error"] = "needs_clarification", str(error)
     except ConfigurationError as error:

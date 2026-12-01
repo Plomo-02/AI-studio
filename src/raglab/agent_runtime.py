@@ -10,7 +10,7 @@ from raglab.generation import GenerationError
 from raglab.models import Answer, Hit, RetrievalConfig
 from raglab.observability import traced
 from raglab.pipeline import json_task
-from raglab.progress import checkpoint, emit
+from raglab.progress import ExecutionCancelledError, checkpoint, emit
 from raglab.retrieval import retrieve
 from raglab.service import build_context
 
@@ -439,6 +439,9 @@ def run_loop(
                 audit=worker_audit,
                 memory=memory,
             )
+        except ExecutionCancelledError as error:
+            record.update(status="cancelled", error=str(error), error_type=type(error).__name__)
+            raise
         except Exception as error:
             record.update(status="failed", error=str(error), error_type=type(error).__name__)
             raise

@@ -18,10 +18,12 @@ from raglab.document_parsing import parse_document, parsing_plan
 from raglab.embeddings import OpenRouterEmbedder
 from raglab.generation import GenerationError
 from raglab.graphs import default_graphs
+from raglab.jobs import JobError, JobManager, respond
 from raglab.models import ChunkConfig, Document, RetrievalConfig, digest
 from raglab.parsing import MAX_FILE_BYTES
 from raglab.pdf_models import ParseConfig, current_parsing_defaults
 from raglab.pipeline import Ledger
+from raglab.progress import ExecutionCancelledError
 from raglab.semantic_chunking import prepare_semantics
 from raglab.storage import write_json
 
@@ -50,7 +52,8 @@ class ReparseRequest(BaseModel):
     document_names: list[str] = Field(default_factory=list, max_length=30)
 
 
-def install(app, store, active, counter, parser=None):
+def install(app, store, locks, counter, parser=None, *, jobs=None):
+    jobs = jobs or JobManager(store)
     directory = store.root / "imports"
 
     def path(identifier):
@@ -101,8 +104,6 @@ def install(app, store, active, counter, parser=None):
 
     @app.post("/api/documents/reparse")
     def reparse(body: ReparseRequest):
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'operazione è già in corso")
         try:
             index = store.load_index(body.index_id)
             names = set(body.document_names)
@@ -140,15 +141,11 @@ def install(app, store, active, counter, parser=None):
             return job
         except (OSError, ValueError) as error:
             raise HTTPException(422, str(error)) from None
-        finally:
-            active.release()
 
     @app.post("/api/documents/upload")
     async def upload(files: Annotated[list[UploadFile], File()]):
         if not 1 <= len(files) <= 30:
             raise HTTPException(422, "Caricare da 1 a 30 file")
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'operazione è già in corso")
         try:
             entries, names, total = [], set(), 0
             for file in files:
@@ -190,7 +187,6 @@ def install(app, store, active, counter, parser=None):
         finally:
             for file in files:
                 await file.close()
-            active.release()
 
     @app.get("/api/imports")
     def list_imports():
@@ -214,132 +210,170 @@ def install(app, store, active, counter, parser=None):
             raise HTTPException(422, str(error)) from None
 
     @app.post("/api/imports/{identifier}/parse")
-    def execute_parse(identifier: Identifier, body: ParseRequest):
-        job = load(identifier)
-        body = resolve(job, body)
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'operazione è già in corso")
-        if "parsing_runs" not in job:
-            job["parsing_runs"] = (
-                [{"operation_id": identifier, "pipeline": job["pipeline"], "status": job["status"]}]
-                if job.get("pipeline")
-                else []
-            )
-        ledger = Ledger(store, uuid4().hex, body.max_calls, body.max_tokens)
-        try:
-            planned = plan(job, body)
-            if not planned["within_budget"]:
-                raise ValueError(
-                    "Piano oltre il limite di chiamate; aumentare il cap o ridurre l'uso dei modelli"
+    def execute_parse(identifier: Identifier, body: ParseRequest, background: bool = False):
+        import_job = load(identifier)
+        body = resolve(import_job, body)
+        parse_files = [f for f in import_job["files"] if f["name"].lower().endswith((".md", ".pdf"))]
+
+        def work(ctx):
+            if "parsing_runs" not in import_job:
+                import_job["parsing_runs"] = (
+                    [
+                        {
+                            "operation_id": identifier,
+                            "pipeline": import_job["pipeline"],
+                            "status": import_job["status"],
+                        }
+                    ]
+                    if import_job.get("pipeline")
+                    else []
                 )
-            documents = []
-            attachments = {
-                f["name"].casefold(): f["raw_hash"]
-                for f in job["files"]
-                if f["name"].lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
-            }
-            for file in job["files"]:
-                if not file["name"].lower().endswith((".md", ".pdf")):
-                    continue
-                doc = parse_document(
-                    file["name"],
-                    store.read_bytes(file["raw_hash"]),
-                    body.config,
-                    store,
-                    ledger,
-                    parser,
-                    attachments=attachments,
-                )
-                documents.append(doc)
-            job.update(
-                status="parsed",
-                document_artifacts=[store.put_json(d.model_dump()) for d in documents],
-                parsing_config=body.config.model_dump(),
-                parsing_budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
-                parsing_hash=digest(body.model_dump()),
-                error=None,
-            )
-            return {**job, "documents": [d.model_dump() for d in documents]}
-        except (ValueError, GenerationError) as error:
-            job.update(status="failed", error=str(error))
-            raise HTTPException(422, str(error)) from None
-        finally:
-            job["pipeline"] = ledger.summary()
-            job["parsing_runs"].append(
-                {
-                    "operation_id": ledger.run_id,
-                    "pipeline": job["pipeline"],
-                    "status": job["status"],
-                    "config": body.config.model_dump(),
-                    "created_at": time.time(),
-                }
-            )
+            ledger = Ledger(store, uuid4().hex, body.max_calls, body.max_tokens)
             try:
-                write_json(path(identifier), job)
+                planned = plan(import_job, body)
+                if not planned["within_budget"]:
+                    raise ValueError(
+                        "Piano oltre il limite di chiamate; aumentare il cap o ridurre l'uso dei modelli"
+                    )
+                documents = []
+                attachments = {
+                    f["name"].casefold(): f["raw_hash"]
+                    for f in import_job["files"]
+                    if f["name"].lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+                }
+                for idx, file in enumerate(parse_files, 1):
+                    ctx.check_cancelled()
+                    ctx.update_progress(
+                        phase="parsing", processed=idx - 1, total=len(parse_files), current_file=file["name"]
+                    )
+                    doc = parse_document(
+                        file["name"],
+                        store.read_bytes(file["raw_hash"]),
+                        body.config,
+                        store,
+                        ledger,
+                        parser,
+                        attachments=attachments,
+                    )
+                    documents.append(doc)
+                    ctx.update_progress(
+                        phase="parsing", processed=idx, total=len(parse_files), current_file=file["name"]
+                    )
+                import_job.update(
+                    status="parsed",
+                    document_artifacts=[store.put_json(d.model_dump()) for d in documents],
+                    parsing_config=body.config.model_dump(),
+                    parsing_budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
+                    parsing_hash=digest(body.model_dump()),
+                    error=None,
+                )
+                return {**import_job, "documents": [d.model_dump() for d in documents]}
+            except ExecutionCancelledError as error:
+                import_job.update(status="cancelled", error=str(error))
+                raise
+            except (ValueError, GenerationError) as error:
+                import_job.update(status="failed", error=str(error))
+                raise JobError(str(error), 422) from None
             finally:
-                active.release()
+                import_job["pipeline"] = ledger.summary()
+                import_job["parsing_runs"].append(
+                    {
+                        "operation_id": ledger.run_id,
+                        "pipeline": import_job["pipeline"],
+                        "status": import_job["status"],
+                        "config": body.config.model_dump(),
+                        "created_at": time.time(),
+                    }
+                )
+                write_json(path(identifier), import_job)
+
+        handle = jobs.submit(
+            "parse",
+            work,
+            locks=locks,
+            lock_keys=(f"import:{identifier}",),
+            busy_message="Un'operazione su questa importazione è già in corso",
+            initial_progress={"phase": "planned", "processed": 0, "total": len(parse_files)},
+        )
+        return respond(handle, background=background, default_error_status=422)
 
     @app.post("/api/imports/{identifier}/index")
-    def execute_index(identifier: Identifier, body: IndexRequest):
-        job = load(identifier)
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'operazione è già in corso")
-        try:
-            if job["status"] not in {"parsed", "indexed"}:
-                raise ValueError("Eseguire e controllare il parsing prima dell'indicizzazione")
-            documents = [Document.model_validate(store.get_json(h)) for h in job["document_artifacts"]]
-            actual_counter = counter()
-            if body.collection_mode == "append":
-                try:
-                    previous = store.load_index()
-                except ValueError:
-                    previous = None
-                if previous:
-                    names = {d.name for d in documents}
-                    documents = [d for d in previous.documents if d.name not in names] + documents
-            actual_embedder = OpenRouterEmbedder() if body.chunking.strategy == "semantic" else None
-            budget = {"max_calls": body.max_embedding_calls, "max_tokens": body.max_embedding_tokens}
-            audit = {"calls": [], "evidence": [], "import_id": identifier}
-            if actual_embedder:
-                prepare_semantics(
-                    documents,
-                    body.chunking,
-                    actual_counter,
-                    store,
-                    actual_embedder,
-                    audit=audit,
-                    budget=budget,
+    def execute_index(identifier: Identifier, body: IndexRequest, background: bool = False):
+        import_job = load(identifier)
+        if import_job["status"] not in {"parsed", "indexed"}:
+            raise HTTPException(422, "Eseguire e controllare il parsing prima dell'indicizzazione")
+
+        def work(ctx):
+            try:
+                ctx.check_cancelled()
+                documents = [
+                    Document.model_validate(store.get_json(h)) for h in import_job["document_artifacts"]
+                ]
+                actual_counter = counter()
+                if body.collection_mode == "append":
+                    try:
+                        previous = store.load_index()
+                    except ValueError:
+                        previous = None
+                    if previous:
+                        names = {d.name for d in documents}
+                        documents = [d for d in previous.documents if d.name not in names] + documents
+                actual_embedder = OpenRouterEmbedder() if body.chunking.strategy == "semantic" else None
+                budget = {"max_calls": body.max_embedding_calls, "max_tokens": body.max_embedding_tokens}
+                audit = {"calls": [], "evidence": [], "import_id": identifier}
+                if actual_embedder:
+                    ctx.update_progress(phase="semantic_chunking", processed=0, total=len(documents))
+                    prepare_semantics(
+                        documents,
+                        body.chunking,
+                        actual_counter,
+                        store,
+                        actual_embedder,
+                        audit=audit,
+                        budget=budget,
+                    )
+                chunks = []
+                for idx, doc in enumerate(documents, 1):
+                    ctx.check_cancelled()
+                    ctx.update_progress(phase="chunking", processed=idx - 1, total=len(documents))
+                    chunks.extend(
+                        chunk_document(
+                            doc,
+                            body.chunking,
+                            actual_counter,
+                            store=store,
+                            embedder=actual_embedder,
+                            audit=audit,
+                            budget=budget,
+                        )
+                    )
+                    ctx.update_progress(phase="chunking", processed=idx, total=len(documents))
+                ctx.check_cancelled()
+                graph = default_graphs(body.chunking, RetrievalConfig())[0]
+                index = make_snapshot(
+                    documents, chunks, body.chunking, actual_counter, store, graph, audit, actual_embedder
                 )
-            chunks = [
-                c
-                for doc in documents
-                for c in chunk_document(
-                    doc,
-                    body.chunking,
-                    actual_counter,
-                    store=store,
-                    embedder=actual_embedder,
-                    audit=audit,
-                    budget=budget,
+                store.activate_index(index.id)
+                import_job.update(
+                    status="indexed",
+                    index_id=index.id,
+                    chunking_config=body.chunking.model_dump(),
+                    indexing_audit=audit,
                 )
-            ]
-            graph = default_graphs(body.chunking, RetrievalConfig())[0]
-            index = make_snapshot(
-                documents, chunks, body.chunking, actual_counter, store, graph, audit, actual_embedder
-            )
-            store.activate_index(index.id)
-            job.update(
-                status="indexed",
-                index_id=index.id,
-                chunking_config=body.chunking.model_dump(),
-                indexing_audit=audit,
-            )
-            write_json(path(identifier), job)
-            return {"index_id": index.id, "documents": len(documents), "chunks": len(chunks)}
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from None
-        finally:
-            active.release()
+                write_json(path(identifier), import_job)
+                return {"index_id": index.id, "documents": len(documents), "chunks": len(chunks)}
+            except ValueError as error:
+                raise JobError(str(error), 422) from None
+
+        handle = jobs.submit(
+            "import_index",
+            work,
+            locks=locks,
+            lock_keys=(f"import:{identifier}", "index_build"),
+            busy_message="Un'operazione di indicizzazione è già in corso",
+            initial_progress={"phase": "queued"},
+        )
+        return respond(handle, background=background, default_error_status=422)
 
     @app.get("/api/assets/{artifact}")
     def asset(artifact: HashId):
