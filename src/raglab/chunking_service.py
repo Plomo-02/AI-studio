@@ -128,8 +128,19 @@ def make_snapshot(documents, chunks, config, counter, store, graph, audit, embed
 
 
 def chunk_job(
-    index, config, counter, store, *, embedder=None, budget=None, document_name=None, preview=False
+    index,
+    config,
+    counter,
+    store,
+    *,
+    embedder=None,
+    budget=None,
+    document_name=None,
+    preview=False,
+    cancel_check=None,
 ):
+    from raglab.progress import ExecutionCancelledError
+
     if (
         counter.file_hash != index.tokenizer_hash
         or config.tokenizer_revision != index.chunk_config.tokenizer_revision
@@ -157,16 +168,19 @@ def chunk_job(
     started = time.perf_counter()
     trace = []
     try:
+        if cancel_check is not None:
+            cancel_check()
         if config.strategy == "semantic":
             # Budget verificato sull'intero corpus PRIMA della prima richiesta a pagamento.
             prepare_semantics(documents, config, counter, store, actual_embedder, audit=audit, budget=budget)
 
         def chunk_handler(inputs, params):
-            return {
-                "chunks": [
-                    c
-                    for doc in inputs["text"]
-                    for c in chunk_document(
+            chunks = []
+            for doc in inputs["text"]:
+                if cancel_check is not None:
+                    cancel_check()
+                chunks.extend(
+                    chunk_document(
                         doc,
                         config,
                         counter,
@@ -175,8 +189,8 @@ def chunk_job(
                         audit=audit,
                         budget=budget,
                     )
-                ]
-            }
+                )
+            return {"chunks": chunks}
 
         graph = default_graphs(config, RetrievalConfig())[0]
 
@@ -220,6 +234,9 @@ def chunk_job(
             }
             write_json(store.root / "ingestions" / f"{result.id}.json", report)
         return result, audit
+    except ExecutionCancelledError as error:
+        audit.update(status="cancelled", error=str(error))
+        raise
     except Exception as error:
         audit.update(status="failed", error=str(error))
         raise

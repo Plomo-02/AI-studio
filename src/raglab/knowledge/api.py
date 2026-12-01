@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
@@ -11,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from raglab.embeddings import EmbeddingConfig, OpenRouterEmbedder
+from raglab.jobs import JobCancelledResult, JobError, JobManager, respond
 from raglab.knowledge.building import Cancelled, build_knowledge, build_plan
 from raglab.knowledge.models import BuildConfig, GraphRetrievalConfig
 from raglab.knowledge.vectors import prepare_vectors, vector_plan
@@ -77,7 +77,10 @@ def summary(graph, store, config):
     }
 
 
-def install(app, store, active, current_index, *, embedder=None, generator=None):
+def install(app, store, locks, current_index, *, embedder=None, generator=None, jobs=None):
+    jobs = jobs or JobManager(store)
+    boot_id = jobs.boot_id
+
     def embedding_config():
         return embedder.config if embedder else EmbeddingConfig.from_env()
 
@@ -96,8 +99,13 @@ def install(app, store, active, current_index, *, embedder=None, generator=None)
     with store.connection() as db:
         interrupted = db.execute("SELECT id FROM knowledge_jobs WHERE status='running'").fetchall()
     for (identifier,) in interrupted:
-        report = store.load_knowledge_job(identifier)
-        if report.get("owner_pid") != os.getpid():
+        try:
+            report = store.load_knowledge_job(identifier)
+        except (OSError, ValueError):
+            with store.connection() as db:
+                db.execute("UPDATE knowledge_jobs SET status='interrupted' WHERE id=?", (identifier,))
+            continue
+        if report.get("owner_boot_id") != boot_id:
             report.update(
                 status="interrupted",
                 error="Processo riavviato; cache conservata, nessuna ripetizione automatica",
@@ -191,22 +199,22 @@ def install(app, store, active, current_index, *, embedder=None, generator=None)
     def cancel(job_id: JobId):
         report = job(job_id)
         store.cancel_knowledge_job(job_id)
+        jobs.mark_cancelled(job_id)
         if report["status"] == "pending":
             report.update(status="cancelled", error="Preparazione annullata prima dell'avvio")
             store.save_knowledge_job(report)
         return {"cancel_requested": True}
 
     @app.post("/api/knowledge/jobs/{job_id}/run")
-    def run_job(job_id: JobId):
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'esecuzione è già in corso")
-        try:
-            report = job(job_id)
-            if report["status"] != "pending":
-                raise HTTPException(409, "Preparazione già avviata o conclusa")
-            body = BuildRequest.model_validate(report["request"])
+    def run_job(job_id: JobId, background: bool = False):
+        report = job(job_id)
+        if report["status"] != "pending":
+            raise HTTPException(409, "Preparazione già avviata o conclusa")
+        body = BuildRequest.model_validate(report["request"])
+
+        def work(ctx):
             try:
-                graph, report = build_knowledge(
+                graph, built_report = build_knowledge(
                     current_index(body.index_id),
                     body.config,
                     store,
@@ -215,24 +223,37 @@ def install(app, store, active, current_index, *, embedder=None, generator=None)
                     max_tokens=body.max_estimated_tokens,
                     max_seconds=body.max_seconds,
                     generator=generator,
+                    owner_boot_id=boot_id,
+                    on_progress=lambda r: ctx.update_progress(
+                        phase=r.get("phase"),
+                        processed_chunks=r.get("processed_chunks", 0),
+                        nodes=r.get("nodes", 0),
+                        edges=r.get("edges", 0),
+                    ),
                 )
-                return {"graph": summary(graph, store, embedding_config()), "job": report}
-            except Cancelled:
-                return {"graph": None, "job": job(job_id)}
+                return {"graph": summary(graph, store, embedding_config()), "job": built_report}
+            except Cancelled as error:
+                raise JobCancelledResult(str(error), result={"graph": None, "job": job(job_id)}) from None
             except ValueError as error:
-                raise HTTPException(422, str(error)) from None
-        finally:
-            active.release()
+                raise JobError(str(error), 422) from None
+
+        handle = jobs.submit(
+            "knowledge_build",
+            work,
+            job_id=job_id,
+            locks=locks,
+            lock_keys=("knowledge_build",),
+            busy_message="Un build GraphRAG è già in corso",
+            initial_progress={"phase": "queued", "processed_chunks": 0},
+            on_cancel=lambda: store.cancel_knowledge_job(job_id),
+        )
+        return respond(handle, background=background, default_error_status=422)
 
     @app.post("/api/knowledge/{graph_id}/activate")
     def activate(graph_id: Identifier):
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'esecuzione è già in corso")
-        try:
+        with locks.hold("knowledge_activate", "Un'operazione sul grafo GraphRAG è già in corso"):
             store.activate_knowledge_graph(knowledge(graph_id).id)
             return {"active_id": graph_id}
-        finally:
-            active.release()
 
     @app.get("/api/knowledge/{graph_id}")
     def view(
@@ -334,18 +355,22 @@ def install(app, store, active, current_index, *, embedder=None, generator=None)
         return {key: value for key, value in result.items() if key != "batches"}
 
     @app.post("/api/knowledge/{graph_id}/vectors")
-    def embedding_prepare(graph_id: Identifier, body: VectorRequest):
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'esecuzione è già in corso")
-        try:
+    def embedding_prepare(graph_id: Identifier, body: VectorRequest, background: bool = False):
+        graph = knowledge(graph_id)
+
+        def work(ctx):
             try:
                 result = prepare_vectors(
-                    knowledge(graph_id),
+                    graph,
                     store,
                     embedder or OpenRouterEmbedder(),
                     max_calls=body.max_api_calls,
                     max_tokens=body.max_estimated_tokens,
                     max_seconds=body.max_seconds,
+                    cancel_check=ctx.check_cancelled,
+                    on_progress=lambda done, total: ctx.update_progress(
+                        phase="embedding", completed=done, total=total
+                    ),
                 )
                 return {
                     **{key: result[key] for key in ("id", "knowledge_graph_id", "dimensions", "reused")},
@@ -353,6 +378,14 @@ def install(app, store, active, current_index, *, embedder=None, generator=None)
                     "ledger": result.get("ledger", {"requests_attempted": 0, "cost_reported_usd": 0}),
                 }
             except ValueError as error:
-                raise HTTPException(422, str(error)) from None
-        finally:
-            active.release()
+                raise JobError(str(error), 422) from None
+
+        handle = jobs.submit(
+            "knowledge_vectors",
+            work,
+            locks=locks,
+            lock_keys=(f"knowledge_vectors:{graph_id}",),
+            busy_message="Preparazione vettori GraphRAG già in corso",
+            initial_progress={"phase": "embedding"},
+        )
+        return respond(handle, background=background, default_error_status=422)

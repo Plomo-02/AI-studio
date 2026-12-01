@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import secrets
+import threading
 import time
 from urllib.parse import urlencode, urlsplit
 
@@ -204,7 +205,7 @@ def discover(client, url):
 
 
 def install(app, store, *, config: PlatformConfig | None = None):
-    pending = {}
+    pending, pending_lock = {}, threading.Lock()
 
     @app.get("/api/mcp/catalog")
     def catalog():
@@ -251,9 +252,6 @@ def install(app, store, *, config: PlatformConfig | None = None):
             challenge = (
                 base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
             )
-            for key in list(pending):
-                if pending[key]["expires"] < time.time():
-                    del pending[key]
             oauth = {
                 "client_id": client_id,
                 "client_secret": client_secret,
@@ -264,13 +262,17 @@ def install(app, store, *, config: PlatformConfig | None = None):
                 and "client_secret_post" not in auth.get("token_endpoint_auth_methods_supported", [])
                 else "client_secret_post",
             }
-            pending[state] = {
-                "id": identifier,
-                "verifier": verifier,
-                "redirect": redirect,
-                "expires": time.time() + 600,
-                "oauth": oauth,
-            }
+            with pending_lock:
+                for key in list(pending):
+                    if pending[key]["expires"] < time.time():
+                        del pending[key]
+                pending[state] = {
+                    "id": identifier,
+                    "verifier": verifier,
+                    "redirect": redirect,
+                    "expires": time.time() + 600,
+                    "oauth": oauth,
+                }
             query = {
                 "response_type": "code",
                 "client_id": client_id,
@@ -300,7 +302,8 @@ def install(app, store, *, config: PlatformConfig | None = None):
 
     @app.get("/api/mcp/oauth/callback")
     def callback(state: str = "", code: str = "", error: str = ""):
-        item = pending.pop(state, None)
+        with pending_lock:
+            item = pending.pop(state, None)
         if not item or item["expires"] < time.time():
             raise HTTPException(400, "Autorizzazione scaduta o non appartenente a questo account")
         if error or not code:

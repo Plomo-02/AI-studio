@@ -4,6 +4,7 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
@@ -18,10 +19,15 @@ from raglab.evaluation import load_questions
 from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError, LLMConfig
 from raglab.graphs import Graph
 from raglab.http_client import close_http_clients
+from raglab.jobs import JobError, JobManager, respond
+from raglab.jobs import install as install_jobs
 from raglab.judging import judge_answer
+from raglab.locks import ResourceLockRegistry
 from raglab.metrics import run_metrics
 from raglab.models import ChunkConfig, RetrievalConfig
+from raglab.observability import flush as flush_observability
 from raglab.pipeline_models import RewriteConfig
+from raglab.progress import current as progress_current
 from raglab.service import load_counter, query
 from raglab.storage import Store
 
@@ -98,6 +104,7 @@ def create_app(
     async def lifespan(_app: FastAPI):
         yield
         close_http_clients()
+        flush_observability()
 
     app = FastAPI(title="AI Studio", version="0.2.0", lifespan=lifespan)
     app.state.config = platform_config
@@ -112,9 +119,17 @@ def create_app(
     from raglab.decisions import install as install_decisions
 
     install_decisions(app, store)
+    # Keep app.state.active exclusively isolated for advisor/api.py.
     active = threading.Lock()
+    locks = ResourceLockRegistry()
+    jobs = JobManager(store)
+    store.boot_id = jobs.boot_id
+    store.reconcile_runs(jobs.boot_id)
     app.state.active = active
+    app.state.locks = locks
+    app.state.jobs = jobs
     app.state.store = store
+    install_jobs(app, jobs)
     static_dir = Path(__file__).parent / "static"
 
     @app.middleware("http")
@@ -368,15 +383,12 @@ def create_app(
 
     @app.post("/api/indexes/{index_id}/activate")
     def activate(index_id: IndexId):
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'esecuzione è già in corso")
-        try:
-            store.activate_index(index_id)
-            return {"active_id": index_id}
-        except ValueError as error:
-            raise HTTPException(404, str(error)) from None
-        finally:
-            active.release()
+        with locks.hold("index_build", "Un'operazione sull'indice è già in corso"):
+            try:
+                store.activate_index(index_id)
+                return {"active_id": index_id}
+            except ValueError as error:
+                raise HTTPException(404, str(error)) from None
 
     @app.post("/api/chunking/plan")
     def chunking_plan(body: ChunkingRequest):
@@ -400,61 +412,112 @@ def create_app(
     def execute_chunking(body, preview):
         from raglab.chunking_service import chunk_job, preview_payload
 
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'esecuzione è già in corso")
-        try:
-            base = current_index(body.source_index_id)
-            actual_counter = counter or load_counter(tokenizer_dir)
-            if not preview and not body.activate:
-                # Legacy workspaces may infer the active version from the latest row.
-                # Pin that version before saving a node-specific preparation.
-                store.activate_index(store.load_index().id)
-            result, audit = chunk_job(
-                base,
-                body.config,
-                actual_counter,
-                store,
-                embedder=embedder,
-                document_name=body.document_name,
-                preview=preview,
-                budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
-            )
-            if preview:
-                return preview_payload(result, audit, actual_counter)
-            if body.activate:
-                store.activate_index(result.id)
-            return {
-                "index_id": result.id,
-                "chunks": len(result.chunks),
-                "documents": len(result.documents),
-                "job_id": audit["job_id"],
-                "calls": len(audit["calls"]),
-                "cost_reported_usd": audit["cost_reported_usd"],
-                "active": True,
-            }
-        except (ConfigurationError, GenerationError, ValueError) as error:
-            raise HTTPException(422, str(error)) from None
-        finally:
-            active.release()
+        lock_key = f"chunking_preview:{body.source_index_id}" if preview else "index_build"
+        with locks.hold(lock_key, "Un'operazione sull'indice è già in corso"):
+            try:
+                base = current_index(body.source_index_id)
+                actual_counter = counter or load_counter(tokenizer_dir)
+                if not preview and not body.activate:
+                    # Legacy workspaces may infer the active version from the latest row.
+                    # Pin that version before saving a node-specific preparation.
+                    store.activate_index(store.load_index().id)
+                result, audit = chunk_job(
+                    base,
+                    body.config,
+                    actual_counter,
+                    store,
+                    embedder=embedder,
+                    document_name=body.document_name,
+                    preview=preview,
+                    budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
+                )
+                if preview:
+                    return preview_payload(result, audit, actual_counter)
+                if body.activate:
+                    store.activate_index(result.id)
+                return {
+                    "index_id": result.id,
+                    "chunks": len(result.chunks),
+                    "documents": len(result.documents),
+                    "job_id": audit["job_id"],
+                    "calls": len(audit["calls"]),
+                    "cost_reported_usd": audit["cost_reported_usd"],
+                    "active": True,
+                }
+            except (ConfigurationError, GenerationError, ValueError) as error:
+                raise HTTPException(422, str(error)) from None
 
     @app.post("/api/chunking/preview")
     def preview_chunking(body: ChunkingRequest):
         return execute_chunking(body, True)
 
     @app.post("/api/chunking/apply")
-    def apply_chunking(body: ChunkingRequest):
-        return execute_chunking(body, False)
+    def apply_chunking(body: ChunkingRequest, background: bool = False):
+        if not background:
+            return execute_chunking(body, False)
+        current_index(body.source_index_id)
+
+        def work(ctx):
+            from raglab.chunking_service import chunk_job
+
+            ctx.check_cancelled()
+            try:
+                base = current_index(body.source_index_id)
+                actual_counter = counter or load_counter(tokenizer_dir)
+                if not body.activate:
+                    store.activate_index(store.load_index().id)
+                result, audit = chunk_job(
+                    base,
+                    body.config,
+                    actual_counter,
+                    store,
+                    embedder=embedder,
+                    document_name=body.document_name,
+                    preview=False,
+                    budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
+                    cancel_check=ctx.check_cancelled,
+                )
+                if body.activate:
+                    store.activate_index(result.id)
+                return {
+                    "index_id": result.id,
+                    "chunks": len(result.chunks),
+                    "documents": len(result.documents),
+                    "job_id": audit["job_id"],
+                    "calls": len(audit["calls"]),
+                    "cost_reported_usd": audit["cost_reported_usd"],
+                    "active": True,
+                }
+            except (ConfigurationError, GenerationError, ValueError) as error:
+                raise JobError(str(error), 422) from None
+
+        handle = jobs.submit(
+            "chunking_apply",
+            work,
+            locks=locks,
+            lock_keys=("index_build",),
+            busy_message="Un'operazione sull'indice è già in corso",
+            initial_progress={"phase": "chunking"},
+        )
+        return respond(handle, background=True, default_error_status=422)
 
     @app.post("/api/semantic-index")
-    def build_semantic_index():
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'esecuzione è già in corso. Attendi il completamento.")
-        try:
-            index = current_index()
+    def build_semantic_index(background: bool = False):
+        index = current_index()
+
+        def work(ctx):
             try:
-                result = prepare_vectors(index, store, embedder or OpenRouterEmbedder())
+                result = prepare_vectors(
+                    index,
+                    store,
+                    embedder or OpenRouterEmbedder(),
+                    cancel_check=ctx.check_cancelled,
+                    on_progress=lambda done, total: ctx.update_progress(
+                        phase="embedding", completed=done, total=total
+                    ),
+                )
             except (ConfigurationError, GenerationError, ValueError) as error:
-                raise HTTPException(503, str(error)) from None
+                raise JobError(str(error), 503) from None
             return {
                 "ready": True,
                 "vector_index_id": result["id"],
@@ -462,8 +525,16 @@ def create_app(
                 "chunks": len(result["chunk_ids"]),
                 "reused": result["reused"],
             }
-        finally:
-            active.release()
+
+        handle = jobs.submit(
+            "semantic_index",
+            work,
+            locks=locks,
+            lock_keys=("semantic_index",),
+            busy_message="Indicizzazione semantica già in corso. Attendi il completamento.",
+            initial_progress={"phase": "embedding"},
+        )
+        return respond(handle, background=background, default_error_status=503)
 
     @app.get("/api/questions")
     def questions():
@@ -498,9 +569,16 @@ def create_app(
             raise HTTPException(422, "Il numero di candidati deve essere almeno top-k")
         if body.document_name and body.document_name not in {d.name for d in index.documents}:
             raise HTTPException(422, "Documento non presente nell'indice")
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'esecuzione è già in corso. Attendi il completamento.")
-        try:
+        if locks.is_locked("experiment"):
+            raise HTTPException(409, "Un esperimento è già in corso. Attendi il completamento.")
+        live_job = progress_current.get()
+        exec_key = f"execution:{live_job['id'] if live_job is not None else uuid4().hex}"
+        lock_keys = [exec_key]
+        if body.conversation_id:
+            lock_keys.append(f"conversation:{body.conversation_id}")
+        with locks.hold(lock_keys, "Un'esecuzione è già in corso. Attendi il completamento."):
+            if locks.is_locked("experiment"):
+                raise HTTPException(409, "Un esperimento è già in corso. Attendi il completamento.")
             actual_counter = counter or load_counter(tokenizer_dir)
             from raglab.memory import validate_conversation
 
@@ -580,8 +658,6 @@ def create_app(
                 },
             )
             return public_run(result)
-        finally:
-            active.release()
 
     from raglab.progress import install as install_progress
 
@@ -595,13 +671,14 @@ def create_app(
     install_experiments(
         app,
         store,
-        active,
+        locks,
         lambda: counter or load_counter(tokenizer_dir),
         generator=generator,
         task_generator=task_generator,
         judge_generator=judge_generator,
         embedder=embedder,
         reranker=reranker,
+        jobs=jobs,
     )
 
     @app.post("/api/runs/{run_id}/judge")
@@ -609,9 +686,7 @@ def create_app(
         report = saved_run(run_id)
         if report.get("status") != "completed" or not report.get("answer"):
             raise HTTPException(422, "Serve una risposta completata per valutare la qualità")
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Un'esecuzione è già in corso. Attendi il completamento.")
-        try:
+        with locks.hold(f"judge:{run_id}", "Valutazione già in corso per questa run"):
             existing = store.load_judgment(run_id)
             if existing:
                 return existing
@@ -625,8 +700,6 @@ def create_app(
                 raise HTTPException(503, str(error)) from None
             store.save_judgment(run_id, result)
             return result
-        finally:
-            active.release()
 
     @app.get("/api/runs/{run_id}/source/{label}")
     def source(run_id: RunId, label: Annotated[str, Field(pattern=r"^S[1-9][0-9]*$")]):
@@ -684,13 +757,15 @@ def create_app(
     app.mount("/reports", StaticFiles(directory=reports), name="reports")
     from raglab.knowledge.api import install as install_knowledge
 
-    install_knowledge(app, store, active, current_index, embedder=embedder, generator=task_generator)
+    install_knowledge(
+        app, store, locks, current_index, embedder=embedder, generator=task_generator, jobs=jobs
+    )
     from raglab.memory_api import install as install_memory
 
-    install_memory(app, store, active, current_index)
+    install_memory(app, store, locks, current_index)
     from raglab.import_api import install as install_imports
 
-    install_imports(app, store, active, lambda: counter or load_counter(tokenizer_dir))
+    install_imports(app, store, locks, lambda: counter or load_counter(tokenizer_dir), jobs=jobs)
     from raglab.advisor.api import install as install_advisor
 
     install_advisor(

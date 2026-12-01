@@ -23,7 +23,7 @@ class UpdateConversation(BaseModel):
     config: MemoryConfig
 
 
-def install(app, store, active, current_index):
+def install(app, store, locks, current_index):
     def session(identifier):
         try:
             return store.load_conversation(identifier)
@@ -43,13 +43,8 @@ def install(app, store, active, current_index):
 
     @app.post("/api/conversations")
     def create(body: CreateConversation):
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Attendi la fine dell'esecuzione")
-        try:
-            current_index(body.index_id)
-            return store.create_conversation(body.index_id, body.title, body.config.model_dump(mode="json"))
-        finally:
-            active.release()
+        current_index(body.index_id)
+        return store.create_conversation(body.index_id, body.title, body.config.model_dump(mode="json"))
 
     @app.get("/api/conversations/{identifier}")
     def detail(identifier: Identifier):
@@ -57,9 +52,7 @@ def install(app, store, active, current_index):
 
     @app.post("/api/conversations/{identifier}/settings")
     def settings(identifier: Identifier, body: UpdateConversation):
-        if not active.acquire(blocking=False):
-            raise HTTPException(409, "Attendi la fine dell'esecuzione")
-        try:
+        with locks.hold(f"conversation:{identifier}", "Attendi la fine dell'operazione sulla conversazione"):
             session(identifier)
             try:
                 return store.update_conversation(
@@ -67,8 +60,6 @@ def install(app, store, active, current_index):
                 )
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
-        finally:
-            active.release()
 
     @app.get("/api/conversations/{identifier}/export")
     def export(identifier: Identifier):

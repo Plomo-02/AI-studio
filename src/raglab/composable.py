@@ -36,6 +36,7 @@ from raglab.pipeline_models import (
     RewriteConfig,
     SearchInput,
 )
+from raglab.progress import ExecutionCancelledError
 
 
 def selected_indexes(graph, base, store):
@@ -895,6 +896,8 @@ def query(
             status, report["error"] = "no_result", "Il nodo risultato non è stato raggiunto dal ramo attivo."
             context.clear()
             retrieved.clear()
+    except ExecutionCancelledError as error:
+        status, report["error"] = "cancelled", str(error)
     except ClarificationNeeded as error:
         status, report["error"] = "needs_clarification", str(error)
     except ConfigurationError as error:

@@ -55,7 +55,19 @@ def vector_plan(graph, store, config, max_calls=50, max_tokens=500000):
     }
 
 
-def prepare_vectors(graph, store, embedder, *, max_calls=50, max_tokens=500000, max_seconds=300):
+def prepare_vectors(
+    graph,
+    store,
+    embedder,
+    *,
+    max_calls=50,
+    max_tokens=500000,
+    max_seconds=300,
+    cancel_check=None,
+    on_progress=None,
+):
+    from raglab.progress import ExecutionCancelledError
+
     plan = vector_plan(graph, store, embedder.config, max_calls, max_tokens)
     if plan["ready"]:
         return {**store.load_vector_index(graph.id, embedder.config.semantic_hash()), "reused": True}
@@ -67,8 +79,11 @@ def prepare_vectors(graph, store, embedder, *, max_calls=50, max_tokens=500000, 
     ledger.begin("knowledge-vectors")
     started = time.monotonic()
     report = {"job_id": job_id, "knowledge_graph_id": graph.id, "status": "running"}
+    total_batches = len(plan["batches"])
     try:
-        for batch in plan["batches"]:
+        for batch_idx, batch in enumerate(plan["batches"], 1):
+            if cancel_check is not None:
+                cancel_check()
             if time.monotonic() - started > max_seconds:
                 raise ValueError("Tempo massimo embedding raggiunto; cache parziale conservata")
             vectors, diagnostics = tracked.embed(batch)
@@ -80,6 +95,10 @@ def prepare_vectors(graph, store, embedder, *, max_calls=50, max_tokens=500000, 
                         "response": diagnostics,
                     },
                 )
+            if on_progress is not None:
+                on_progress(batch_idx, total_batches)
+        if cancel_check is not None:
+            cancel_check()
         items = vector_items(graph)
         matrix = normalized(
             np.concatenate(
@@ -106,6 +125,9 @@ def prepare_vectors(graph, store, embedder, *, max_calls=50, max_tokens=500000, 
         store.save_vector_index(graph.id, embedder.config.semantic_hash(), descriptor)
         report["status"] = "completed"
         return {**descriptor, "job_id": job_id, "reused": False, "ledger": ledger.summary()}
+    except ExecutionCancelledError as error:
+        report.update(status="cancelled", error=str(error))
+        raise
     except Exception as error:
         report.update(status="failed", error=str(error))
         raise
