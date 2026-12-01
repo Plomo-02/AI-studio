@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import { Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, type Node, type NodeProps } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
 import type { KnowledgeEdge, KnowledgeNode, KnowledgeTrace, KnowledgeView } from './knowledgeTypes';
 
 type FlowNode = Node<{ item: KnowledgeNode; seed: boolean; visited: boolean; color: string }, 'knowledge'>;

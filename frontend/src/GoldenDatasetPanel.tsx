@@ -5,7 +5,6 @@ import { api } from './api';
 import { datasetKey, selectDataset } from './datasetSelection';
 import { userStorage } from './userStorage';
 import type { Status } from './types';
-import './experiments.css';
 import './golden-dataset.css';
 
 type Summary = { id: string; name: string; questions_count: number; dev_count: number; test_count: number; annotated_count: number; reference_count: number };

@@ -22,7 +22,7 @@ def main():
         page = browser.new_page(viewport={"width": 1600, "height": 1100}, accept_downloads=True)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto("http://127.0.0.1:8000", wait_until="networkidle")
-        page.get_by_role("button", name="Grafi", exact=True).click()
+        page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
         expect(page.locator(".studio-node")).to_have_count(5)
         expect(page.get_by_label("Metodo di retrieval")).to_have_value("bm25")
         page.get_by_label("Top-k retrieval").fill("12")
@@ -61,7 +61,9 @@ def main():
         exported = json.loads((output / "graph-roundtrip.json").read_text(encoding="utf-8"))
         assert any(n["type"] == "mmr" and n["parameters"]["top_k"] == 3 for n in exported["nodes"])
         page.locator('input[type="file"]').set_input_files(output / "graph-roundtrip.json")
+        page.get_by_role("tab", name="Validazione").click()
         expect(page.get_by_text("Collegamenti validi", exact=True)).to_be_visible()
+        page.get_by_role("tab", name="Esegui & Risultato").click()
         page.screenshot(path=str(output / "graph-editor-desktop.png"), full_page=True)
         runs.append(result)
 
@@ -97,7 +99,7 @@ def main():
         assert page.locator("dialog mark").inner_text().strip()
         page.keyboard.press("Escape")
         page.set_viewport_size({"width": 390, "height": 844})
-        page.get_by_role("button", name="Grafi", exact=True).click()
+        page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
         expect(page.locator(".studio-node")).to_have_count(9 if args.remote else 6)
         page.wait_for_timeout(700)
         page.screenshot(path=str(output / "graph-editor-mobile.png"), full_page=True)
@@ -105,7 +107,7 @@ def main():
             "document.documentElement.scrollWidth"
         )
         page.reload(wait_until="networkidle")
-        page.get_by_role("button", name="Grafi", exact=True).click()
+        page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
         expect(page.locator(".studio-node")).to_have_count(9 if args.remote else 6)
         assert page.get_by_label("Genera risposta del Flowgraph").is_checked() == args.remote
         assert not errors, errors

@@ -2,12 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-run_build=false
+run_build=true
 for arg in "$@"; do
   case "$arg" in
     --build) run_build=true ;;
+    --no-build) run_build=false ;;
     -h|--help)
-      echo "Uso: bash scripts/verify.sh [--build]"
+      echo "Uso: bash scripts/verify.sh [--build | --no-build]"
       exit 0
       ;;
     *)
@@ -66,7 +67,12 @@ echo "[4/4] Frontend typecheck + Vitest..."
   npm test
   if [[ "$run_build" == true ]]; then
     echo "[+] Frontend build..."
-    npm run build
+    build_output="$(npm run build 2>&1)"
+    printf '%s\n' "$build_output"
+    if grep -q "larger than 500 kB" <<<"$build_output"; then
+      echo "Errore: Vite build ha prodotto chunk > 500 kB." >&2
+      exit 1
+    fi
   fi
 )
 

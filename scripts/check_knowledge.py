@@ -22,7 +22,7 @@ def main():
         page = browser.new_page(viewport={"width": 1600, "height": 1050}, accept_downloads=True)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto("http://127.0.0.1:8000", wait_until="networkidle")
-        page.get_by_role("button", name="GraphRAG", exact=True).click()
+        page.get_by_role("button", name="Apri conoscenza GraphRAG", exact=True).click()
         expect(page.get_by_label("Documenti del grafo")).to_be_visible()
         create = page.get_by_role("button", name="Crea grafo", exact=True)
 
@@ -130,7 +130,7 @@ def main():
             with page.expect_response(lambda r: r.url.endswith("/api/query"), timeout=60000) as pending:
                 page.get_by_role("button", name="Esegui Flowgraph", exact=True).click()
             assert pending.value.json()["retrieval"]["score_type"] == "mmr", pending.value.json()
-            page.get_by_role("button", name="GraphRAG", exact=True).click()
+            page.get_by_role("button", name="Apri conoscenza GraphRAG", exact=True).click()
             expect(page.locator(".knowledge-query-result")).to_contain_text("nodi visitati")
 
             if args.remote:
@@ -186,7 +186,7 @@ def main():
             if page.locator(".chunks-panel").count():
                 expect(page.locator(".chunk-card").first).to_be_visible()
             page.set_viewport_size({"width": 390, "height": 844})
-            page.get_by_role("button", name="GraphRAG", exact=True).click()
+            page.get_by_role("button", name="Apri conoscenza GraphRAG", exact=True).click()
             expect(page.locator(".knowledge-stats")).to_be_visible(timeout=15000)
             page.screenshot(path=str(output / "knowledge-mobile.png"), full_page=True)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Overflow mobile"

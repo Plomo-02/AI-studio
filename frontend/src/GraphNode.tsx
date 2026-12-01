@@ -166,11 +166,72 @@ function summarizeNode(data: StudioNodeData, p: Record<string, unknown>, isAgent
   }
 }
 
+export function areStudioNodePropsEqual(
+  prev: NodeProps<StudioFlowNode>,
+  next: NodeProps<StudioFlowNode>,
+): boolean {
+  if (prev.id !== next.id || prev.selected !== next.selected) return false;
+  const a = prev.data;
+  const b = next.data;
+  if (
+    a.kind !== b.kind ||
+    a.reverse !== b.reverse ||
+    a.status !== b.status ||
+    a.order !== b.order ||
+    a.reason !== b.reason ||
+    a.duration !== b.duration ||
+    a.step !== b.step ||
+    a.iteration !== b.iteration ||
+    a.maxIterations !== b.maxIterations ||
+    a.activeTool !== b.activeTool ||
+    a.operation !== b.operation ||
+    a.route !== b.route ||
+    a.hasError !== b.hasError ||
+    a.disabled !== b.disabled ||
+    a.parameters !== b.parameters ||
+    a.definition !== b.definition ||
+    a.onSettings !== b.onSettings
+  ) {
+    return false;
+  }
+  const cpA = a.connectingPort;
+  const cpB = b.connectingPort;
+  if (cpA !== cpB) {
+    if (
+      !cpA ||
+      !cpB ||
+      cpA.nodeId !== cpB.nodeId ||
+      cpA.handleId !== cpB.handleId ||
+      cpA.handleType !== cpB.handleType ||
+      cpA.portType !== cpB.portType
+    ) {
+      return false;
+    }
+  }
+  const idxA = a.indexSummary;
+  const idxB = b.indexSummary;
+  if (idxA !== idxB) {
+    if (
+      !idxA ||
+      !idxB ||
+      idxA.id !== idxB.id ||
+      idxA.documents !== idxB.documents ||
+      idxA.chunks !== idxB.chunks ||
+      idxA.strategy !== idxB.strategy ||
+      idxA.chunkTokens !== idxB.chunkTokens ||
+      idxA.pinned !== idxB.pinned
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeProps<StudioFlowNode>) {
   const update = useUpdateNodeInternals();
   useEffect(() => {
     update(id);
-  }, [data.reverse, data.kind, data.status, data.step, data.iteration, data.activeTool, id, update]);
+  }, [data.reverse, data.kind, id, update]);
 
   const Icon = icons[data.kind as keyof typeof icons] ?? Circle;
   const p = { ...data.definition.defaults, ...data.parameters };
@@ -324,4 +385,4 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
       {data.duration != null && <span className="node-duration">{data.duration.toFixed(0)} ms</span>}
     </div>
   );
-});
+}, areStudioNodePropsEqual);

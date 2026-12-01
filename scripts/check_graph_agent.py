@@ -22,7 +22,7 @@ def main():
         page = browser.new_page(viewport={"width": 1600, "height": 1100}, accept_downloads=True)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto("http://127.0.0.1:8000", wait_until="networkidle")
-        page.get_by_role("button", name="GraphRAG", exact=True).click()
+        page.get_by_role("button", name="Apri conoscenza GraphRAG", exact=True).click()
         expect(page.locator(".knowledge-stats")).to_be_visible(timeout=15000)
         page.get_by_label("Agent Graph automatico", exact=True).check()
         expect(page.get_by_label("Hop massimi agente", exact=True)).to_be_visible()
@@ -67,6 +67,7 @@ def main():
             expect(page.locator(".studio-node")).to_have_count(6)
             page.locator('[data-node-kind="graph_agent"]').click()
             expect(page.get_by_label("Hop massimi agente", exact=True)).to_have_value("2")
+            page.get_by_role("tab", name="Validazione").click()
             expect(page.get_by_text("Collegamenti validi", exact=True)).to_be_visible(timeout=15000)
             with page.expect_download() as pending:
                 page.get_by_role("button", name="Esporta Flowgraph JSON", exact=True).click()
@@ -75,6 +76,7 @@ def main():
             assert any(e["source_port"] == "plan" and e["target_port"] == "plan" for e in graph["edges"])
             page.locator(".studio-palette").get_by_role("button", name=re.compile("^Multi-query")).click()
             expect(page.locator(".studio-node")).to_have_count(7)
+            page.get_by_role("tab", name="Validazione").click()
             expect(page.get_by_text("Collegamenti validi", exact=True)).to_be_visible(timeout=15000)
             assert "Multi-query → Agent Graph → GraphRAG" in page.locator(".studio-validation").inner_text()
             page.locator('[data-node-kind="multi_query"]').click()
@@ -89,6 +91,7 @@ def main():
             expect(page.locator('[data-node-kind="graph_retrieve"]')).to_be_visible()
             expect(page.locator(".studio-node")).to_have_count(6)
             expect(page.get_by_label("Top-k massimo agente", exact=True)).to_be_visible()
+            page.get_by_role("tab", name="Validazione").click()
             expect(page.get_by_text("Collegamenti validi", exact=True)).to_be_visible(timeout=15000)
             page.get_by_label("Nome pipeline", exact=True).fill("Agent Graph · selezione dinamica")
             with page.expect_response(lambda r: r.url.endswith("/api/graphs") and r.request.method == "POST"):
@@ -98,7 +101,7 @@ def main():
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.screenshot(path=str(output / "agent-canvas-mobile.png"), full_page=True)
             page.reload(wait_until="networkidle")
-            page.get_by_role("button", name="Grafi", exact=True).click()
+            page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
             expect(page.locator('[data-node-kind="graph_agent"]')).to_be_visible()
             assert not errors, errors
         finally:

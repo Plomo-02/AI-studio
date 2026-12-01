@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -53,9 +55,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import '@xyflow/react/dist/style.css';
 import './graph-studio.css';
-import './experiments.css';
 import { ApiError, api } from './api';
 import { AgentFields, ToolFields, agentKinds } from './AgentFields';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
@@ -68,7 +68,6 @@ import {
   saveActiveExecution,
   type ExecutionPollUpdate,
 } from './executionMonitor';
-import { ExperimentPanel } from './ExperimentPanel';
 import {
   isRunOverlayModified,
   normalizePlanValidationErrors,
@@ -110,9 +109,11 @@ import { RewriteFields } from './MemoryFields';
 import type { Conversation } from './memoryTypes';
 import { NodePalette } from './NodePalette';
 import { RewriteResult } from './RewriteResult';
-import { TechnicalExport } from './TechnicalExport';
 import type { Example, Run, Status } from './types';
 import { userStorage } from './userStorage';
+
+const ExperimentPanel = lazy(() => import('./ExperimentPanel').then(m => ({ default: m.ExperimentPanel })));
+const TechnicalExport = lazy(() => import('./TechnicalExport').then(m => ({ default: m.TechnicalExport })));
 
 export type StudioIndex = {
   id: string;
@@ -546,15 +547,34 @@ export function GraphStudio({
     [setNodes, setEdges, fitCanvasView],
   );
 
+  const indexSummaryMap = useMemo(() => {
+    const map = new Map<string, { id: string; documents: number; chunks: number; strategy: string; chunkTokens: number }>();
+    const entries: StudioIndex[] = [];
+    if (index) entries.push(index);
+    for (const item of Object.values(indexDetails)) {
+      if (item) entries.push(item);
+    }
+    for (const item of entries) {
+      if (!map.has(item.id)) {
+        map.set(item.id, {
+          id: item.id,
+          documents: item.documents,
+          chunks: item.chunks,
+          strategy: chunkingLabel(item.chunk_config.strategy),
+          chunkTokens: item.chunk_config.max_tokens,
+        });
+      }
+    }
+    return map;
+  }, [index, indexDetails]);
+
   const renderedNodes: StudioFlowNode[] = useMemo(
     () =>
       nodes.map(n => {
         const projected = projectedNodeStates[n.id];
-        const sourceIndex =
-          n.data.kind === 'index_ref'
-            ? indexDetails[String(n.data.parameters.index_id ?? index?.id ?? '')] ??
-              (n.data.parameters.index_id ? null : index)
-            : null;
+        const pinned = !!n.data.parameters.index_id;
+        const targetIndexId = String(n.data.parameters.index_id ?? index?.id ?? '');
+        const baseSummary = n.data.kind === 'index_ref' && targetIndexId ? indexSummaryMap.get(targetIndexId) : undefined;
         return {
           ...n,
           selected: n.id === selectedId,
@@ -573,16 +593,7 @@ export function GraphStudio({
             hasError: errorNodeIds.has(n.id) || highlightedErrorNodeId === n.id,
             disabled,
             connectingPort,
-            indexSummary: sourceIndex
-              ? {
-                  id: sourceIndex.id,
-                  documents: sourceIndex.documents,
-                  chunks: sourceIndex.chunks,
-                  strategy: chunkingLabel(sourceIndex.chunk_config.strategy),
-                  chunkTokens: sourceIndex.chunk_config.max_tokens,
-                  pinned: !!n.data.parameters.index_id,
-                }
-              : undefined,
+            indexSummary: baseSummary ? { ...baseSummary, pinned } : undefined,
             onSettings: openSettings,
           },
         };
@@ -595,8 +606,8 @@ export function GraphStudio({
       selectedId,
       disabled,
       connectingPort,
-      indexDetails,
-      index,
+      indexSummaryMap,
+      index?.id,
       openSettings,
     ],
   );
@@ -1194,7 +1205,9 @@ export function GraphStudio({
         throw new Error(update.error ?? 'Esecuzione interrotta senza risultato.');
       }
       await onRun(update.result);
-      if (!['completed', 'retrieval_only'].includes(update.result.status)) {
+      if (update.result.status === 'cancelled') {
+        setMessage(update.result.error ?? 'Esecuzione interrotta dall’utente.');
+      } else if (!['completed', 'retrieval_only'].includes(update.result.status)) {
         setError(
           update.result.error ?? 'Esecuzione non completata. Seleziona il nodo fallito per i dettagli.',
         );
@@ -1249,6 +1262,11 @@ export function GraphStudio({
       .catch(e => setError((e as Error).message));
   }, [executionId]);
 
+  const applyExecutionOutcomeRef = useRef(applyExecutionOutcome);
+  applyExecutionOutcomeRef.current = applyExecutionOutcome;
+  const monitorExecutionRef = useRef(monitorExecution);
+  monitorExecutionRef.current = monitorExecution;
+
   useEffect(() => {
     if (!editorLoaded || reconnectCheckedRef.current) return;
     reconnectCheckedRef.current = true;
@@ -1256,7 +1274,7 @@ export function GraphStudio({
     findActiveExecutionId(controller.signal)
       .then(async activeId => {
         if (!activeId || controller.signal.aborted) return;
-        const snapshot = await api<ExecutionPollUpdate>(
+        const snapshot = await api.get<ExecutionPollUpdate>(
           `/api/executions/${encodeURIComponent(activeId)}?after=0`,
           { signal: controller.signal },
         );
@@ -1265,25 +1283,27 @@ export function GraphStudio({
           setDockOpen(true);
           setDockTab('trace');
           setMessage('Riconnesso all’esecuzione attiva.');
-          await monitorExecution(activeId, snapshot.events);
+          await monitorExecutionRef.current(activeId, snapshot.events);
         } else {
           clearActiveExecution();
           setExecutionId(activeId);
           setLiveEvents(snapshot.events);
           if (snapshot.result) {
-            await applyExecutionOutcome(snapshot);
+            await applyExecutionOutcomeRef.current(snapshot);
           }
         }
       })
       .catch(e => {
-        if (!(e instanceof Error && e.name === 'AbortError')) {
+        if (e instanceof Error && e.name === 'AbortError') {
+          reconnectCheckedRef.current = false;
+        } else {
           clearActiveExecution();
         }
       });
     return () => {
       controller.abort();
     };
-  }, [editorLoaded, monitorExecution, applyExecutionOutcome]);
+  }, [editorLoaded]);
 
   const runExecution = useCallback(async () => {
     if (!index) {
@@ -1314,7 +1334,7 @@ export function GraphStudio({
         try {
           const activeId = await findActiveExecutionId();
           if (activeId) {
-            const snapshot = await api<ExecutionPollUpdate>(
+            const snapshot = await api.get<ExecutionPollUpdate>(
               `/api/executions/${encodeURIComponent(activeId)}?after=0`,
             );
             if (snapshot.status === 'running') {
@@ -1711,17 +1731,19 @@ export function GraphStudio({
             </button>
           </div>
 
-          <TechnicalExport
-            graph={graph}
-            indexId={index?.id ?? null}
-            name={name}
-            conversationId={conversation?.id}
-            runId={lastRun?.run_id ?? null}
-            generate={generate}
-            maxCalls={maxCalls}
-            maxTokens={maxTokens}
-            disabled={disabled || !nodes.length}
-          />
+          <Suspense fallback={null}>
+            <TechnicalExport
+              graph={graph}
+              indexId={index?.id ?? null}
+              name={name}
+              conversationId={conversation?.id}
+              runId={lastRun?.run_id ?? null}
+              generate={generate}
+              maxCalls={maxCalls}
+              maxTokens={maxTokens}
+              disabled={disabled || !nodes.length}
+            />
+          </Suspense>
 
           <button
             type="button"
@@ -2900,27 +2922,29 @@ export function GraphStudio({
             {dockTab === 'experiments' && (
               <div role="tabpanel" aria-label="Esperimenti" className="studio-dock-pane">
                 {index ? (
-                  <ExperimentPanel
-                    graph={graph}
-                    indexId={index.id}
-                    documentNames={index.names}
-                    definitions={definitions}
-                    disabled={disabled}
-                    configured={status.llm_configured}
-                    onBusy={onBusy}
-                    onApply={next => {
-                      load(next, definitions, { historyMode: 'push', fitView: true });
-                      setMessage(
-                        'Configurazione proposta applicata alla bozza. Puoi annullare o salvarla come versione.',
-                      );
-                    }}
-                    onInspect={id => {
-                      api<Run>(`/api/runs/${id}`)
-                        .then(onRun)
-                        .then(onOpenResult)
-                        .catch(e => setError(e.message));
-                    }}
-                  />
+                  <Suspense fallback={<div className="studio-loading">Caricamento esperimenti…</div>}>
+                    <ExperimentPanel
+                      graph={graph}
+                      indexId={index.id}
+                      documentNames={index.names}
+                      definitions={definitions}
+                      disabled={disabled}
+                      configured={status.llm_configured}
+                      onBusy={onBusy}
+                      onApply={next => {
+                        load(next, definitions, { historyMode: 'push', fitView: true });
+                        setMessage(
+                          'Configurazione proposta applicata alla bozza. Puoi annullare o salvarla come versione.',
+                        );
+                      }}
+                      onInspect={id => {
+                        api<Run>(`/api/runs/${id}`)
+                          .then(onRun)
+                          .then(onOpenResult)
+                          .catch(e => setError(e.message));
+                      }}
+                    />
+                  </Suspense>
                 ) : (
                   <div className="studio-dock-empty">
                     <FlaskConical size={20} />

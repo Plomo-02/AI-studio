@@ -36,12 +36,13 @@ def main():
                 page.get_by_role("button", name="Crea account", exact=True).click()
             else:
                 page.get_by_role("button", name="Accedi", exact=True).click()
-            page.get_by_role("button", name="Configurazione", exact=True).click()
+            page.get_by_role("button", name="Apri impostazioni", exact=True).click()
             expect(page.get_by_label("Modello generativo predefinito", exact=True)).to_be_visible()
             with page.expect_response(lambda r: r.url.endswith("/api/account/settings")) as pending:
                 page.get_by_role("button", name="Salva configurazione", exact=True).click()
             assert pending.value.status == 200, pending.value.text()
             assert "api_key" not in pending.value.json()
+            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
             page.get_by_label("Carica documenti", exact=True).set_input_files(
                 [
                     {
@@ -86,16 +87,16 @@ def main():
                 page.get_by_role("button", name=re.compile("^Crea e attiva indice")).click()
             assert pending.value.status == 200, pending.value.text()
             audit["local_index"] = pending.value.json()
-            page.get_by_role("button", name="Corpus", exact=False).first.click()
+            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
             expect(page.locator(".document-grid")).to_contain_text("PDF")
-            page.get_by_role("button", name="Playground", exact=True).click()
+            page.get_by_role("button", name="Apri risultati e test", exact=True).click()
             page.get_by_role("button", name="Solo retrieval", exact=True).click()
             page.locator("#question").fill("ORIONE2048")
             with page.expect_response(lambda r: r.url.endswith("/api/query")) as pending:
                 page.get_by_role("button", name=re.compile("^Esegui domanda")).click()
             assert pending.value.status == 200, pending.value.text()
             assert "ORIONE2048" in pending.value.json()["retrieved"][0]["chunk"]["text"]
-            page.get_by_role("button", name="Configurazione", exact=True).click()
+            page.get_by_role("button", name="Apri impostazioni", exact=True).click()
             expect(page.get_by_label("Modello generativo predefinito", exact=True)).to_be_visible()
             if args.remote:
                 page.get_by_role("button", name="Usa la chiave locale già configurata", exact=True).click()
@@ -164,11 +165,11 @@ def main():
                     "retrieved": len(result["retrieved"]),
                 }
                 page.reload(wait_until="networkidle")
-                page.get_by_role("button", name="Configurazione", exact=True).click()
+                page.get_by_role("button", name="Apri impostazioni", exact=True).click()
                 expect(page.get_by_label("Modello embedding", exact=True)).to_have_value(
                     "google/gemini-embedding-2"
                 )
-            page.get_by_role("button", name="Grafi", exact=True).click()
+            page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
             page.get_by_label("Template Flowgraph", exact=True).select_option("conversational")
             expect(page.locator('[data-node-kind="rewrite"]')).to_be_visible()
             page.get_by_label("Domanda del Flowgraph", exact=True).fill("Bozza privata del mio account")
@@ -177,11 +178,11 @@ def main():
                 "&& localStorage.getItem(k).includes('Bozza privata del mio account'))"
             )
             page.reload(wait_until="networkidle")
-            page.get_by_role("button", name="Grafi", exact=True).click()
+            page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
             expect(page.get_by_label("Domanda del Flowgraph", exact=True)).to_have_value(
                 "Bozza privata del mio account"
             )
-            page.get_by_role("button", name="Configurazione", exact=True).click()
+            page.get_by_role("button", name="Apri impostazioni", exact=True).click()
             page.screenshot(path=str(output / "setup-desktop.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
