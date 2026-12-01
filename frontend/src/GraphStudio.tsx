@@ -11,7 +11,7 @@ import { TechnicalExport } from './TechnicalExport';
 import { userStorage } from './userStorage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type ReactFlowInstance } from '@xyflow/react';
-import { Activity, ArrowDownToLine, ArrowLeftRight, ArrowRight, Check, ChevronDown, Code2, Copy, FileUp, GitBranch, Layers3, LoaderCircle, Maximize2, Play, Plus, RotateCcw, Save, Settings2, ShieldCheck, Trash2, Undo2, X } from 'lucide-react';
+import { Activity, ArrowDownToLine, ArrowLeftRight, ArrowRight, Check, ChevronDown, Code2, Copy, FileUp, GitBranch, Layers3, LoaderCircle, Maximize2, Pencil, Play, Plus, RotateCcw, Save, Settings2, ShieldCheck, Trash2, Undo2, X } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './graph-studio.css';
 import './experiments.css';
@@ -30,6 +30,11 @@ const nodeTypes = { studio: StudioNode };
 const draftKey = 'ragstudio.query-graph.v1';
 const emptyGraph: Graph = { schema_version: 1, kind: 'query', nodes: [], edges: [], layout: {} };
 const fmtCost = (value: number | null | undefined) => value == null ? 'non riportato' : `$${value.toFixed(6)}`;
+const fmtVersionDate = (value?: string) => {
+  if (!value) return '';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+};
 const edgeId = (e: GraphEdge) => `${e.source}.${e.source_port}-${e.target}.${e.target_port}`;
 type ArtifactView = { input: unknown; output: unknown; event: { error?: string }; calls: unknown[] };
 
@@ -52,6 +57,10 @@ export function GraphStudio({ active = true, status, examples, locked, lastRun, 
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [name, setName] = useState('La mia pipeline');
   const [versions, setVersions] = useState<GraphVersion[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState('');
+  const [renamingVersion, setRenamingVersion] = useState(false);
+  const [renameVersionName, setRenameVersionName] = useState('');
+  const [confirmDeleteVersion, setConfirmDeleteVersion] = useState(false);
   const [plan, setPlan] = useState<GraphPlan | null>(null);
   const [planBody, setPlanBody] = useState('');
   const [toolRevision, setToolRevision] = useState(0);
@@ -268,12 +277,37 @@ export function GraphStudio({ active = true, status, examples, locked, lastRun, 
   }
   async function save() {
     setSaving(true); setError('');
-    try { const result = await api<{ id: string }>('/api/graphs', { name, graph }); setVersions(await api<GraphVersion[]>('/api/graphs')); setMessage(`Versione salvata ${result.id.slice(0, 8)}. La bozza locale continua ad aggiornarsi automaticamente.`); }
+    try { const result = await api<{ id: string }>('/api/graphs', { name, graph }); setVersions(await api<GraphVersion[]>('/api/graphs')); setSelectedVersionId(result.id); setRenamingVersion(false); setConfirmDeleteVersion(false); setMessage(`Versione salvata ${result.id.slice(0, 8)}. La bozza locale continua ad aggiornarsi automaticamente.`); }
     catch (e) { setError((e as Error).message); } finally { setSaving(false); }
   }
   async function chooseVersion(id: string) {
+    setSelectedVersionId(id); setRenamingVersion(false); setConfirmDeleteVersion(false);
     if (!id || disabled) return;
     try { const saved = await api<{ name: string; graph: Graph }>(`/api/graphs/${id}`); load(saved.graph, definitions, true); setName(saved.name); setMessage('Versione del Flowgraph caricata.'); } catch (e) { setError((e as Error).message); }
+  }
+  async function renameSelectedVersion() {
+    const clean = renameVersionName.trim();
+    if (!selectedVersionId || !clean || disabled) return;
+    setSaving(true); setError('');
+    try {
+      const updated = await api<GraphVersion>(`/api/graphs/${selectedVersionId}`, { name: clean }, { method: 'PATCH' });
+      setVersions(prev => prev.map(v => v.id === selectedVersionId ? { ...v, name: updated.name } : v));
+      setName(updated.name);
+      setRenamingVersion(false);
+      setMessage(`Versione rinominata in «${updated.name}».`);
+    } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
+  }
+  async function deleteSelectedVersion() {
+    if (!selectedVersionId || disabled) return;
+    setSaving(true); setError('');
+    try {
+      await api.delete<{ deleted: boolean }>(`/api/graphs/${selectedVersionId}`);
+      setVersions(prev => prev.filter(v => v.id !== selectedVersionId));
+      setSelectedVersionId('');
+      setConfirmDeleteVersion(false);
+      setRenamingVersion(false);
+      setMessage('Versione Flowgraph eliminata.');
+    } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
   }
   async function importFile(file?: File) {
     if (!file) return;
@@ -319,9 +353,10 @@ export function GraphStudio({ active = true, status, examples, locked, lastRun, 
   const sourceNode = nodes.find(n => n.id === sourceEdge?.source);
   const sourceIndexId = sourceNode ? String(sourceNode.data.parameters.index_id ?? index?.id ?? '') : null;
   const sourceIndex = sourceIndexId ? indexDetails[sourceIndexId] ?? (sourceIndexId === index?.id ? index : null) : null;
+  const selectedVersion = versions.find(v => v.id === selectedVersionId) ?? null;
 
   return <div className={`graph-studio ${fullscreen ? 'studio-fullscreen' : ''}`}>
-    <section className="panel studio-toolbar"><div className="studio-name"><GitBranch size={20}/><label>FLOWGRAPH<input aria-label="Nome pipeline" value={name} maxLength={80} disabled={disabled} onChange={e => setName(e.target.value)}/></label></div><div className="studio-file-actions"><select aria-label="Carica versione Flowgraph" value="" disabled={disabled} onChange={e => chooseVersion(e.target.value)}><option value="">Versioni salvate ({versions.length})</option>{versions.map(v => <option key={v.id} value={v.id}>{v.name} · {v.id.slice(0, 8)}</option>)}</select><TechnicalExport graph={graph} indexId={index?.id ?? null} name={name} conversationId={conversation?.id} runId={lastRun?.run_id ?? null} generate={generate} maxCalls={maxCalls} maxTokens={maxTokens} disabled={disabled || !nodes.length}/><button className="secondary-button" disabled={disabled || !nodes.length} onClick={save}>{saving ? <LoaderCircle size={14} className="spin"/> : <Save size={14}/>}Salva versione</button><button className="studio-icon-button" aria-label="Importa Flowgraph JSON" title="Importa JSON" disabled={disabled} onClick={() => upload.current?.click()}><FileUp size={17}/></button><button className="studio-icon-button" aria-label="Esporta Flowgraph JSON" title="Esporta JSON" disabled={!nodes.length} onClick={exportFile}><ArrowDownToLine size={17}/></button><input ref={upload} type="file" accept=".json,application/json" hidden onChange={e => importFile(e.target.files?.[0])}/></div></section>
+    <section className="panel studio-toolbar"><div className="studio-name"><GitBranch size={20}/><label>FLOWGRAPH<input aria-label="Nome pipeline" value={name} maxLength={80} disabled={disabled} onChange={e => setName(e.target.value)}/></label></div><div className="studio-file-actions"><select aria-label="Carica versione Flowgraph" value={selectedVersionId} disabled={disabled} onChange={e => chooseVersion(e.target.value)}><option value="">Versioni salvate ({versions.length})</option>{versions.map(v => <option key={v.id} value={v.id}>{v.name} · {fmtVersionDate(v.created_at)} · {v.id.slice(0, 8)}</option>)}</select>{selectedVersion && !renamingVersion && !confirmDeleteVersion && <><button type="button" className="studio-icon-button" aria-label="Rinomina versione Flowgraph" title="Rinomina versione" disabled={disabled} onClick={() => { setRenameVersionName(selectedVersion.name); setRenamingVersion(true); }}><Pencil size={15}/></button><button type="button" className="studio-icon-button" aria-label="Elimina versione Flowgraph" title="Elimina versione" disabled={disabled} onClick={() => setConfirmDeleteVersion(true)}><Trash2 size={15}/></button></>}{selectedVersion && renamingVersion && <span className="studio-version-inline"><input aria-label="Nuovo nome versione Flowgraph" maxLength={80} disabled={disabled} value={renameVersionName} onChange={e => setRenameVersionName(e.target.value)}/><button type="button" className="secondary-button" disabled={disabled || !renameVersionName.trim()} onClick={renameSelectedVersion}>Salva nome</button><button type="button" className="text-button" disabled={disabled} onClick={() => setRenamingVersion(false)}>Annulla</button></span>}{selectedVersion && confirmDeleteVersion && <span className="studio-version-inline" role="group" aria-label="Conferma eliminazione versione Flowgraph"><small>Eliminare «{selectedVersion.name}»?</small><button type="button" className="studio-remove" disabled={disabled} onClick={deleteSelectedVersion}><Trash2 size={13}/>Conferma</button><button type="button" className="text-button" disabled={disabled} onClick={() => setConfirmDeleteVersion(false)}>Annulla</button></span>}<TechnicalExport graph={graph} indexId={index?.id ?? null} name={name} conversationId={conversation?.id} runId={lastRun?.run_id ?? null} generate={generate} maxCalls={maxCalls} maxTokens={maxTokens} disabled={disabled || !nodes.length}/><button className="secondary-button" disabled={disabled || !nodes.length} onClick={save}>{saving ? <LoaderCircle size={14} className="spin"/> : <Save size={14}/>}Salva versione</button><button className="studio-icon-button" aria-label="Importa Flowgraph JSON" title="Importa JSON" disabled={disabled} onClick={() => upload.current?.click()}><FileUp size={17}/></button><button className="studio-icon-button" aria-label="Esporta Flowgraph JSON" title="Esporta JSON" disabled={!nodes.length} onClick={exportFile}><ArrowDownToLine size={17}/></button><input ref={upload} type="file" accept=".json,application/json" hidden onChange={e => importFile(e.target.files?.[0])}/></div></section>
     <div className="studio-tools"><button className="secondary-button" aria-expanded={showExperiments} disabled={disabled || !index} onClick={() => setShowExperiments(!showExperiments)}><Activity size={15}/>Sperimenta parametri</button><button className="secondary-button" aria-expanded={paletteOpen} onClick={() => setPaletteOpen(!paletteOpen)}><Plus size={15}/>Libreria nodi</button><label>Parti da un template<select aria-label="Template Flowgraph" disabled={disabled || !index} value="" onChange={e => chooseTemplate(e.target.value)}><option value="">{index ? 'Scegli una pipeline…' : 'Template dopo il primo indice'}</option>{templates.map(t => <option value={t.id} key={t.id}>{t.label}</option>)}</select><ChevronDown size={13}/></label><div><button disabled={disabled || !undoCount} className="studio-icon-button" aria-label="Annulla modifica Flowgraph" title="Annulla modifica" onClick={() => { const previous = undo.current.pop(); setUndoCount(undo.current.length); if (previous) load(previous, definitions); }}><Undo2 size={16}/></button><button disabled={disabled} className="studio-icon-button" aria-label="Disponi nodi" title="Disponi nodi" onClick={() => load(arranged(graph), definitions, true)}><Layers3 size={16}/></button><button className="studio-icon-button" aria-label="Schermo intero Flowgraph" title="Schermo intero" onClick={() => { setFullscreen(!fullscreen); window.setTimeout(() => rf.current?.fitView({ minZoom: window.innerWidth < 700 ? .7 : .25, padding: .16 }), 100); }}>{fullscreen ? <X size={17}/> : <Maximize2 size={17}/>}</button></div></div>
     {(error || message) && <div role={error ? 'alert' : 'status'} className={error ? 'studio-alert error' : 'studio-alert'}>{error ? <Activity size={16}/> : <Check size={16}/>}<span>{error || message}</span><button aria-label="Chiudi messaggio Flowgraph" onClick={() => { setError(''); setMessage(''); }}><X size={14}/></button></div>}
     <section className={`studio-board panel ${paletteOpen ? 'with-palette' : ''} ${inspectorOpen ? 'with-inspector' : ''}`}>{paletteOpen && <NodePalette definitions={definitions} nodes={nodes} disabled={disabled} onAdd={add}/>}
@@ -335,7 +370,7 @@ export function GraphStudio({ active = true, status, examples, locked, lastRun, 
         {kind === 'evidence_merge' && numeric('top_k', 'Massimo risultati uniti', 1, 200)}
         {kind === 'answer_merge' && <small>Se entrambi i rami producono una risposta, viene scelta A. Con un router soltanto il ramo selezionato produce una risposta.</small>}
         {kind === 'retrieve' && <><small>Indice collegato: {sourceIndex ? `${sourceIndex.id.slice(0, 8)} · ${sourceIndex.chunks} chunk` : 'collega un nodo Indice'}</small>{choice('mode', 'Metodo di retrieval', [['bm25', 'Lessicale BM25'], ['dense', 'Semantica densa'], ['hybrid', 'Ibrida RRF']])}{numeric('top_k', 'Top-k retrieval', 1, 100)}{numeric('candidate_k', 'Candidati per ricerca', 1, 200)}{numeric('rrf_k', 'Costante RRF', 1, 1000)}{numeric('min_score', 'Score minimo', -1, undefined, .01, true)}<small>La soglia usa la scala del metodo: BM25, coseno o RRF. Multi-query filtra prima della fusione tra query.</small>{numeric('max_per_document', 'Massimo chunk per documento', 1, 100, 1, true)}<label>Filtro documento<select aria-label="Filtro documento Flowgraph" disabled={disabled} value={((value('filters') ?? {}) as Record<string, string>).name ?? ''} onChange={e => changeFilter('name', e.target.value)}><option value="">Tutti i documenti</option>{(sourceIndex?.names ?? []).map(n => <option key={n} value={n}>{n.replace(/^documents\//, '')}</option>)}</select></label><label>Formato<select aria-label="Filtro formato Flowgraph" disabled={disabled} value={((value('filters') ?? {}) as Record<string, string>).format ?? ''} onChange={e => changeFilter('format', e.target.value)}><option value="">Tutti</option><option value="markdown">Markdown</option><option value="pdf">PDF</option></select></label><label>Lingua documento<select aria-label="Filtro lingua Flowgraph" disabled={disabled} value={((value('filters') ?? {}) as Record<string, string>).language ?? ''} onChange={e => changeFilter('language', e.target.value)}><option value="">Tutte</option><option value="en">Inglese</option><option value="it">Italiano</option></select></label>{text('section_contains', 'La sezione contiene', 'Nessun filtro')}</>}
-        {kind === 'graph_retrieve' && <>{graph.edges.some(e => e.target === selected.id && e.target_port === 'plan') && <small>Agent Graph guida questa ricerca. Il piano determina i parametri effettivi; li trovi nei dettagli della run.</small>}<KnowledgeFields value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} indexId={sourceIndex?.id ?? index?.id ?? ''} documentNames={sourceIndex?.names ?? []} disabled={disabled || !index} compact/><button className="secondary-button" disabled={disabled} onClick={onKnowledge}>Costruisci o esplora il Flowgraph<ArrowRight size={13}/></button></>}
+        {kind === 'graph_retrieve' && <>{graph.edges.some(e => e.target === selected.id && e.target_port === 'plan') && <small>Agent Graph guida questa ricerca. Il piano determina i parametri effettivi; li trovi nei dettagli della run.</small>}<KnowledgeFields value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} indexId={sourceIndex?.id ?? index?.id ?? ''} documentNames={sourceIndex?.names ?? []} disabled={disabled || !index} compact/><button className="secondary-button" disabled={disabled} onClick={onKnowledge}>Costruisci o esplora GraphRAG<ArrowRight size={13}/></button></>}
         {kind === 'graph_agent' && <GraphAgentFields value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} disabled={disabled} model={status.model} compact/>}
         {kind === 'rewrite' && <RewriteFields value={{ ...selected.data.definition.defaults, ...selected.data.parameters }} onChange={changeParam} disabled={disabled} model={status.model}/>}
         {kind === 'multi_query' && <>{numeric('count', 'Varianti generate', 1, 4)}<label className="studio-checkbox"><input type="checkbox" disabled={disabled} aria-label="Includi query originale" checked={value('include_original') !== false} onChange={e => changeParam('include_original', e.target.checked)}/>Includi domanda originale</label>{choice('language', 'Lingua delle varianti', [['en', 'Inglese'], ['it', 'Italiano'], ['auto', 'Come la domanda']])}{text('model', 'Modello multi-query', status.model)}<small>Campo vuoto: modello configurato nel backend. Le varianti sono fuse con la costante RRF del retrieval.</small></>}

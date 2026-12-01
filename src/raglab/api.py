@@ -29,7 +29,7 @@ from raglab.observability import flush as flush_observability
 from raglab.pipeline_models import RewriteConfig
 from raglab.progress import current as progress_current
 from raglab.service import load_counter, query
-from raglab.storage import Store
+from raglab.storage import ResourceConflictError, ResourceNotFoundError, Store
 
 RunId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 IndexId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -81,6 +81,11 @@ class GraphRequest(BaseModel):
 class SaveGraphRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     graph: Graph
+    name: str = Field(min_length=1, max_length=80)
+
+
+class RenameGraphRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=80)
 
 
@@ -346,6 +351,24 @@ def create_app(
             body.name.strip() or "Pipeline", body.graph.normalized().model_dump(mode="json")
         )
 
+    @app.patch("/api/graphs/{graph_id}")
+    def rename_graph(graph_id: IndexId, body: RenameGraphRequest):
+        clean = body.name.strip()
+        if not clean:
+            raise HTTPException(422, "Inserisci un nome valido per la pipeline")
+        try:
+            return store.rename_graph(graph_id, clean)
+        except ResourceNotFoundError as error:
+            raise HTTPException(404, str(error)) from None
+
+    @app.delete("/api/graphs/{graph_id}")
+    def delete_graph(graph_id: IndexId):
+        try:
+            store.delete_graph(graph_id)
+            return {"deleted": True}
+        except ResourceNotFoundError as error:
+            raise HTTPException(404, str(error)) from None
+
     @app.get("/api/runs/{run_id}/nodes/{node_id}")
     def node_artifacts(run_id: RunId, node_id: str):
         import json
@@ -390,6 +413,20 @@ def create_app(
                 return {"active_id": index_id}
             except ValueError as error:
                 raise HTTPException(404, str(error)) from None
+
+    @app.delete("/api/indexes/{index_id}")
+    def delete_index(index_id: IndexId):
+        with locks.hold(
+            ["index_build", f"chunking_preview:{index_id}", "semantic_index"],
+            "Un'operazione sull'indice è già in corso",
+        ):
+            try:
+                store.delete_index(index_id)
+                return {"deleted": True}
+            except ResourceNotFoundError as error:
+                raise HTTPException(404, str(error)) from None
+            except ResourceConflictError as error:
+                raise HTTPException(409, str(error)) from None
 
     @app.post("/api/chunking/plan")
     def chunking_plan(body: ChunkingRequest):
@@ -443,7 +480,7 @@ def create_app(
                     "job_id": audit["job_id"],
                     "calls": len(audit["calls"]),
                     "cost_reported_usd": audit["cost_reported_usd"],
-                    "active": True,
+                    "active": bool(body.activate),
                 }
             except (ConfigurationError, GenerationError, ValueError) as error:
                 raise HTTPException(422, str(error)) from None
@@ -487,7 +524,7 @@ def create_app(
                     "job_id": audit["job_id"],
                     "calls": len(audit["calls"]),
                     "cost_reported_usd": audit["cost_reported_usd"],
-                    "active": True,
+                    "active": bool(body.activate),
                 }
             except (ConfigurationError, GenerationError, ValueError) as error:
                 raise JobError(str(error), 422) from None
@@ -552,6 +589,17 @@ def create_app(
     @app.get("/api/runs/{run_id}")
     def detail(run_id: RunId):
         return public_run(saved_run(run_id))
+
+    @app.delete("/api/runs/{run_id}")
+    def delete_run(run_id: RunId):
+        with locks.hold(f"judge:{run_id}", "Valutazione in corso per questa run"):
+            try:
+                store.delete_run(run_id)
+                return {"deleted": True}
+            except ResourceNotFoundError as error:
+                raise HTTPException(404, str(error)) from None
+            except ResourceConflictError as error:
+                raise HTTPException(409, str(error)) from None
 
     @app.post("/api/query")
     def ask(body: QueryRequest):
@@ -748,7 +796,7 @@ def create_app(
     def home():
         path = static_dir / "index.html"
         if not path.is_file():
-            raise HTTPException(503, "Frontend da compilare: eseguire scripts/build-ui.ps1")
+            raise HTTPException(503, "Frontend da compilare: eseguire bash scripts/build-ui.sh")
         return FileResponse(path)
 
     if (static_dir / "assets").is_dir():

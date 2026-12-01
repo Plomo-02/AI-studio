@@ -44,7 +44,7 @@ CATALOG = [
     (
         "semantic",
         "Semantico",
-        "Confini dalle distanze coseno tra gruppi di frasi: embedding Qwen via OpenRouter, con cache.",
+        "Confini dalle distanze coseno tra gruppi di frasi: embedding tramite OpenRouter, con cache.",
     ),
     (
         "parent_child",

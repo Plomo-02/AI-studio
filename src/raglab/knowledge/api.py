@@ -14,6 +14,7 @@ from raglab.jobs import JobCancelledResult, JobError, JobManager, respond
 from raglab.knowledge.building import Cancelled, build_knowledge, build_plan
 from raglab.knowledge.models import BuildConfig, GraphRetrievalConfig
 from raglab.knowledge.vectors import prepare_vectors, vector_plan
+from raglab.storage import ResourceConflictError, ResourceNotFoundError
 
 Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 JobId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -254,6 +255,20 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
         with locks.hold("knowledge_activate", "Un'operazione sul grafo GraphRAG è già in corso"):
             store.activate_knowledge_graph(knowledge(graph_id).id)
             return {"active_id": graph_id}
+
+    @app.delete("/api/knowledge/{graph_id}")
+    def remove(graph_id: Identifier):
+        with locks.hold(
+            ["knowledge_activate", "knowledge_build", f"knowledge_vectors:{graph_id}"],
+            "Un'operazione sul grafo GraphRAG è già in corso",
+        ):
+            try:
+                store.delete_knowledge_graph(graph_id)
+                return {"deleted": True}
+            except ResourceNotFoundError as error:
+                raise HTTPException(404, str(error)) from None
+            except ResourceConflictError as error:
+                raise HTTPException(409, str(error)) from None
 
     @app.get("/api/knowledge/{graph_id}")
     def view(

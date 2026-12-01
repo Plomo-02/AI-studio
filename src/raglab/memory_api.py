@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from raglab.pipeline_models import MemoryConfig, RewriteConfig
+from raglab.storage import ResourceNotFoundError
 
 Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 
@@ -21,6 +22,13 @@ class UpdateConversation(BaseModel):
     revision: int = Field(ge=0)
     title: str = Field(min_length=1, max_length=80)
     config: MemoryConfig
+
+
+class PatchConversation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int | None = Field(default=None, ge=0)
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    config: MemoryConfig | None = None
 
 
 def install(app, store, locks, current_index):
@@ -60,6 +68,29 @@ def install(app, store, locks, current_index):
                 )
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
+
+    @app.patch("/api/conversations/{identifier}")
+    def patch(identifier: Identifier, body: PatchConversation):
+        if body.title is not None and not body.title.strip():
+            raise HTTPException(422, "Inserisci un nome valido per la conversazione")
+        with locks.hold(f"conversation:{identifier}", "Attendi la fine dell'operazione sulla conversazione"):
+            current = session(identifier)
+            revision = current["revision"] if body.revision is None else body.revision
+            title = body.title.strip() if body.title is not None else current["title"]
+            config = body.config.model_dump(mode="json") if body.config is not None else current["config"]
+            try:
+                return store.update_conversation(identifier, revision, title, config)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+
+    @app.delete("/api/conversations/{identifier}")
+    def remove(identifier: Identifier):
+        with locks.hold(f"conversation:{identifier}", "Attendi la fine dell'operazione sulla conversazione"):
+            try:
+                store.delete_conversation(identifier)
+                return {"deleted": True}
+            except ResourceNotFoundError as error:
+                raise HTTPException(404, str(error)) from None
 
     @app.get("/api/conversations/{identifier}/export")
     def export(identifier: Identifier):

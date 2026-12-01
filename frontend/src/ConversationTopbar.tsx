@@ -201,6 +201,11 @@ export function ConversationTopbar({
             indexId={indexId}
             session={session}
             onSelect={onSelect}
+            onDeleted={deletedId => {
+              setSessions(rows => rows.filter(r => r.id !== deletedId));
+              userStorage.removeItem(key);
+              setPopoverOpen(false);
+            }}
             locked={locked}
             model={model}
             embedded
