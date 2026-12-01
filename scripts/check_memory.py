@@ -102,11 +102,12 @@ def main():
                 expect(page.get_by_label("Architettura memoria", exact=True)).to_have_value(strategy)
             memory_strategy("window")
             save()
-            page.get_by_role("button", name="Grafi", exact=True).click()
+            page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
             page.get_by_label("Template Flowgraph", exact=True).select_option("conversational")
             expect(page.locator('[data-node-kind="rewrite"]')).to_be_visible()
             page.locator('[data-node-kind="rewrite"]').click()
             expect(page.get_by_label("Quando riscrivere", exact=True)).to_have_value("contextual")
+            page.get_by_role("tab", name="Validazione").click()
             expect(page.get_by_text("Collegamenti validi", exact=True)).to_be_visible(timeout=15000)
             page.locator(".studio-palette").get_by_role("button", name=re.compile("^Multi-query")).click()
             expect(page.get_by_text("Collegamenti validi", exact=True)).to_be_visible(timeout=15000)
@@ -125,7 +126,7 @@ def main():
             expect(page.get_by_label("Conversazione attiva", exact=True)).to_have_value(
                 session_id, timeout=15000
             )
-            page.get_by_role("button", name="Grafi", exact=True).click()
+            page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
             expect(page.locator('[data-node-kind="rewrite"]')).to_be_visible()
             assert not errors, errors
         finally:

@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import re
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -24,6 +23,7 @@ def main():
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(args.url, wait_until="networkidle")
+        page.get_by_role("button", name="Apri risultati e test", exact=True).click()
         page.locator(f'[data-run-id="{args.run_id}"]').click()
         page.get_by_role("tab", name="Metriche").click()
         if args.judge and page.get_by_role("button", name="Valuta qualità · 1 chiamata").count():
@@ -59,7 +59,7 @@ def main():
         page.set_viewport_size({"width": 390, "height": 844})
         page.screenshot(path=str(output / "mobile-answer.png"), full_page=True)
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-        page.get_by_role("button", name=re.compile("Corpus")).click()
+        page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
         page.get_by_placeholder("Cerca un documento…").fill("background")
         assert page.locator(".document-grid button").count() == 1
         page.locator(".document-grid button").click()

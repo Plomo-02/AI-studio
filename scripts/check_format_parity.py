@@ -65,7 +65,7 @@ def main():
             page.get_by_label("Nome utente", exact=True).fill("qa_frontend")
             page.get_by_label("Password", exact=True).fill("qa-password-local-only-123")
             page.get_by_role("button", name="Accedi", exact=True).click()
-            page.get_by_role("button", name="Configurazione", exact=True).click()
+            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
             page.get_by_label("Carica documenti", exact=True).set_input_files(fixtures())
             expect(page.get_by_label("Parser PDF", exact=True)).to_be_visible()
             page.get_by_label("OCR delle pagine", exact=True).select_option("off")
@@ -93,7 +93,7 @@ def main():
             with page.expect_response(lambda r: r.url.endswith("/index")) as pending:
                 page.get_by_role("button", name=re.compile("^Crea e attiva indice")).click()
             assert pending.value.status == 200, pending.value.text()
-            page.get_by_role("button", name="Chunking", exact=True).click()
+            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
             for name in ["parita.md", "parita.pdf"]:
                 page.get_by_label("Documento anteprima", exact=True).select_option(name)
                 button = page.get_by_role("button", name="Genera anteprima", exact=True)
@@ -124,7 +124,7 @@ def main():
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.locator(".chunk-preview").screenshot(path=str(output / "parent-child-mobile.png"))
             page.set_viewport_size({"width": 1600, "height": 1100})
-            page.get_by_role("button", name=re.compile("^Corpus")).click()
+            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
             page.get_by_role("button", name="Modifica parsing parita.md", exact=True).click()
             expect(page.get_by_label("Ricostruisci tabelle Markdown", exact=True)).to_be_visible()
             assert page.get_by_label("OCR delle pagine", exact=True).count() == 0

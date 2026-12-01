@@ -71,6 +71,8 @@ def main():
                     page = browser.new_page(viewport={"width": 1500, "height": 1050})
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
+                    page.get_by_role("button", name="Apri impostazioni", exact=True).click()
+                    page.get_by_label("Abilita Consulente (Beta / In pausa)", exact=True).check()
                     page.get_by_role("button", name="Apri consulente di progetto", exact=True).click()
                     for template in ("graphrag", "baseline"):
                         page.get_by_label("Consulenze salvate").select_option(ids[template])
@@ -96,6 +98,7 @@ def main():
                     page.screenshot(path=str(output / "mobile.png"), full_page=True)
                     page.set_viewport_size({"width": 1500, "height": 1050})
                     open_canvas.click()
+                    page.get_by_role("tab", name="Validazione").click()
                     expect(page.get_by_text("Collegamenti validi", exact=True)).to_be_visible()
                     assert page.locator(".studio-node").count() == 5
                     assert len(model.calls) == initial_calls

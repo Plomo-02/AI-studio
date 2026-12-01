@@ -16,6 +16,7 @@ def main():
         page = browser.new_page(viewport={"width": 1440, "height": 1050})
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto("http://127.0.0.1:8000", wait_until="networkidle")
+        page.get_by_role("button", name="Apri risultati e test", exact=True).click()
         page.get_by_label("Domande di esempio").select_option("dev-17")
         page.get_by_role("button", name="Solo retrieval", exact=True).click()
         for mode, label in (

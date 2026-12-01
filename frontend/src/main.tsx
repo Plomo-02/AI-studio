@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity,
@@ -30,20 +30,18 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import '@xyflow/react/dist/style.css';
 import './style.css';
 import './retrieval.css';
 import './workspace.css';
+import './experiments.css';
 import { AccountGate, type Account } from './AccountGate';
-import { AdvisorPanel } from './AdvisorPanel';
 import { api } from './api';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConversationTopbar } from './ConversationTopbar';
-import { DocumentsIngestionPanel } from './DocumentsIngestionPanel';
-import { GoldenDatasetPanel } from './GoldenDatasetPanel';
 import { FlowIcon, stateLabels } from './GraphFlow';
 import { GraphAgentResult } from './GraphAgentResult';
-import { GraphRagPanel } from './GraphRagPanel';
-import { GraphStudio, type StudioIndex } from './GraphStudio';
+import type { StudioIndex } from './GraphStudio';
 import type { Graph } from './graphTypes';
 import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
 import type { Conversation } from './memoryTypes';
@@ -57,9 +55,21 @@ import {
   type WorkspaceSection,
 } from './navigation';
 import { RewriteResult } from './RewriteResult';
-import { RunHistoryCompare } from './RunHistoryCompare';
-import { SetupPanel } from './SetupPanel';
 import type { Citation, Example, Judgment, Recent, Run, SearchMode, SourceView, Status } from './types';
+
+const AdvisorPanel = lazy(() => import('./AdvisorPanel').then(m => ({ default: m.AdvisorPanel })));
+const DocumentsIngestionPanel = lazy(() =>
+  import('./DocumentsIngestionPanel').then(m => ({ default: m.DocumentsIngestionPanel })),
+);
+const GoldenDatasetPanel = lazy(() =>
+  import('./GoldenDatasetPanel').then(m => ({ default: m.GoldenDatasetPanel })),
+);
+const GraphRagPanel = lazy(() => import('./GraphRagPanel').then(m => ({ default: m.GraphRagPanel })));
+const GraphStudio = lazy(() => import('./GraphStudio').then(m => ({ default: m.GraphStudio })));
+const RunHistoryCompare = lazy(() =>
+  import('./RunHistoryCompare').then(m => ({ default: m.RunHistoryCompare })),
+);
+const SetupPanel = lazy(() => import('./SetupPanel').then(m => ({ default: m.SetupPanel })));
 
 const searchLabels = {
   bm25: 'Lessicale BM25',
@@ -645,43 +655,45 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
           {/* Flowgraph stays mounted while hidden so canvas zoom/undo state persists across sections, with keyboard shortcuts disabled when inactive */}
           <div className="workspace-studio-host" hidden={section !== 'graphs'}>
             {status ? (
-              <GraphStudio
-                active={section === 'graphs'}
-                incomingGraph={incomingGraph}
-                onGraphChange={setAdvisorGraph}
-                experimentRevision={experimentRevision}
-                onDocuments={() => navigate('documents')}
-                loadRevision={graphRevision}
-                conversation={conversation}
-                status={status}
-                examples={examples}
-                locked={locked}
-                lastRun={run}
-                onBusy={setGraphBusy}
-                onRun={async result => {
-                  await acceptRun(result);
-                  setSearchMode(
-                    result.retrieval?.mode === 'graph'
-                      ? 'bm25'
-                      : result.retrieval?.mode ?? 'bm25',
-                  );
-                }}
-                onOpenResult={() => {
-                  navigate('playground');
-                  setTab('answer');
-                }}
-                indexUpdate={indexUpdate}
-                onChunking={(nodeId, nodeSource) => {
-                  setChunkingTarget({ nodeId, source: nodeSource });
-                  setChunkDraft(nodeSource.chunk_config);
-                  navigate('documents', { keepChunkingTarget: true });
-                }}
-                onKnowledge={() => navigate('knowledge')}
-                onPrepareDense={() => {
-                  navigate('playground');
-                  setSearchMode('dense');
-                }}
-              />
+              <Suspense fallback={<div className="studio-loading">Caricamento Flowgraph Studio…</div>}>
+                <GraphStudio
+                  active={section === 'graphs'}
+                  incomingGraph={incomingGraph}
+                  onGraphChange={setAdvisorGraph}
+                  experimentRevision={experimentRevision}
+                  onDocuments={() => navigate('documents')}
+                  loadRevision={graphRevision}
+                  conversation={conversation}
+                  status={status}
+                  examples={examples}
+                  locked={locked}
+                  lastRun={run}
+                  onBusy={setGraphBusy}
+                  onRun={async result => {
+                    await acceptRun(result);
+                    setSearchMode(
+                      result.retrieval?.mode === 'graph'
+                        ? 'bm25'
+                        : result.retrieval?.mode ?? 'bm25',
+                    );
+                  }}
+                  onOpenResult={() => {
+                    navigate('playground');
+                    setTab('answer');
+                  }}
+                  indexUpdate={indexUpdate}
+                  onChunking={(nodeId, nodeSource) => {
+                    setChunkingTarget({ nodeId, source: nodeSource });
+                    setChunkDraft(nodeSource.chunk_config);
+                    navigate('documents', { keepChunkingTarget: true });
+                  }}
+                  onKnowledge={() => navigate('knowledge')}
+                  onPrepareDense={() => {
+                    navigate('playground');
+                    setSearchMode('dense');
+                  }}
+                />
+              </Suspense>
             ) : (
               <section className="workspace-empty panel">
                 <Workflow size={42} />
@@ -691,131 +703,133 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
             )}
           </div>
 
-          {section === 'documents' && (
-            <DocumentsIngestionPanel
-              account={account}
-              status={status}
-              initialImportId={pendingImport}
-              onClearInitialImport={() => setPendingImport(null)}
-              onChanged={indexChanged}
-              locked={locked}
-              onBusy={setChunkingBusy}
-              onOpenDocumentInPlayground={name => {
-                setDocumentName(name);
-                navigate('playground');
-                setShowSettings(true);
-                window.setTimeout(() => textarea.current?.focus(), 60);
-              }}
-              onGoToSettings={() => navigate('settings')}
-              chunkingTarget={chunkingTarget}
-              chunkDraft={chunkDraft}
-              onChunkDraftChange={setChunkDraft}
-              onAppliedNodeChunking={async result => {
-                if (!chunkingTarget) return;
-                const nextSource = await api<StudioIndex>(`/api/indexes/${result.index_id}`);
-                setIndexUpdate({
-                  nodeId: chunkingTarget.nodeId,
-                  indexId: result.index_id,
-                  revision: Date.now(),
-                });
-                setChunkingTarget({ ...chunkingTarget, source: nextSource });
-                setChunkDraft(nextSource.chunk_config);
-              }}
-              onClearChunkingTarget={() => {
-                setChunkingTarget(null);
-                setChunkDraft(null);
-              }}
-              onReturnToFlowgraph={() => navigate('graphs')}
-            />
-          )}
-
-          {section === 'knowledge' && (
-            status && index ? (
-              <GraphRagPanel
+          <Suspense fallback={<div className="studio-loading">Caricamento sezione…</div>}>
+            {section === 'documents' && (
+              <DocumentsIngestionPanel
+                account={account}
                 status={status}
+                initialImportId={pendingImport}
+                onClearInitialImport={() => setPendingImport(null)}
+                onChanged={indexChanged}
                 locked={locked}
-                conversation={conversation}
-                lastRun={run}
-                onBusy={setGraphBusy}
-                onRun={acceptRun}
-                onOpenResult={() => {
+                onBusy={setChunkingBusy}
+                onOpenDocumentInPlayground={name => {
+                  setDocumentName(name);
                   navigate('playground');
-                  setTab('answer');
+                  setShowSettings(true);
+                  window.setTimeout(() => textarea.current?.focus(), 60);
                 }}
-                onOpenSource={openSource}
-                onUseGraph={() => {
-                  setGraphRevision(previous => previous + 1);
+                onGoToSettings={() => navigate('settings')}
+                chunkingTarget={chunkingTarget}
+                chunkDraft={chunkDraft}
+                onChunkDraftChange={setChunkDraft}
+                onAppliedNodeChunking={async result => {
+                  if (!chunkingTarget) return;
+                  const nextSource = await api<StudioIndex>(`/api/indexes/${result.index_id}`);
+                  setIndexUpdate({
+                    nodeId: chunkingTarget.nodeId,
+                    indexId: result.index_id,
+                    revision: Date.now(),
+                  });
+                  setChunkingTarget({ ...chunkingTarget, source: nextSource });
+                  setChunkDraft(nextSource.chunk_config);
+                }}
+                onClearChunkingTarget={() => {
+                  setChunkingTarget(null);
+                  setChunkDraft(null);
+                }}
+                onReturnToFlowgraph={() => navigate('graphs')}
+              />
+            )}
+
+            {section === 'knowledge' && (
+              status && index ? (
+                <GraphRagPanel
+                  status={status}
+                  locked={locked}
+                  conversation={conversation}
+                  lastRun={run}
+                  onBusy={setGraphBusy}
+                  onRun={acceptRun}
+                  onOpenResult={() => {
+                    navigate('playground');
+                    setTab('answer');
+                  }}
+                  onOpenSource={openSource}
+                  onUseGraph={() => {
+                    setGraphRevision(previous => previous + 1);
+                    navigate('graphs');
+                  }}
+                />
+              ) : (
+                <section className="panel workspace-empty-state" aria-label="Conoscenza GraphRAG vuota">
+                  <Network size={36} />
+                  <h2>Nessun indice disponibile per GraphRAG</h2>
+                  <p>
+                    Per costruire ed esplorare un grafo di conoscenza devi prima caricare e indicizzare
+                    almeno un documento nella sezione Documenti &amp; Ingestion.
+                  </p>
+                  <div className="workspace-onboarding-actions">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={() => navigate('documents')}
+                    >
+                      <Database size={15} />
+                      Vai a Documenti &amp; Ingestion
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => navigate('settings')}
+                    >
+                      <Settings2 size={15} />
+                      Apri Impostazioni
+                    </button>
+                  </div>
+                </section>
+              )
+            )}
+
+            {section === 'golden' && (
+              <GoldenDatasetPanel
+                index={index}
+                locked={locked}
+                onSetup={() => navigate('documents')}
+                onExperiments={() => {
+                  navigate('graphs');
+                  setExperimentRevision(value => value + 1);
+                }}
+              />
+            )}
+
+            {section === 'settings' && (
+              <SetupPanel
+                account={account}
+                onChanged={indexChanged}
+                locked={locked}
+                onBusy={setChunkingBusy}
+                onLogout={onLogout}
+                advisorBetaEnabled={advisorBetaEnabled}
+                onToggleAdvisorBeta={toggleAdvisorBeta}
+              />
+            )}
+
+            {section === 'advisor' && advisorBetaEnabled && (
+              <AdvisorPanel
+                index={index}
+                graph={advisorGraph}
+                configured={status?.llm_configured ?? false}
+                model={status?.model ?? ''}
+                locked={locked}
+                onSetup={() => navigate('settings')}
+                onUse={(graph, name) => {
+                  setIncomingGraph({ graph, name, revision: Date.now() });
                   navigate('graphs');
                 }}
               />
-            ) : (
-              <section className="panel workspace-empty-state" aria-label="Conoscenza GraphRAG vuota">
-                <Network size={36} />
-                <h2>Nessun indice disponibile per GraphRAG</h2>
-                <p>
-                  Per costruire ed esplorare un grafo di conoscenza devi prima caricare e indicizzare
-                  almeno un documento nella sezione Documenti &amp; Ingestion.
-                </p>
-                <div className="workspace-onboarding-actions">
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => navigate('documents')}
-                  >
-                    <Database size={15} />
-                    Vai a Documenti &amp; Ingestion
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => navigate('settings')}
-                  >
-                    <Settings2 size={15} />
-                    Apri Impostazioni
-                  </button>
-                </div>
-              </section>
-            )
-          )}
-
-          {section === 'golden' && (
-            <GoldenDatasetPanel
-              index={index}
-              locked={locked}
-              onSetup={() => navigate('documents')}
-              onExperiments={() => {
-                navigate('graphs');
-                setExperimentRevision(value => value + 1);
-              }}
-            />
-          )}
-
-          {section === 'settings' && (
-            <SetupPanel
-              account={account}
-              onChanged={indexChanged}
-              locked={locked}
-              onBusy={setChunkingBusy}
-              onLogout={onLogout}
-              advisorBetaEnabled={advisorBetaEnabled}
-              onToggleAdvisorBeta={toggleAdvisorBeta}
-            />
-          )}
-
-          {section === 'advisor' && advisorBetaEnabled && (
-            <AdvisorPanel
-              index={index}
-              graph={advisorGraph}
-              configured={status?.llm_configured ?? false}
-              model={status?.model ?? ''}
-              locked={locked}
-              onSetup={() => navigate('settings')}
-              onUse={(graph, name) => {
-                setIncomingGraph({ graph, name, revision: Date.now() });
-                navigate('graphs');
-              }}
-            />
-          )}
+            )}
+          </Suspense>
 
           {section === 'playground' && (
             <>
@@ -1796,17 +1810,19 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                 </>
               )}
 
-              <RunHistoryCompare
-                recent={recent}
-                currentRun={run}
-                locked={locked}
-                deletingRunId={deletingRunId}
-                confirmDeleteRunId={confirmDeleteRunId}
-                onSetConfirmDeleteRunId={setConfirmDeleteRunId}
-                onOpenRun={openHistory}
-                onDeleteRun={deleteRun}
-                onOpenSource={openSource}
-              />
+              <Suspense fallback={<div className="studio-loading">Caricamento storico run…</div>}>
+                <RunHistoryCompare
+                  recent={recent}
+                  currentRun={run}
+                  locked={locked}
+                  deletingRunId={deletingRunId}
+                  confirmDeleteRunId={confirmDeleteRunId}
+                  onSetConfirmDeleteRunId={setConfirmDeleteRunId}
+                  onOpenRun={openHistory}
+                  onDeleteRun={deleteRun}
+                  onOpenSource={openSource}
+                />
+              </Suspense>
 
               <footer className="page-footer">
                 <span>

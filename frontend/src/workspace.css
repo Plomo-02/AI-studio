@@ -264,7 +264,9 @@ button:hover:not(:disabled) { color: var(--studio-violet); }
   .topbar { padding: 8px 12px; }
   .topbar-left > span, .connection { display: none; }
   .topbar .workspace-brand { font-size: 18px; }
-  .topbar-conversation-bar select { max-width: 140px; min-width: 80px; }
+  .topbar-conversation { width: 100%; min-width: 0; }
+  .topbar-conversation-bar { width: 100%; max-width: 100%; flex-wrap: wrap; }
+  .topbar-conversation-bar select { flex: 1 1 110px; max-width: 100%; min-width: 0; }
   .topbar-popover { left: 0; right: auto; width: calc(100vw - 80px); }
   .workspace-main { padding: 16px 10px; }
   .workspace-main-studio { padding: 10px 8px; }

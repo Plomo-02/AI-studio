@@ -24,7 +24,7 @@ def main():
         page.goto("http://127.0.0.1:8000", wait_until="networkidle")
         base = page.request.get("http://127.0.0.1:8000/api/status").json()["index"]["id"]
         try:
-            page.get_by_role("button", name="Chunking", exact=True).click()
+            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
             expect(page.get_by_role("radio")).to_have_count(10)
             strategies = [
                 "Finestre a token",
@@ -82,7 +82,7 @@ def main():
             applied = pending.value.json()
             assert pending.value.status == 200, applied
             expect(page.get_by_label("Versione indice")).to_have_value(applied["index_id"], timeout=30000)
-            page.get_by_role("button", name="Playground", exact=True).click()
+            page.get_by_role("button", name="Apri risultati e test", exact=True).click()
             page.get_by_role("button", name="Solo retrieval", exact=True).click()
             page.get_by_label("Domande di esempio").select_option("dev-07")
             with page.expect_response(lambda r: r.url.endswith("/api/query"), timeout=60000) as pending:
@@ -99,7 +99,7 @@ def main():
             assert page.locator("dialog mark").inner_text().strip()
             page.keyboard.press("Escape")
             page.screenshot(path=str(output / "parent-child-retrieval.png"), full_page=True)
-            page.get_by_role("button", name="Chunking", exact=True).click()
+            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
             expect(page.get_by_label("Versione indice")).to_have_value(applied["index_id"])
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
