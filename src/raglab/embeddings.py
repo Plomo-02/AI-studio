@@ -483,15 +483,20 @@ def input_estimate(value):
 
 
 def chunk_input(chunk, store, config):
+    chunk_text = (
+        getattr(chunk, "effective_retrieval_text", None)
+        or getattr(chunk, "retrieval_text", None)
+        or chunk.text
+    )
     artifact = chunk.metadata.get("image_artifact")
     if not artifact or config.multimodal_mode == "text":
-        return chunk.text
+        return chunk_text
     raw = store.read_bytes(artifact)
     if len(raw) > config.max_image_bytes:
         raise ValueError("Immagine oltre il budget embedding")
     content = []
     if config.multimodal_mode == "joint":
-        content.append({"type": "text", "text": chunk.text})
+        content.append({"type": "text", "text": chunk_text})
     content.append(
         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(raw).decode()}}
     )

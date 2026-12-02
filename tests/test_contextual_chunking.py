@@ -570,5 +570,50 @@ def test_experiments_grid_search_over_contextual_mode_and_plan_estimate(lab):
     assert llm_detail_cached["contextual_calls"] == 0
 
 
+def test_prepare_vectors_embeds_contextual_retrieval_text_preserving_chunk_text(tmp_path):
+    import numpy as np
+
+    from raglab.embeddings import EmbeddingConfig, prepare_vectors
+    from raglab.models import IndexSnapshot
+    from raglab.parsing import parse_bytes
+    from raglab.storage import Store
+
+    store = Store(tmp_path / "store")
+    doc = parse_bytes("spec.md", b"Original quote.")
+    src = SourceRange(document_id=doc.id, start=0, end=15)
+    chunk = Chunk(
+        id=digest("ctx-chunk-1"),
+        source=src,
+        text="Original quote.",
+        retrieval_text="[Doc: spec.md | Section: Limits]\n\nOriginal quote.",
+        token_count=3,
+        embedding_input_tokens=10,
+    )
+    snap = IndexSnapshot(
+        id=digest("idx-ctx"),
+        collection_id=digest("col-ctx"),
+        chunk_config=ChunkConfig(contextual_mode="structural"),
+        documents=(doc,),
+        chunks=(chunk,),
+        tokenizer_hash=ChunkConfig().tokenizer_revision,
+    )
+    seen_texts = []
+
+    class CapturingEmbedder:
+        def __init__(self):
+            self.config = EmbeddingConfig(dimensions=4, provider_id="ollama-test")
+
+        def embed(self, texts):
+            seen_texts.extend(texts)
+            vecs = np.ones((len(texts), 4), dtype=np.float32)
+            return vecs, {"cost": 0.0, "cost_source": "local", "dimensions": 4}
+
+    prepare_vectors(snap, store, CapturingEmbedder())
+    assert seen_texts == ["[Doc: spec.md | Section: Limits]\n\nOriginal quote."]
+    assert snap.chunks[0].text == "Original quote."
+    assert snap.chunks[0].source == src
+
+
+
 
 
