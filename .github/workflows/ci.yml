@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Ruff lint
+        run: uv run ruff check src tests scripts
+
+      - name: Pytest suite
+        run: uv run pytest
+
+      - name: Graph helpers check
+        run: |
+          uv run python -c "from raglab.graphs import ChunkConfig, RetrievalConfig, default_graphs, migrate_graph; g = default_graphs(ChunkConfig(), RetrievalConfig())[1]; assert len(g.validate_graph()) >= 5; print('Graph helpers OK')"
+
+      - name: Frontend tests (Vitest)
+        run: npm --prefix frontend test
+
+      - name: Frontend typecheck & production build
+        run: npm --prefix frontend run build
