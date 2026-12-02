@@ -2,19 +2,26 @@ from __future__ import annotations
 
 import threading
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from raglab.config import PlatformConfig
-from raglab.embeddings import EmbeddingConfig, OpenRouterEmbedder, indexing_plan, prepare_vectors
+from raglab.config import PlatformConfig, is_local_execution_enabled, platform_config_var
+from raglab.embeddings import (
+    EmbeddingConfig,
+    OpenRouterEmbedder,
+    indexing_plan,
+    prepare_vectors,
+    resolve_embedding_config,
+)
 from raglab.evaluation import load_questions
 from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError, LLMConfig
 from raglab.graphs import Graph
@@ -28,6 +35,7 @@ from raglab.models import ChunkConfig, RetrievalConfig
 from raglab.observability import flush as flush_observability
 from raglab.pipeline_models import RewriteConfig
 from raglab.progress import current as progress_current
+from raglab.runtime import local_execution
 from raglab.service import load_counter, query
 from raglab.storage import ResourceConflictError, ResourceNotFoundError, Store
 
@@ -43,6 +51,13 @@ class ChunkingRequest(BaseModel):
     max_tokens: int = Field(default=500000, ge=1, le=2000000)
     source_index_id: IndexId
     activate: bool = True
+
+
+class SemanticIndexRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    late_chunking_mode: Literal["off", "http", "local"] | None = None
+    provider_id: str | None = Field(default=None, max_length=64)
+    model: str | None = Field(default=None, max_length=150)
 
 
 class QueryRequest(BaseModel):
@@ -101,9 +116,17 @@ def create_app(
     task_generator=None,
     reranker=None,
     config: PlatformConfig | None = None,
+    allow_local_execution: bool | None = None,
 ) -> FastAPI:
     load_dotenv(Path.cwd() / ".env", override=False)
     platform_config = config or PlatformConfig.from_env()
+    if allow_local_execution is not None:
+        platform_config = replace(platform_config, allow_local_execution=allow_local_execution)
+    local_execution_override: bool | None = (
+        allow_local_execution
+        if allow_local_execution is not None
+        else (config.allow_local_execution if config is not None else None)
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -113,6 +136,7 @@ def create_app(
 
     app = FastAPI(title="AI Studio", version="0.2.0", lifespan=lifespan)
     app.state.config = platform_config
+    app.state.local_execution_override = local_execution_override
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform_config.allowed_hosts))
     store = Store(workspace)
     from raglab.agent_tools import install as install_tools
@@ -121,9 +145,18 @@ def create_app(
     from raglab.endpoint_tools import install as install_endpoint_tools
 
     install_endpoint_tools(app, store)
+    from raglab.python_tools import install as install_python_tools
+
+    install_python_tools(app, store)
+    from raglab.skills_store import install as install_skills
+
+    install_skills(app, store)
     from raglab.decisions import install as install_decisions
 
     install_decisions(app, store)
+    from raglab.providers import install as install_providers
+
+    install_providers(app, store)
     # Keep app.state.active exclusively isolated for advisor/api.py.
     active = threading.Lock()
     locks = ResourceLockRegistry()
@@ -139,12 +172,18 @@ def create_app(
 
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
+        active_config = getattr(request.app.state, "config", platform_config)
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
-            active_config = getattr(request.app.state, "config", platform_config)
             origin = request.headers.get("origin")
             if not active_config.is_origin_allowed(origin):
                 return JSONResponse({"detail": "Origine non consentita"}, status_code=403)
-        response = await call_next(request)
+        cfg_token = platform_config_var.set(active_config)
+        exec_token = local_execution.set(is_local_execution_enabled(app_state=request.app.state))
+        try:
+            response = await call_next(request)
+        finally:
+            local_execution.reset(exec_token)
+            platform_config_var.reset(cfg_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Cache-Control"] = "no-store"
@@ -226,12 +265,28 @@ def create_app(
 
     @app.get("/api/status")
     def status():
-        configured, error, model, reasoning = False, None, DEFAULT_MODEL, None
+        configured, error, model, reasoning, gateway = False, None, DEFAULT_MODEL, None, "OpenRouter"
         try:
             config = LLMConfig.from_env()
             configured, model, reasoning = True, config.model, config.reasoning_enabled
         except ConfigurationError as problem:
             error = str(problem)
+            from raglab.providers import load_roles, resolve_client_config, resolve_provider_profile
+
+            try:
+                active_profile = resolve_provider_profile(store, role="generation")
+                if active_profile.kind != "openrouter":
+                    roles = load_roles(store)
+                    try:
+                        resolved_cfg = resolve_client_config(store, role="generation")
+                        model = resolved_cfg.model
+                    except ConfigurationError:
+                        model = roles.generation_model or DEFAULT_MODEL
+                    gateway = active_profile.name
+                    configured = True
+                    error = None
+            except ValueError:
+                pass
         try:
             index = store.load_index()
             info = {
@@ -248,25 +303,36 @@ def create_app(
         semantic = None
         if info:
             try:
-                embedding_config = embedder.config if embedder else EmbeddingConfig.from_env()
+                from raglab.late_chunking import is_local_ml_available
+                from raglab.providers import resolve_provider_profile
+
+                embedding_config = embedder.config if embedder else resolve_embedding_config(store)
+                effective_profile = resolve_provider_profile(
+                    store, role="embedding", provider_id=embedding_config.provider_id
+                )
                 descriptor = store.load_vector_index(index.id, embedding_config.semantic_hash())
                 plan = indexing_plan(index, store, embedding_config)
                 semantic = {
                     "ready": descriptor is not None,
                     "model": embedding_config.model,
                     "provider": embedding_config.provider,
+                    "provider_id": effective_profile.id,
                     "dimensions": embedding_config.dimensions,
+                    "late_chunking_mode": embedding_config.late_chunking_mode,
+                    "late_chunking_supported": bool(effective_profile.capabilities.late_chunking),
+                    "local_ml_available": is_local_ml_available(),
                     **{k: v for k, v in plan.items() if k != "batches"},
                     "vector_index_id": descriptor["id"] if descriptor else None,
                 }
-            except ValueError as problem:
+            except (ValueError, ConfigurationError) as problem:
                 semantic = {"ready": False, "error": str(problem)}
         return {
-            "gateway": "OpenRouter",
+            "gateway": gateway,
             "model": model,
             "llm_configured": configured,
             "configuration_error": error,
             "reasoning_enabled": reasoning,
+            "allow_local_execution": is_local_execution_enabled(app_state=app.state),
             "index": info,
             "semantic": semantic,
         }
@@ -480,6 +546,7 @@ def create_app(
                     document_name=body.document_name,
                     preview=preview,
                     budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
+                    generator=task_generator or generator,
                 )
                 if preview:
                     return preview_payload(result, audit, actual_counter)
@@ -526,6 +593,10 @@ def create_app(
                     preview=False,
                     budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
                     cancel_check=ctx.check_cancelled,
+                    generator=task_generator or generator,
+                    on_progress=lambda done, total: ctx.update_progress(
+                        phase="contextual_chunking", completed=done, total=total
+                    ),
                 )
                 if body.activate:
                     store.activate_index(result.id)
@@ -552,15 +623,37 @@ def create_app(
         return respond(handle, background=True, default_error_status=422)
 
     @app.post("/api/semantic-index")
-    def build_semantic_index(background: bool = False):
+    def build_semantic_index(
+        background: bool = False,
+        body: Annotated[SemanticIndexRequest | None, Body()] = None,
+    ):
         index = current_index()
 
         def work(ctx):
             try:
+                if embedder is not None:
+                    actual_embedder = embedder
+                    if body and body.late_chunking_mode is not None:
+                        actual_embedder = OpenRouterEmbedder(
+                            embedder.config.model_copy(
+                                update={"late_chunking_mode": body.late_chunking_mode}
+                            ),
+                            api_key=embedder.api_key,
+                            transport=embedder.transport,
+                            store=store,
+                        )
+                else:
+                    resolved_cfg = resolve_embedding_config(
+                        store,
+                        provider_id=body.provider_id if body else None,
+                        model=body.model if body else None,
+                        late_chunking_mode=body.late_chunking_mode if body else None,
+                    )
+                    actual_embedder = OpenRouterEmbedder(resolved_cfg, store=store)
                 result = prepare_vectors(
                     index,
                     store,
-                    embedder or OpenRouterEmbedder(),
+                    actual_embedder,
                     cancel_check=ctx.check_cancelled,
                     on_progress=lambda done, total: ctx.update_progress(
                         phase="embedding", completed=done, total=total
@@ -574,6 +667,7 @@ def create_app(
                 "dimensions": result["dimensions"],
                 "chunks": len(result["chunk_ids"]),
                 "reused": result["reused"],
+                "late_chunking_mode": result.get("late_chunking_mode", "off"),
             }
 
         handle = jobs.submit(
@@ -826,7 +920,14 @@ def create_app(
     install_memory(app, store, locks, current_index)
     from raglab.import_api import install as install_imports
 
-    install_imports(app, store, locks, lambda: counter or load_counter(tokenizer_dir), jobs=jobs)
+    install_imports(
+        app,
+        store,
+        locks,
+        lambda: counter or load_counter(tokenizer_dir),
+        jobs=jobs,
+        generator=task_generator or generator,
+    )
     from raglab.advisor.api import install as install_advisor
 
     install_advisor(

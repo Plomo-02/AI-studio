@@ -774,6 +774,12 @@ class Store:
             else:
                 cost_partial = False
 
+            cost_source = (
+                metrics.get("cost_source")
+                or pipeline.get("cost_source")
+                or report.get("cost_source")
+            )
+
             mode = (
                 report.get("mode")
                 or retrieval.get("mode")
@@ -798,6 +804,7 @@ class Store:
                     "duration_ms": self._extract_duration_ms(metrics, report, started_at, finished_at),
                     "cost_reported_usd": cost_reported_usd,
                     "cost_partial": cost_partial,
+                    "cost_source": cost_source,
                     "index_id": report.get("index_id"),
                     "graph_hash": report.get("graph_hash"),
                     "mode": mode,

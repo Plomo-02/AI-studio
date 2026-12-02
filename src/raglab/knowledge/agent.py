@@ -316,6 +316,7 @@ def choose_search(
     *,
     has_hyde=False,
     audit=None,
+    provider_id: str | None = None,
 ):
     available = capabilities(graph, index, store, embedding_config, policy, base, has_hyde=has_hyde)
     catalog = graph_catalog(question, graph, index, policy, base)
@@ -352,7 +353,14 @@ def choose_search(
         }
         try:
             content, diagnostics = json_task(
-                "graph_agent", policy, system, payload, ledger, generator, policy.max_output_tokens
+                "graph_agent",
+                policy,
+                system,
+                payload,
+                ledger,
+                generator,
+                policy.max_output_tokens,
+                provider_id=provider_id,
             )
             if audit is not None:
                 audit["raw_output"] = content[:12000]

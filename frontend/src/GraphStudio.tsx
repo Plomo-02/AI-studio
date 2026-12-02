@@ -57,10 +57,10 @@ import {
 } from 'lucide-react';
 import './graph-studio.css';
 import { ApiError, api } from './api';
-import { AgentFields, ToolFields, agentKinds } from './AgentFields';
+import { AgentFields, ToolFields, agentKinds, type AgentResourceCatalogs } from './AgentFields';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConnectionFields } from './ConnectionFields';
-import { RouterFields } from './DecisionFields';
+import { RerankFields, RouterFields } from './DecisionFields';
 import {
   clearActiveExecution,
   findActiveExecutionId,
@@ -108,7 +108,9 @@ import { LiveTrace, type LiveEvent } from './LiveTrace';
 import { RewriteFields } from './MemoryFields';
 import type { Conversation } from './memoryTypes';
 import { NodePalette } from './NodePalette';
+import { ProviderOverrideField } from './ProviderOverrideField';
 import { RewriteResult } from './RewriteResult';
+import { collectConnectedToolNodes, summarizeAgentBadges } from './toolHelpers';
 import type { Example, Run, Status } from './types';
 import { userStorage } from './userStorage';
 
@@ -213,6 +215,13 @@ export function GraphStudio({
   const [plan, setPlan] = useState<GraphPlan | null>(null);
   const [planBody, setPlanBody] = useState('');
   const [toolRevision, setToolRevision] = useState(0);
+  const [resourceCatalogs, setResourceCatalogs] = useState<AgentResourceCatalogs>({
+    skills: [],
+    endpoints: [],
+    pythonTools: [],
+    mcpConnections: [],
+    loading: true,
+  });
   const [validationError, setValidationError] = useState<unknown>(null);
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const [highlightedErrorNodeId, setHighlightedErrorNodeId] = useState<string | null>(null);
@@ -371,6 +380,35 @@ export function GraphStudio({
     setNodeIdDraft(selected?.id ?? '');
     setRenameError('');
   }, [selected?.id]);
+
+  const refreshResourceCatalogs = useCallback(async () => {
+    try {
+      const [skills, endpoints, pythonTools, mcpConnections] = await Promise.all([
+        api<AgentResourceCatalogs['skills']>('/api/skills'),
+        api<AgentResourceCatalogs['endpoints']>('/api/tools/endpoints'),
+        api<AgentResourceCatalogs['pythonTools']>('/api/tools/python'),
+        api<AgentResourceCatalogs['mcpConnections']>('/api/mcp/connections'),
+      ]);
+      setResourceCatalogs({
+        skills,
+        endpoints,
+        pythonTools,
+        mcpConnections,
+        loading: false,
+      });
+    } catch (err) {
+      setResourceCatalogs(prev => ({
+        ...prev,
+        loading: false,
+        error: err instanceof Error ? err.message : 'Errore caricamento risorse agente',
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    void refreshResourceCatalogs();
+  }, [active, toolRevision, refreshResourceCatalogs]);
 
   const activePlan = planBody === validationKey ? plan : null;
   const validationErrors = useMemo(
@@ -575,6 +613,13 @@ export function GraphStudio({
         const pinned = !!n.data.parameters.index_id;
         const targetIndexId = String(n.data.parameters.index_id ?? index?.id ?? '');
         const baseSummary = n.data.kind === 'index_ref' && targetIndexId ? indexSummaryMap.get(targetIndexId) : undefined;
+        const isAgentNode = agentKinds.includes(n.data.kind);
+        const configBadges = isAgentNode
+          ? summarizeAgentBadges(
+              { ...n.data.definition.defaults, ...n.data.parameters },
+              collectConnectedToolNodes(graph, n.id),
+            )
+          : undefined;
         return {
           ...n,
           selected: n.id === selectedId,
@@ -594,12 +639,14 @@ export function GraphStudio({
             disabled,
             connectingPort,
             indexSummary: baseSummary ? { ...baseSummary, pinned } : undefined,
+            configBadges,
             onSettings: openSettings,
           },
         };
       }),
     [
       nodes,
+      graph,
       projectedNodeStates,
       errorNodeIds,
       highlightedErrorNodeId,
@@ -2133,6 +2180,15 @@ export function GraphStudio({
                       onChange={(k, v) => changeParam(k, v)}
                       disabled={disabled}
                       model={status.model}
+                      catalogs={resourceCatalogs}
+                      connectedExternalTools={collectConnectedToolNodes(graph, selected.id)}
+                      onRefreshCatalogs={() => {
+                        void refreshResourceCatalogs();
+                      }}
+                      onRegistryChange={() => {
+                        setPlanBody('');
+                        setToolRevision(v => v + 1);
+                      }}
                     />
                   )}
 
@@ -2302,6 +2358,15 @@ export function GraphStudio({
                         ['it', 'Italiano'],
                         ['auto', 'Come la domanda'],
                       ])}
+                      <ProviderOverrideField
+                        providerId={value('provider_id') as string | null | undefined}
+                        modelValue={value('model') as string | null | undefined}
+                        onProviderChange={v => changeParam('provider_id', v)}
+                        onModelChange={v => changeParam('model', v)}
+                        disabled={disabled}
+                        capability="chat"
+                        label="Profilo AI multi-query"
+                      />
                       {text('model', 'Modello multi-query', status.model)}
                       <small>
                         Campo vuoto: modello configurato nel backend. Le varianti sono fuse con la costante RRF
@@ -2318,6 +2383,15 @@ export function GraphStudio({
                         ['it', 'Italiano'],
                         ['auto', 'Come la domanda'],
                       ])}
+                      <ProviderOverrideField
+                        providerId={value('provider_id') as string | null | undefined}
+                        modelValue={value('model') as string | null | undefined}
+                        onProviderChange={v => changeParam('provider_id', v)}
+                        onModelChange={v => changeParam('model', v)}
+                        disabled={disabled}
+                        capability="chat"
+                        label="Profilo AI HyDE"
+                      />
                       {text('model', 'Modello HyDE', status.model)}
                       <small>
                         I testi ipotetici guidano solo la ricerca densa. Le fonti della risposta restano i
@@ -2338,16 +2412,13 @@ export function GraphStudio({
                   )}
 
                   {kind === 'rerank' && (
-                    <>
-                      {text('model', 'Modello reranker', 'qwen/qwen3-reranker-8b')}
-                      {numeric('top_k', 'Top-k reranking', 1, 20)}
-                      {numeric('max_documents', 'Budget documenti rerank', 1, 100)}
-                      {numeric('max_input_bytes', 'Budget input rerank (byte)', 1000, 200000, 1000)}
-                      <small>
-                        Endpoint rerank OpenRouter, senza retry o fallback automatici. Il costo effettivo viene
-                        registrato.
-                      </small>
-                    </>
+                    <RerankFields
+                      key={selected.id}
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      onChange={(k, v) => changeParam(k, v)}
+                      disabled={disabled}
+                      model={status.model}
+                    />
                   )}
 
                   {['mmr', 'rerank'].includes(kind ?? '') &&
@@ -2384,6 +2455,15 @@ export function GraphStudio({
 
                   {kind === 'generate' && (
                     <>
+                      <ProviderOverrideField
+                        providerId={value('provider_id') as string | null | undefined}
+                        modelValue={value('model') as string | null | undefined}
+                        onProviderChange={v => changeParam('provider_id', v)}
+                        onModelChange={v => changeParam('model', v)}
+                        disabled={disabled}
+                        capability="chat"
+                        label="Profilo AI risposta"
+                      />
                       {text('model', 'Modello risposta', status.model)}
                       {numeric('max_output_tokens', 'Token massimi risposta', 128, 2048, 128)}
                       <small>

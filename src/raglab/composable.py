@@ -17,7 +17,7 @@ from raglab.agent_tools import connection
 from raglab.embeddings import EmbeddingConfig, read_vectors
 from raglab.endpoint_tools import endpoint
 from raglab.engine import execute_graph
-from raglab.generation import ConfigurationError, GenerationError, LLMConfig, OpenRouterGenerator
+from raglab.generation import ConfigurationError, GenerationError, OpenRouterGenerator
 from raglab.models import Answer, IndexSnapshot, RetrievalConfig, digest
 from raglab.pipeline import (
     Ledger,
@@ -35,8 +35,11 @@ from raglab.pipeline_models import (
     QueryBundle,
     RewriteConfig,
     SearchInput,
+    split_provider_override,
 )
 from raglab.progress import ExecutionCancelledError
+from raglab.python_tools import get_python_tool
+from raglab.skills_store import get_skill
 
 
 def selected_indexes(graph, base, store):
@@ -216,6 +219,15 @@ def execution_plan(
     for node in check_nodes:
         if node.id in error_nodes:
             continue
+        node_provider_id = (node.parameters or {}).get("provider_id")
+        if isinstance(node_provider_id, str) and node_provider_id:
+            from raglab.providers import get_provider
+
+            try:
+                get_provider(store, node_provider_id)
+            except ValueError as error:
+                ready = False
+                warnings.append(f"{node.id}: {error}")
         selected = input_index(graph, node, references, base)
         if selected is not None and base is not None and selected.tokenizer_hash != base.tokenizer_hash:
             errors.append(
@@ -264,18 +276,78 @@ def execution_plan(
                 + int(node.type == "agent_loop")
             )
             sources = tool_sources(node.id)
-            mcp_count = len(
-                {
-                    MCPToolsConfig.model_validate(n.parameters).connection_id
-                    for n in sources
-                    if n.type == "mcp_tools" and n.id not in error_nodes
-                }
-            )
+            seen_tool_names: dict[str, tuple[str, str]] = {}
+
+            def register_tool_name(
+                kind_tag: str,
+                identifier: str,
+                name: str,
+                *,
+                target_node_id: str = node.id,
+                seen_map: dict[str, tuple[str, str]] = seen_tool_names,
+            ) -> None:
+                nonlocal ready
+                existing = seen_map.get(name)
+                if existing is not None and existing != (kind_tag, identifier):
+                    ready = False
+                    warnings.append(f"{target_node_id}: Due tool collegati usano lo stesso nome: {name}")
+                else:
+                    seen_map[name] = (kind_tag, identifier)
+
+            for ref in config.skills:
+                try:
+                    get_skill(store, ref.skill_id)
+                except ValueError as error:
+                    ready = False
+                    warnings.append(f"{node.id}: {error}")
+
+            for src in sources:
+                if src.type == "tools" and src.id not in error_nodes:
+                    for identifier in ToolsConfig.model_validate(src.parameters).custom_tools:
+                        try:
+                            ep = endpoint(store, identifier)
+                            register_tool_name("endpoint", identifier, ep["name"])
+                        except ValueError:
+                            pass
+
+            inline_tools = config.inline_tools
+            if inline_tools is not None:
+                for identifier in inline_tools.custom_endpoint_tools:
+                    try:
+                        ep = endpoint(store, identifier)
+                        register_tool_name("endpoint", identifier, ep["name"])
+                    except ValueError as error:
+                        ready = False
+                        warnings.append(f"{node.id}: {error}")
+                for identifier in inline_tools.custom_python_tools:
+                    try:
+                        py = get_python_tool(store, identifier)
+                        register_tool_name("python", identifier, py["name"])
+                    except ValueError as error:
+                        ready = False
+                        warnings.append(f"{node.id}: {error}")
+
+            for ref in config.inline_mcp_connections:
+                try:
+                    remote = connection(store, ref.connection_id)
+                    if remote.get("auth") == "oauth" and not remote.get("authorized"):
+                        raise ValueError("Completa l’accesso al servizio nelle impostazioni MCP")
+                except ValueError as error:
+                    ready = False
+                    warnings.append(f"{node.id}: {error}")
+
+            mcp_ids = {
+                MCPToolsConfig.model_validate(n.parameters).connection_id
+                for n in sources
+                if n.type == "mcp_tools" and n.id not in error_nodes
+            } | {ref.connection_id for ref in config.inline_mcp_connections}
+            mcp_ids.discard(None)
+            mcp_count = len(mcp_ids)
             has_endpoints = any(
                 n.type == "tools" and ToolsConfig.model_validate(n.parameters).custom_tools
                 for n in sources
                 if n.id not in error_nodes
-            )
+            ) or bool(inline_tools and inline_tools.custom_endpoint_tools)
             if mcp_count or has_endpoints:
                 calls += iterations * (config.max_tool_calls + 3 * mcp_count)
             has_index = any(e.target == node.id and e.target_port == "index" for e in graph.edges)
@@ -283,7 +355,7 @@ def execution_plan(
                 n.type == "tools" and "search" in ToolsConfig.model_validate(n.parameters).enabled
                 for n in sources
                 if n.id not in error_nodes
-            )
+            ) or bool(inline_tools and "search" in inline_tools.enabled)
             uses_retrieval = node.type == "self_rag" or (
                 has_index and (node.type == "reflection_agent" or has_search)
             )
@@ -376,7 +448,7 @@ def execution_plan(
                     p.count + int(p.include_original)
                     for n in ancestors
                     if n.type == "multi_query" and n.id not in error_nodes
-                    for p in [MultiQueryConfig.model_validate(n.parameters)]
+                    for p in [MultiQueryConfig.model_validate(split_provider_override(n.parameters)[1])]
                 ),
                 default=1,
             )
@@ -410,7 +482,7 @@ def execution_plan(
                             None,
                         )
                         policy = (
-                            GraphAgentConfig.model_validate(planner.parameters)
+                            GraphAgentConfig.model_validate(split_provider_override(planner.parameters)[1])
                             if planner and planner.id not in error_nodes
                             else None
                         )
@@ -501,6 +573,14 @@ def execution_plan(
                 except ValueError as error:
                     dense_ready = False
                     warnings.append(f"{node.id}: {error}")
+    from raglab.graphs import validate_provider_capabilities
+
+    cap_warnings, cap_ready = validate_provider_capabilities(
+        graph, store, active_ids={n.id for n in check_nodes}
+    )
+    warnings.extend(cap_warnings)
+    if not cap_ready:
+        ready = False
     if errors and not allow_invalid:
         raise ValueError(errors[0]["message"])
 
@@ -589,11 +669,13 @@ def query(
     snapshot = combined_index(references, base, store)
     run_id, trace, retrieved, context, retrieval = store.start_run(), [], [], {}, {"nodes": {}}
     ledger = Ledger(store, run_id, max_api_calls, max_estimated_tokens)
+    from raglab.embeddings import OpenRouterEmbedder, resolve_embedding_config
+
     plan = execution_plan(
         graph,
         base,
         store,
-        embedder.config if embedder else EmbeddingConfig.from_env(),
+        embedder.config if embedder else resolve_embedding_config(store),
         generate=generate,
         max_api_calls=max_api_calls,
         conversation_id=conversation_id,
@@ -745,6 +827,7 @@ def query(
         configured = GraphRetrievalConfig.model_validate(target.parameters)
         knowledge = store.load_knowledge_graph(configured.knowledge_graph_id, index_id=selected.id)
         report["agent_decision"] = {"status": "planning", "knowledge_graph_id": knowledge.id}
+        agent_provider_id, agent_params = split_provider_override(params)
         try:
             _, decision = choose_search(
                 inputs["query"].effective,
@@ -753,11 +836,12 @@ def query(
                 store,
                 embedder.config if embedder else EmbeddingConfig.from_env(),
                 configured,
-                GraphAgentConfig.model_validate(params),
+                GraphAgentConfig.model_validate(agent_params),
                 ledger,
                 task_generator,
                 has_hyde=any(s.embedding_text is not None for s in inputs["query"].searches),
                 audit=report["agent_decision"],
+                provider_id=agent_provider_id,
             )
         except Exception as error:
             report["agent_decision"].update(status="failed", error=str(error))
@@ -840,9 +924,12 @@ def query(
         }
 
     def generate_node(inputs, params):
-        configured = GenerateConfig.model_validate(
-            {**params, **({"model": inputs["model"]["model"]} if inputs.get("model") else {})}
-        )
+        model_input = inputs.get("model") or {}
+        gen_provider_id, gen_params = split_provider_override(params)
+        if model_input.get("model"):
+            gen_params["model"] = model_input["model"]
+        configured = GenerateConfig.model_validate(gen_params)
+        effective_provider_id = gen_provider_id or model_input.get("provider_id")
         ctx = inputs["context"]
         node_views[ledger.node_id] = (ctx, ctx.get("evidence", []), ctx.get("evidence_meta", {}))
         if not generate:
@@ -852,14 +939,22 @@ def query(
                 text="Non ho trovato evidenze sufficienti nei documenti selezionati.", abstained=True
             )
         else:
-            actual = generator or OpenRouterGenerator(
-                LLMConfig.from_env().model_copy(
-                    update={
-                        **({"model": configured.model} if configured.model else {}),
-                        "max_output_tokens": configured.max_output_tokens,
-                    }
+            if generator is not None:
+                actual = generator
+            else:
+                from raglab.providers import resolve_client_config
+
+                resolved = resolve_client_config(
+                    store,
+                    role="generation",
+                    provider_id=effective_provider_id,
+                    model=configured.model,
+                    max_output_tokens=configured.max_output_tokens
+                    if "max_output_tokens" in gen_params
+                    else None,
                 )
-            )
+                report["generator_config"] = resolved.model_dump(mode="json")
+                actual = OpenRouterGenerator(resolved)
             result, _ = ledger.call(
                 "generation",
                 len(ctx["text"].encode()) + configured.max_output_tokens + 1500,
@@ -934,13 +1029,13 @@ def query(
         hits = inputs["evidence"]
         if hits:
             question_text = inputs["query"].effective
-            estimate = rerank_estimate(question_text, hits)
+            estimate = rerank_estimate(question_text, hits, text_field=configured.text_field)
             if len(hits) > configured.max_documents or estimate > configured.max_input_bytes:
                 raise ConfigurationError("Reranking oltre il limite di documenti o byte del nodo")
             hits, _ = ledger.call(
                 "rerank",
                 estimate,
-                lambda: (reranker or OpenRouterReranker()).rank(question_text, hits, configured),
+                lambda: (reranker or OpenRouterReranker(store=store)).rank(question_text, hits, configured),
             )
         retrieval["score_type"] = "rerank"
         report["quality_k"] = configured.top_k
@@ -1043,7 +1138,7 @@ def query(
         if not plan["can_run"]:
             raise ConfigurationError("; ".join(plan["warnings"]))
         actual_embedder = (
-            tracked_embedder(embedder, ledger)
+            tracked_embedder(embedder or OpenRouterEmbedder(store=store), ledger)
             if plan["requires_embedder"]
             or any(n.type == "graph_agent" and n.id in plan["order"] for n in graph.nodes)
             else None

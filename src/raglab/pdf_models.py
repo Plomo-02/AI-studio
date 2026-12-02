@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import Field
 
 from raglab.models import Contract
-from raglab.pipeline_models import ModelName
+from raglab.pipeline_models import ModelName, ProviderId
 
 
 class ParseConfig(Contract):
@@ -32,6 +32,7 @@ class ParseConfig(Contract):
     ocr: Literal["off", "auto", "all"] = "auto"
     min_text_chars: int = Field(default=32, ge=0, le=500)
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
     output_adapter: Literal["json", "markdown", "text", "auto"] = "json"
     pdf_engine: Literal["native", "cloudflare-ai", "mistral-ocr"] = "native"
     max_output_tokens: int = Field(default=4096, ge=256, le=16384)
@@ -40,6 +41,14 @@ class ParseConfig(Contract):
     max_image_side: int = Field(default=1600, ge=512, le=3000)
     on_error: Literal["stop", "skip"] = "stop"
     cache_revision: str = Field(default="pdf-elements-v1", min_length=1, max_length=100)
+    max_rows_per_sheet: int = Field(default=5000, ge=10, le=100000)
+    include_speaker_notes: bool = True
+    html_exclude_tags: list[str] = Field(
+        default_factory=lambda: ["script", "style", "nav", "footer", "aside", "noscript"]
+    )
+    html_main_selector: str = ""
+    vision_prompt: str = ""
+    office_extract_images: bool = False
 
 
 class ParsingDefaults(Contract):

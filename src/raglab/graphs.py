@@ -9,7 +9,7 @@ from raglab.agent_models import NEW_PARAMETERS, NEW_PORTS, OPTIONAL_INPUTS, is_c
 from raglab.knowledge.agent import GraphAgentConfig
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.models import ChunkConfig, Contract, RetrievalConfig, digest
-from raglab.pipeline_models import PARAMETERS, ContextConfig
+from raglab.pipeline_models import PARAMETERS, ContextConfig, split_provider_override
 
 NODE_PARAMETER_MODELS = {
     "chunk": ChunkConfig,
@@ -165,7 +165,12 @@ class Graph(Contract):
                     add_error("invalid_parameters", message, node.id)
                 return
             try:
-                model.model_validate(node.parameters)
+                _, clean_params = (
+                    split_provider_override(node.parameters)
+                    if node.type in {"generate", "multi_query", "graph_agent"}
+                    else (None, node.parameters)
+                )
+                model.model_validate(clean_params)
             except ValidationError as exc:
                 parts = []
                 for item in exc.errors():
@@ -351,7 +356,8 @@ class Graph(Contract):
                         retrieval_config.mode == "graph" and retrieval_config.seed_mode == "lexical"
                     )
                     if agent:
-                        policy = GraphAgentConfig.model_validate(agent.parameters)
+                        _, agent_params = split_provider_override(agent.parameters)
+                        policy = GraphAgentConfig.model_validate(agent_params)
                         incompatible_hyde = not any(m != "lexical" for m in policy.allowed_seed_modes) or (
                             policy.on_error == "manual" and retrieval_config.seed_mode == "lexical"
                         )
@@ -393,6 +399,60 @@ class Graph(Contract):
 
         active_order = [identifier for identifier in order if identifier in reachable]
         return active_order, errors
+
+
+def validate_provider_capabilities(
+    graph: Graph,
+    store,
+    *,
+    active_ids: set[str] | None = None,
+) -> tuple[list[str], bool]:
+    """Validate node AI provider capabilities against workspace profiles and suggest local alternatives."""
+    if store is None:
+        return [], True
+    from raglab.pipeline_models import RerankConfig
+    from raglab.providers import resolve_provider_profile
+
+    warnings: list[str] = []
+    ready = True
+    for node in graph.nodes:
+        if active_ids is not None and node.id not in active_ids:
+            continue
+        if node.type != "rerank":
+            continue
+        try:
+            configured = RerankConfig.model_validate(node.parameters)
+        except ValidationError:
+            continue
+        if configured.mode == "cross_encoder_local":
+            from raglab.late_chunking import is_local_ml_available
+
+            if not is_local_ml_available():
+                ready = False
+                warnings.append(
+                    f"{node.id}: La modalità cross_encoder_local richiede l'extra opzionale .[local-ml]; "
+                    "usa api_rerank, llm_rerank o il nodo mmr."
+                )
+            continue
+        try:
+            profile = resolve_provider_profile(store, role="rerank", provider_id=configured.provider_id)
+        except ValueError as err:
+            ready = False
+            warnings.append(f"{node.id}: {err}")
+            continue
+        if configured.mode == "api_rerank" and not profile.capabilities.rerank:
+            ready = False
+            warnings.append(
+                f"{node.id}: Il profilo AI «{profile.name}» non supporta l'endpoint /rerank; "
+                "usa la modalità locale llm_rerank oppure il nodo mmr."
+            )
+        elif configured.mode == "llm_rerank" and not profile.capabilities.chat:
+            ready = False
+            warnings.append(
+                f"{node.id}: Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta da "
+                "llm_rerank; seleziona un profilo chat oppure usa il nodo mmr."
+            )
+    return warnings, ready
 
 
 INGESTION = {

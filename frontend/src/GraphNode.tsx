@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { FlowIcon, stateLabels } from './GraphFlow';
 import type { NodeDefinition } from './graphTypes';
+import { summarizeAgentBadges, type AgentConfigBadge } from './toolHelpers';
 
 export type ConnectingPortInfo = {
   nodeId: string;
@@ -54,6 +55,7 @@ export type StudioNodeData = {
     chunkTokens: number;
     pinned?: boolean;
   };
+  configBadges?: AgentConfigBadge[];
   onSettings?: (id: string) => void;
 };
 
@@ -224,6 +226,11 @@ export function areStudioNodePropsEqual(
       return false;
     }
   }
+  const cbA = a.configBadges ?? [];
+  const cbB = b.configBadges ?? [];
+  if (cbA.length !== cbB.length || cbA.some((item, i) => item.kind !== cbB[i].kind || item.label !== cbB[i].label)) {
+    return false;
+  }
   return true;
 }
 
@@ -237,6 +244,7 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
   const p = { ...data.definition.defaults, ...data.parameters };
   const isAgent = ['agent', 'react_agent', 'self_rag', 'reflection_agent', 'agent_loop'].includes(data.kind);
   const summary = summarizeNode(data, p, isAgent);
+  const configBadges = isAgent ? (data.configBadges ?? summarizeAgentBadges(p)) : [];
   const portCount = Math.max(
     Object.keys(data.definition.inputs).length,
     Object.keys(data.definition.outputs).length,
@@ -291,6 +299,20 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
       </div>
 
       <p>{summary}</p>
+
+      {configBadges.length > 0 && (
+        <div className="node-config-badges" aria-label="Risorse agente configurate">
+          {configBadges.map(badge => (
+            <span
+              key={`${badge.kind}:${badge.label}`}
+              className={`node-config-badge ${badge.kind}`}
+              title={badge.title}
+            >
+              {badge.label}
+            </span>
+          ))}
+        </div>
+      )}
 
       {data.status && (
         <div className={`node-flow-status ${data.status}`} title={data.reason}>

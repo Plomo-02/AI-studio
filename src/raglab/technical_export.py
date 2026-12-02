@@ -6,14 +6,19 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from fastapi import HTTPException
 from pydantic import Field
 
+from raglab.agent_models import AGENTS
 from raglab.agent_tools import connection
-from raglab.embeddings import EmbeddingConfig
+from raglab.embeddings import EmbeddingConfig, resolve_embedding_config
 from raglab.endpoint_tools import endpoint
 from raglab.generation import DEFAULT_MODEL, ConfigurationError, LLMConfig
 from raglab.graph_studio import node_catalog, node_model
 from raglab.graphs import Graph
 from raglab.models import Contract
+from raglab.pipeline_models import split_provider_override
+from raglab.providers import list_providers, load_roles, public_profile
+from raglab.python_tools import get_python_tool
 from raglab.runtime import option, settings
+from raglab.skills_store import get_skill
 
 
 class ExportRequest(Contract):
@@ -57,19 +62,243 @@ def block(value):
 
 
 def _document_parse_reports(index):
-    return [
-        {
+    reports = []
+    for doc in index.documents:
+        meta = getattr(doc, "metadata", None) or {}
+        source_url = meta.get("source_url")
+        fetched_at = meta.get("fetched_at")
+        if not doc.parse_report and not source_url and not fetched_at:
+            continue
+        item = {
             "document": doc.name,
             "parser": doc.parser,
             "format": doc.format,
-            "version": doc.parse_report.get("version"),
-            "complete": doc.parse_report.get("complete"),
-            "config": doc.parse_report.get("config"),
-            **({"warnings": doc.parse_report["warnings"]} if doc.parse_report.get("warnings") else {}),
+            **(
+                {
+                    "version": doc.parse_report.get("version"),
+                    "complete": doc.parse_report.get("complete"),
+                    "config": doc.parse_report.get("config"),
+                }
+                if doc.parse_report
+                else {}
+            ),
+            **(
+                {"warnings": doc.parse_report["warnings"]}
+                if (doc.parse_report or {}).get("warnings")
+                else {}
+            ),
+            **({"source_url": public_url(source_url)} if source_url else {}),
+            **({"fetched_at": fetched_at} if fetched_at else {}),
         }
-        for doc in index.documents
-        if doc.parse_report
-    ]
+        reports.append(item)
+    return reports
+
+
+def _sanitized_providers_section(store) -> dict:
+    profiles = []
+    for profile in list_providers(store):
+        summary = public_profile(profile)
+        header_keys = sorted(profile.custom_headers.keys())
+        profiles.append(
+            {
+                "id": summary["id"],
+                "name": summary["name"],
+                "kind": summary["kind"],
+                "base_url": public_url(summary["base_url"]) if summary.get("base_url") else "",
+                "capabilities": summary.get("capabilities"),
+                "chat_path": summary.get("chat_path"),
+                "embeddings_path": summary.get("embeddings_path"),
+                "rerank_path": summary.get("rerank_path"),
+                "timeout_seconds": summary.get("timeout_seconds"),
+                "default_temperature": summary.get("default_temperature"),
+                "default_max_tokens": summary.get("default_max_tokens"),
+                "has_api_key": bool(summary.get("has_api_key")),
+                "has_custom_headers": bool(summary.get("has_custom_headers")),
+                "custom_header_keys": header_keys,
+            }
+        )
+    return {
+        "roles": load_roles(store).model_dump(mode="json"),
+        "profiles": profiles,
+    }
+
+
+def _sanitized_mcp_record(store, conn_id: str) -> dict:
+    remote = connection(store, conn_id)
+    env_keys: list[str] = []
+    if remote.get("transport") == "stdio":
+        try:
+            private_conn = connection(store, conn_id, private=True)
+            env_keys = sorted((private_conn.get("env") or {}).keys())
+        except Exception:
+            env_keys = []
+    record = {
+        "id": remote.get("id"),
+        "name": remote.get("name"),
+        "transport": remote.get("transport", "http"),
+        "protocol": remote.get("protocol"),
+        "has_token": bool(remote.get("has_token")),
+        "has_env": bool(remote.get("has_env")),
+    }
+    if record["transport"] == "stdio":
+        record.update(
+            {
+                "command": remote.get("command", ""),
+                "args": list(remote.get("args") or []),
+                "cwd": remote.get("cwd", ""),
+                "env_keys": env_keys,
+            }
+        )
+    else:
+        record.update(
+            {
+                "url": public_url(remote["url"]) if remote.get("url") else "",
+                "auth": remote.get("auth"),
+                "provider": remote.get("provider"),
+                "scope": remote.get("scope"),
+            }
+        )
+    return record
+
+
+def _collect_agent_tool_nodes(graph, agent_id: str):
+    by_id = {n.id: n for n in graph.nodes}
+    seen, pending = set(), [agent_id]
+    while pending:
+        target = pending.pop()
+        ports = {"tools", "mcp"} if target == agent_id else {"a", "b"}
+        for edge in graph.edges:
+            if (
+                edge.target == target
+                and edge.target_port in ports
+                and edge.source not in seen
+                and edge.source in by_id
+            ):
+                seen.add(edge.source)
+                if by_id[edge.source].type == "tools_merge":
+                    pending.append(edge.source)
+    return [by_id[node_id] for node_id in seen if by_id[node_id].type in {"tools", "mcp_tools"}]
+
+
+def _agent_effective_inventory(graph, node, values: dict, store, active_node: bool, rows: list[str]) -> dict:
+    skills_inventory = []
+    seen_skills: set[str] = set()
+    has_on_demand = False
+    for raw_skill in values.get("skills") or ():
+        skill_id = raw_skill.get("skill_id")
+        if not skill_id or skill_id in seen_skills:
+            continue
+        seen_skills.add(skill_id)
+        mode = raw_skill.get("mode", "on_demand")
+        if mode == "on_demand":
+            has_on_demand = True
+        try:
+            sk = get_skill(store, skill_id)
+            skills_inventory.append(
+                {
+                    "id": sk["id"],
+                    "name": sk["name"],
+                    "description": sk["description"],
+                    "mode": mode,
+                }
+            )
+        except Exception as error:
+            if active_node:
+                raise
+            rows.append(f"Avviso (nodo escluso): skill `{skill_id}` non disponibile ({error}).")
+
+    builtin_tools: list[str] = []
+    endpoint_ids: list[str] = []
+    python_ids: list[str] = []
+    mcp_entries: dict[tuple, dict] = {}
+
+    def add_unique(target: list[str], items) -> None:
+        for item in items or ():
+            if item and item not in target:
+                target.append(item)
+
+    def add_mcp(conn_id: str, entry: dict, source: str) -> None:
+        selection = "subset" if entry.get("tools_selection") in {"selected", "subset"} else "all"
+        allowed = tuple(dict.fromkeys(entry.get("allowed_tools") or ()))
+        allow_writes = bool(entry.get("allow_writes", False))
+        key = (conn_id, selection, allowed, allow_writes)
+        if key in mcp_entries:
+            if source not in mcp_entries[key]["sources"]:
+                mcp_entries[key]["sources"].append(source)
+            return
+        remote = _load_for_node(
+            lambda s, cid: _sanitized_mcp_record(s, cid),
+            store,
+            conn_id,
+            "servizio MCP",
+            active_node,
+            rows,
+        )
+        mcp_entries[key] = {
+            **(remote or {"id": conn_id}),
+            "tools_selection": selection,
+            "allowed_tools": list(allowed),
+            "allow_writes": allow_writes,
+            "sources": [source],
+        }
+
+    for ext in _collect_agent_tool_nodes(graph, node.id):
+        if ext.type == "tools":
+            add_unique(builtin_tools, ext.parameters.get("enabled"))
+            add_unique(endpoint_ids, ext.parameters.get("custom_tools"))
+        elif ext.type == "mcp_tools" and ext.parameters.get("connection_id"):
+            add_mcp(ext.parameters["connection_id"], ext.parameters, f"external:{ext.id}")
+
+    inline_tools = values.get("inline_tools") or {}
+    if isinstance(inline_tools, dict):
+        add_unique(builtin_tools, inline_tools.get("enabled"))
+        add_unique(endpoint_ids, inline_tools.get("custom_endpoint_tools"))
+        add_unique(python_ids, inline_tools.get("custom_python_tools"))
+
+    if has_on_demand and "load_skill" not in builtin_tools:
+        builtin_tools.append("load_skill")
+
+    for ref in values.get("inline_mcp_connections") or ():
+        if isinstance(ref, dict) and ref.get("connection_id"):
+            add_mcp(ref["connection_id"], ref, "inline")
+
+    http_endpoints = []
+    for eid in endpoint_ids:
+        ep = _load_for_node(endpoint, store, eid, "tool HTTP personalizzato", active_node, rows)
+        if ep is not None:
+            http_endpoints.append(
+                {
+                    "id": ep["id"],
+                    "name": ep["name"],
+                    "description": ep["description"],
+                    "url": public_url(ep["url"]),
+                    "timeout_seconds": ep["timeout_seconds"],
+                    "input_schema": ep["input_schema"],
+                }
+            )
+
+    python_tools = []
+    for pid in python_ids:
+        py = _load_for_node(get_python_tool, store, pid, "script Python", active_node, rows)
+        if py is not None:
+            python_tools.append(
+                {
+                    "id": py["id"],
+                    "name": py["name"],
+                    "description": py["description"],
+                    "timeout_seconds": py["timeout_seconds"],
+                    "max_output_bytes": py["max_output_bytes"],
+                    "input_schema": py["input_schema"],
+                }
+            )
+
+    return {
+        "skills": skills_inventory,
+        "builtin_tools": builtin_tools,
+        "python_tools": python_tools,
+        "http_endpoints": http_endpoints,
+        "mcp_connections": list(mcp_entries.values()),
+    }
 
 
 def _kg_vector_summary(store, kg_id, embedding_config):
@@ -292,6 +521,10 @@ def technical_document(body, store):
     if not references:
         if base is not None:
             rows.append("Indice di base del workspace: `" + base.id + "`.")
+            rows += [
+                "Configurazione del chunking (indice di base):",
+                block(base.chunk_config.model_dump(mode="json")),
+            ]
             if parsed := _document_parse_reports(base):
                 rows += ["Configurazione e stato del parsing dei documenti:", block(parsed)]
         else:
@@ -332,8 +565,12 @@ def technical_document(body, store):
         ).model_dump(mode="json")
         rows += ["Configurazione predefinita di parsing (account/workspace):", block(parsing_defaults)]
 
-    embedding_config = EmbeddingConfig.from_env()
+    try:
+        embedding_config = resolve_embedding_config(store)
+    except ConfigurationError:
+        embedding_config = EmbeddingConfig.from_env()
     vision_model = option("vision_model", "").strip() or None
+    providers_summary = _sanitized_providers_section(store)
     kgs, kg_warnings = _collect_knowledge_graphs(graph, order, base, store)
     has_graphrag_nodes = any(n.type in {"graph_retrieve", "graph_agent"} for n in graph.nodes)
     if kgs or has_graphrag_nodes:
@@ -353,6 +590,10 @@ def technical_document(body, store):
             ]
 
     rows += [
+        "",
+        "## Profili AI e ruoli predefiniti",
+        "",
+        block(providers_summary),
         "",
         "## Modelli globali e limiti della run",
         "",
@@ -378,7 +619,13 @@ def technical_document(body, store):
         values = {**definition["defaults"], **node.parameters}
         model = node_model(node.type)
         if model is not None:
-            values = model.model_validate(values).model_dump(mode="json")
+            if node.type in {"generate", "multi_query", "graph_agent"}:
+                node_provider_id, clean_values = split_provider_override(values)
+                values = model.model_validate(clean_values).model_dump(mode="json")
+                if node_provider_id is not None:
+                    values["provider_id"] = node_provider_id
+            else:
+                values = model.model_validate(values).model_dump(mode="json")
         rows += [
             f"### {node.id} — {definition['label']}",
             definition["description"],
@@ -392,6 +639,12 @@ def technical_document(body, store):
             "Uscite: " + "; ".join(f"{p}: {t}" for p, t in definition["outputs"].items()),
             block(values),
         ]
+        if node.type in AGENTS:
+            inventory = _agent_effective_inventory(graph, node, values, store, active_node, rows)
+            rows += [
+                "Inventario effettivo agente (inline + nodi esterni):",
+                block(inventory),
+            ]
         if node.type == "tools":
             for identifier in values.get("custom_tools", []):
                 tool = _load_for_node(
@@ -416,13 +669,18 @@ def technical_document(body, store):
                 ]
         if node.type == "mcp_tools" and values.get("connection_id"):
             conn_id = values["connection_id"]
-            remote = _load_for_node(connection, store, conn_id, "servizio MCP", active_node, rows)
+            remote = _load_for_node(
+                lambda s, cid: _sanitized_mcp_record(s, cid),
+                store,
+                conn_id,
+                "servizio MCP",
+                active_node,
+                rows,
+            )
             if remote is not None:
-                remote["url"] = public_url(remote["url"])
-                keys = ("id", "name", "url", "protocol", "auth", "provider", "scope")
                 rows += [
                     "Servizio MCP da riconnettere nel progetto di destinazione:",
-                    block({k: remote.get(k) for k in keys}),
+                    block(remote),
                 ]
         if (
             node.type in {"decision", "router", "complexity_router"}

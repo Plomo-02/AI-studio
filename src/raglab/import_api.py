@@ -12,15 +12,17 @@ from fastapi import File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from raglab import office_web_parsing
 from raglab.chunking import chunk_document
 from raglab.chunking_service import make_snapshot
+from raglab.contextual_chunking import contextualize_chunks
 from raglab.document_parsing import parse_document, parsing_plan
 from raglab.embeddings import OpenRouterEmbedder
 from raglab.generation import GenerationError
 from raglab.graphs import default_graphs
 from raglab.jobs import JobError, JobManager, respond
 from raglab.models import ChunkConfig, Document, RetrievalConfig, digest
-from raglab.parsing import MAX_FILE_BYTES
+from raglab.parsing import DOCUMENT_SUFFIXES, MAX_FILE_BYTES
 from raglab.pdf_models import ParseConfig, current_parsing_defaults
 from raglab.pipeline import Ledger
 from raglab.progress import ExecutionCancelledError
@@ -52,7 +54,12 @@ class ReparseRequest(BaseModel):
     document_names: list[str] = Field(default_factory=list, max_length=30)
 
 
-def install(app, store, locks, counter, parser=None, *, jobs=None):
+class ImportUrlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=2048)
+
+
+def install(app, store, locks, counter, parser=None, *, jobs=None, generator=None):
     jobs = jobs or JobManager(store)
     directory = store.root / "imports"
 
@@ -75,7 +82,7 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
         rows = [
             parsing_plan(f["name"], store.read_bytes(f["raw_hash"]), body.config, store, attachments)
             for f in job["files"]
-            if f["name"].lower().endswith((".md", ".pdf"))
+            if f["name"].lower().endswith(DOCUMENT_SUFFIXES)
         ]
         total = sum(r["max_api_calls"] for r in rows)
         tokens = total * (18000 + body.config.image_context_chars + body.config.max_output_tokens)
@@ -113,7 +120,12 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
             if not 1 <= len(documents) <= 30:
                 raise ValueError("Selezionare da 1 a 30 documenti")
             files = [
-                {"name": d.name, "raw_hash": d.raw_hash, "bytes": len(store.read_bytes(d.raw_hash))}
+                {
+                    "name": d.name,
+                    "raw_hash": d.raw_hash,
+                    "bytes": len(store.read_bytes(d.raw_hash)),
+                    **({"metadata": d.metadata} if d.metadata else {}),
+                }
                 for d in documents
             ]
             for document in documents:
@@ -150,8 +162,14 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
             entries, names, total = [], set(), 0
             for file in files:
                 name = (file.filename or "").replace("\\", "/").split("/")[-1]
-                if not name or len(name) > 180 or not re.search(r"\.(md|pdf|png|jpe?g|webp)$", name, re.I):
-                    raise HTTPException(422, "Supportati .md e .pdf con immagini PNG/JPEG/WebP allegate")
+                if not name or len(name) > 180 or not re.search(
+                    r"\.(md|pdf|docx|xlsx|csv|pptx|html?|png|jpe?g|webp)$", name, re.I
+                ):
+                    raise HTTPException(
+                        422,
+                        "Supportati .md, .pdf, .docx, .xlsx, .csv, .pptx, .html/.htm "
+                        "con immagini PNG/JPEG/WebP allegate",
+                    )
                 if name.casefold() in names:
                     raise HTTPException(422, "Nomi di file duplicati nell'upload")
                 names.add(name.casefold())
@@ -169,8 +187,12 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
                     except (ValueError, OSError) as error:
                         raise HTTPException(422, "Immagine allegata non valida: " + name) from error
                 entries.append({"name": name, "raw_hash": store.put_bytes(raw), "bytes": len(raw)})
-            if not any(f["name"].lower().endswith((".md", ".pdf")) for f in entries):
-                raise HTTPException(422, "Caricare almeno un documento .md o .pdf; le immagini sono allegati")
+            if not any(f["name"].lower().endswith(DOCUMENT_SUFFIXES) for f in entries):
+                raise HTTPException(
+                    422,
+                    "Caricare almeno un documento (.md, .pdf, .docx, .xlsx, .csv, .pptx, .html); "
+                    "le immagini sono allegati",
+                )
             identifier = uuid4().hex
             default = current_parsing_defaults()
             job = {
@@ -187,6 +209,36 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
         finally:
             for file in files:
                 await file.close()
+
+    @app.post("/api/imports/from-url")
+    def import_from_url(body: ImportUrlRequest):
+        try:
+            snapshot = office_web_parsing.fetch_url_snapshot(body.url)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        raw = snapshot["raw"]
+        meta = {"source_url": snapshot["source_url"], "fetched_at": snapshot["fetched_at"]}
+        entry = {
+            "name": snapshot["filename"],
+            "raw_hash": store.put_bytes(raw),
+            "bytes": len(raw),
+            "metadata": meta,
+        }
+        identifier = uuid4().hex
+        default = current_parsing_defaults()
+        job = {
+            "id": identifier,
+            "files": [entry],
+            "status": "uploaded",
+            "created_at": time.time(),
+            "source_url": snapshot["source_url"],
+            "fetched_at": snapshot["fetched_at"],
+            "parsing_config": default.config.model_dump(),
+            "parsing_budget": {"max_calls": default.max_calls, "max_tokens": default.max_tokens},
+            "config_source": "account_defaults",
+        }
+        write_json(path(identifier), job)
+        return job
 
     @app.get("/api/imports")
     def list_imports():
@@ -213,7 +265,7 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
     def execute_parse(identifier: Identifier, body: ParseRequest, background: bool = False):
         import_job = load(identifier)
         body = resolve(import_job, body)
-        parse_files = [f for f in import_job["files"] if f["name"].lower().endswith((".md", ".pdf"))]
+        parse_files = [f for f in import_job["files"] if f["name"].lower().endswith(DOCUMENT_SUFFIXES)]
 
         def work(ctx):
             if "parsing_runs" not in import_job:
@@ -255,6 +307,7 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
                         parser,
                         attachments=attachments,
                         check_cancelled=ctx.check_cancelled,
+                        metadata=file.get("metadata"),
                     )
                     documents.append(doc)
                     ctx.update_progress(
@@ -351,6 +404,21 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
                     )
                     ctx.update_progress(phase="chunking", processed=idx, total=len(documents))
                 ctx.check_cancelled()
+                if body.chunking.contextual_mode != "none":
+                    chunks = contextualize_chunks(
+                        documents,
+                        chunks,
+                        body.chunking,
+                        store,
+                        audit=audit,
+                        budget=budget,
+                        generator=generator,
+                        check_cancelled=ctx.check_cancelled,
+                        on_progress=lambda done, total: ctx.update_progress(
+                            phase="contextual_chunking", processed=done, total=total
+                        ),
+                    )
+                ctx.check_cancelled()
                 graph = default_graphs(body.chunking, RetrievalConfig())[0]
                 index = make_snapshot(
                     documents, chunks, body.chunking, actual_counter, store, graph, audit, actual_embedder
@@ -395,11 +463,27 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
             raw = store.read_bytes(document.raw_hash)
         except (ValueError, OSError, StopIteration):
             raise HTTPException(404, "Documento non presente nel tuo workspace") from None
+        mime_ext = {
+            "pdf": ("application/pdf", ".pdf"),
+            "markdown": ("text/markdown; charset=utf-8", ".md"),
+            "docx": (
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".docx",
+            ),
+            "xlsx": (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".xlsx",
+            ),
+            "csv": ("text/csv; charset=utf-8", ".csv"),
+            "pptx": (
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                ".pptx",
+            ),
+            "html": ("text/html; charset=utf-8", ".html"),
+        }
+        media_type, ext = mime_ext.get(document.format, ("application/octet-stream", ""))
         return Response(
             raw,
-            media_type="application/pdf" if document.format == "pdf" else "text/markdown; charset=utf-8",
-            headers={
-                "Content-Disposition": "attachment; filename=document"
-                + (".pdf" if document.format == "pdf" else ".md")
-            },
+            media_type=media_type,
+            headers={"Content-Disposition": f"attachment; filename=document{ext}"},
         )

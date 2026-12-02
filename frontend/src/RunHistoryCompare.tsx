@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowUpRight,
@@ -7,11 +7,13 @@ import {
   GitCompareArrows,
   History,
   LoaderCircle,
+  Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { api } from './api';
 import { shortName } from './formatters';
+import { formatLocalCostSuffix } from './providerCapabilities';
 import {
   computeMetricDeltas,
   diffRunChunks,
@@ -38,7 +40,8 @@ const formatNumber = (n: number | null | undefined, digits = 0) =>
 const formatTime = (ms: number | null | undefined) =>
   ms == null ? '—' : ms < 1000 ? `${formatNumber(ms, 1)} ms` : `${formatNumber(ms / 1000, 2)} s`;
 
-const formatMoney = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed(6)}`);
+const formatMoney = (n: number | null | undefined, costSource?: string | null) =>
+  n == null ? '—' : `$${n.toFixed(6)}${formatLocalCostSuffix(costSource)}`;
 
 const formatPercent = (n: number | null | undefined) =>
   n == null ? '—' : `${formatNumber(n * 100, 1)}%`;
@@ -139,6 +142,23 @@ export function RunHistoryCompare({
   const [loadingCompare, setLoadingCompare] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [expandedChunks, setExpandedChunks] = useState<Record<string, boolean>>({});
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyCategory, setHistoryCategory] = useState<'all' | 'completed' | 'retrieval_only' | 'issues'>('all');
+
+  const filteredRecent = useMemo(() => {
+    const q = historyQuery.trim().toLocaleLowerCase('it');
+    return recent.filter(item => {
+      if (historyCategory === 'completed' && item.status !== 'completed') return false;
+      if (historyCategory === 'retrieval_only' && item.status !== 'retrieval_only') return false;
+      if (historyCategory === 'issues' && ['completed', 'retrieval_only', 'running'].includes(item.status)) {
+        return false;
+      }
+      if (!q) return true;
+      return `${item.question} ${item.model ?? ''} ${item.mode ?? ''} ${item.status} ${item.id}`
+        .toLocaleLowerCase('it')
+        .includes(q);
+    });
+  }, [recent, historyQuery, historyCategory]);
 
   useEffect(() => {
     if (currentRun?.run_id) {
@@ -262,6 +282,7 @@ export function RunHistoryCompare({
           <span>
             {formatMoney(
               item.metrics?.query_cost_usd ?? item.pipeline?.cost_reported_usd ?? item.metrics?.cost_usd,
+              item.metrics?.cost_source ?? item.pipeline?.cost_source,
             )}
           </span>
         </div>
@@ -642,8 +663,42 @@ export function RunHistoryCompare({
       {recent.length === 0 ? (
         <p className="ab-empty-note">Le tue esecuzioni appariranno qui.</p>
       ) : (
-        <div className="workspace-history-list">
-          {recent.map(item => {
+        <>
+          <div className="compact-filter-bar">
+            <label className="searchable-picker-search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Cerca nello storico run"
+                placeholder="Cerca domanda, modello o modalità…"
+                value={historyQuery}
+                onChange={e => setHistoryQuery(e.target.value)}
+              />
+            </label>
+            <div className="searchable-picker-chips" role="group" aria-label="Filtro stato run">
+              {[
+                ['all', 'Tutte'],
+                ['completed', 'Completate'],
+                ['retrieval_only', 'Solo retrieval'],
+                ['issues', 'Annullate/Errori'],
+              ].map(([id, label]) => (
+                <button
+                  type="button"
+                  key={id}
+                  className={`picker-chip ${historyCategory === id ? 'active' : ''}`}
+                  aria-pressed={historyCategory === id}
+                  onClick={() => setHistoryCategory(id as typeof historyCategory)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {filteredRecent.length === 0 ? (
+            <p className="ab-empty-note">Nessuna esecuzione corrisponde ai filtri.</p>
+          ) : (
+            <div className="workspace-history-list">
+              {filteredRecent.map(item => {
             const meta = statusMeta(item.status);
             const isA = runAId === item.id;
             const isB = runBId === item.id;
@@ -681,7 +736,7 @@ export function RunHistoryCompare({
                         Latenza: <strong>{formatTime(item.duration_ms)}</strong>
                       </span>
                       <span>
-                        Costo: <strong>{formatMoney(item.cost_reported_usd)}</strong>
+                        Costo: <strong>{formatMoney(item.cost_reported_usd, item.cost_source)}</strong>
                         {item.cost_partial && (
                           <span className="tag orange workspace-history-partial">parziale</span>
                         )}
@@ -751,8 +806,10 @@ export function RunHistoryCompare({
                 </div>
               </div>
             );
-          })}
-        </div>
+              })}
+            </div>
+          )}
+        </>
       )}
     </section>
   );

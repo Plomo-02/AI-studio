@@ -69,14 +69,16 @@ export function ParsingFields({
   const explicitHeaders = Array.isArray(parse.explicit_headers)
     ? parse.explicit_headers.map(String)
     : [];
+  const htmlExcludeTags = Array.isArray(parse.html_exclude_tags)
+    ? parse.html_exclude_tags.map(String)
+    : ['script', 'style', 'nav', 'footer', 'aside', 'noscript'];
 
   return (
     <div className="parsing-fields">
       <p className="chunk-note">
-        Tabelle, strategie immagini e chunking valgono per PDF e Markdown. OCR della pagina, DPI e
-        motore PDF riguardano soltanto i PDF. Per leggere il testo nelle immagini Markdown scegli
-        Solo trascrizione OCR in Strategia immagini. Carica le immagini relative insieme al file
-        .md; gli URL esterni non vengono scaricati.
+        Tabelle, strategie immagini e chunking valgono per PDF, Markdown, Office (DOCX, XLSX, CSV,
+        PPTX) e HTML. OCR della pagina, DPI e motore PDF riguardano soltanto i PDF. Per leggere il
+        testo nelle immagini Markdown scegli Solo trascrizione OCR in Strategia immagini.
       </p>
       <div className="setup-grid">
         {hasPdf &&
@@ -118,7 +120,7 @@ export function ParsingFields({
             'mistral-ocr': 'Mistral OCR',
           })}
       </div>
-      <details className="setup-details" open>
+      <details className="setup-details">
         <summary>Tabelle: rilevamento, intestazioni e rappresentazione</summary>
         <div className="setup-grid">
           {hasPdf &&
@@ -181,7 +183,7 @@ export function ParsingFields({
           </label>
         </div>
       </details>
-      <details className="setup-details" open>
+      <details className="setup-details">
         <summary>Immagini, grafici e diagrammi</summary>
         <div className="setup-grid">
           {select(parse, p, 'image_strategy', 'Strategia immagini', {
@@ -225,6 +227,62 @@ export function ParsingFields({
               disabled={disabled}
               value={String(parse.cache_revision ?? 'pdf-elements-v1')}
               onChange={e => p('cache_revision', e.target.value)}
+            />
+          </label>
+        </div>
+      </details>
+      <details className="advanced-drawer">
+        <summary>Opzioni avanzate formati Office / Web / Vision</summary>
+        <div className="setup-grid">
+          {n(parse, p, 'max_rows_per_sheet', 'Massimo righe per foglio (XLSX/CSV)', 10, 100000)}
+          <label className="setup-check">
+            <input
+              type="checkbox"
+              aria-label={labelPrefix + 'Includi note del relatore (PPTX)'}
+              disabled={disabled}
+              checked={Boolean(parse.include_speaker_notes ?? true)}
+              onChange={e => p('include_speaker_notes', e.target.checked)}
+            />
+            Includi note del relatore (PPTX)
+          </label>
+          <label className="setup-check">
+            <input
+              type="checkbox"
+              aria-label={labelPrefix + 'Estrai immagini embedded (DOCX/PPTX)'}
+              disabled={disabled}
+              checked={Boolean(parse.office_extract_images)}
+              onChange={e => p('office_extract_images', e.target.checked)}
+            />
+            Estrai immagini embedded (DOCX/PPTX)
+          </label>
+          <label>
+            Tag HTML da escludere
+            <StringListInput
+              label={labelPrefix + 'Tag HTML da escludere'}
+              placeholder="script, style, nav, footer, aside, noscript"
+              disabled={disabled}
+              value={htmlExcludeTags}
+              onChange={values => p('html_exclude_tags', values)}
+            />
+          </label>
+          <label>
+            Selettore CSS principale (HTML)
+            <input
+              aria-label={labelPrefix + 'Selettore CSS principale (HTML)'}
+              placeholder="es. main, article, #content"
+              disabled={disabled}
+              value={String(parse.html_main_selector ?? '')}
+              onChange={e => p('html_main_selector', e.target.value)}
+            />
+          </label>
+          <label>
+            Prompt personalizzato Vision
+            <input
+              aria-label={labelPrefix + 'Prompt personalizzato Vision'}
+              placeholder="Istruzioni aggiuntive per immagini/diagrammi…"
+              disabled={disabled}
+              value={String(parse.vision_prompt ?? '')}
+              onChange={e => p('vision_prompt', e.target.value)}
             />
           </label>
         </div>

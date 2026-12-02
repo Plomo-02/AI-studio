@@ -105,13 +105,35 @@ class LLMConfig(Contract):
             ) from None
 
 
-def response_diagnostics(data: dict) -> dict:
+def response_diagnostics(data: dict, *, provider_kind: str = "openrouter") -> dict:
     usage = data.get("usage")
     if not isinstance(usage, dict):
         usage = None
     cost = usage.get("cost") if usage is not None else None
     if type(cost) not in (int, float) or not math.isfinite(cost) or cost < 0:
         cost = None
+    if provider_kind != "openrouter":
+        if cost is None:
+            return {
+                "usage": usage,
+                "provider_id": data.get("id"),
+                "response_model": data.get("model"),
+                "upstream_provider": data.get("provider"),
+                "cost": 0.0,
+                "cost_currency": "USD",
+                "cost_source": "local",
+                "cost_note": "Locale ($0.00)",
+            }
+        return {
+            "usage": usage,
+            "provider_id": data.get("id"),
+            "response_model": data.get("model"),
+            "upstream_provider": data.get("provider"),
+            "cost": float(cost),
+            "cost_currency": "USD",
+            "cost_source": "provider_usage",
+            "cost_note": "Riportato dal provider",
+        }
     return {
         "usage": usage,
         "provider_id": data.get("id"),
@@ -140,9 +162,9 @@ class Generator(Protocol):
 
 
 class OpenRouterGenerator:
-    """OpenRouter Chat Completions; una richiesta, senza retry o fallback nascosti."""
+    """Chat Completions adapter for OpenRouter, Ollama, and OpenAI-compatible profiles."""
 
-    def __init__(self, config: LLMConfig, transport: httpx.BaseTransport | None = None):
+    def __init__(self, config, transport: httpx.BaseTransport | None = None):
         self.config = config
         self.transport = transport
 
@@ -164,32 +186,42 @@ class OpenRouterGenerator:
 
     @traced("openrouter", kind="generation", fields=("system_prompt", "user_data"))
     def complete_json(self, system_prompt: str, user_data: dict) -> tuple[str, dict]:
-        """Trasporto condiviso da generatore e valutatore, sempre attraverso OpenRouter."""
+        """Shared JSON completion transport across OpenRouter and local/compatible dialects."""
+        from raglab import providers as provider_registry
+
+        provider_kind = getattr(self.config, "provider_kind", "openrouter")
+        provider_profile_id = getattr(self.config, "provider_id", "openrouter")
+        temperature = getattr(self.config, "temperature", 0)
         payload = {
             "model": self.config.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": json.dumps(user_data, ensure_ascii=False)},
             ],
-            "temperature": 0,
+            "temperature": temperature,
             "max_tokens": self.config.max_output_tokens,
             "stream": False,
             "response_format": {"type": "json_object"},
-            "provider": {"require_parameters": True, "allow_fallbacks": False},
         }
-        if self.config.reasoning_enabled is not None:
-            payload["reasoning"] = {"enabled": self.config.reasoning_enabled}
-        if self.config.reasoning_effort is not None:
-            if self.config.reasoning_enabled is False:
-                raise ConfigurationError("reasoning_effort richiede ragionamento attivo o predefinito")
-            payload.setdefault("reasoning", {})["effort"] = self.config.reasoning_effort
-        if self.config.providers:
-            payload["provider"]["only"] = list(self.config.providers)
+        if provider_kind == "openrouter":
+            payload["provider"] = {"require_parameters": True, "allow_fallbacks": False}
+            if self.config.reasoning_enabled is not None:
+                payload["reasoning"] = {"enabled": self.config.reasoning_enabled}
+            if self.config.reasoning_effort is not None:
+                if self.config.reasoning_enabled is False:
+                    raise ConfigurationError("reasoning_effort richiede ragionamento attivo o predefinito")
+                payload.setdefault("reasoning", {})["effort"] = self.config.reasoning_effort
+            if self.config.providers:
+                payload["provider"]["only"] = list(self.config.providers)
+        else:
+            payload = provider_registry.normalize_chat_payload(provider_kind, payload)
         # UTF-8 bytes è un limite operativo conservativo, non il tokenizer di Qwen.
         # Aggiungere overhead per i messaggi. Il conteggio fatturato proviene solo dal provider.
         input_upper_bound = sum(len(m["content"].encode("utf-8")) + 32 for m in payload["messages"])
         diagnostics = {
-            "gateway": "openrouter",
+            "gateway": provider_kind,
+            "provider_profile_id": provider_profile_id,
+            "provider_kind": provider_kind,
             "request": payload,
             "input_token_upper_bound_estimate": input_upper_bound,
             "input_count_method": "utf8-bytes-plus-message-overhead",
@@ -200,32 +232,66 @@ class OpenRouterGenerator:
             raise GenerationError(
                 "Budget totale conservativo superato prima della chiamata al provider", diagnostics
             )
+        endpoint = getattr(self.config, "chat_endpoint", None) or (
+            self.config.base_url.rstrip("/") + "/chat/completions"
+        )
+        headers = (
+            self.config.build_headers()
+            if hasattr(self.config, "build_headers")
+            else {"Authorization": "Bearer " + self.config.api_key.get_secret_value()}
+        )
+        effective_transport = (
+            self.transport if self.transport is not None else provider_registry._DEFAULT_TRANSPORT
+        )
         try:
             with pooled_client(
-                timeout=self.config.timeout_seconds, transport=self.transport, follow_redirects=False
+                timeout=self.config.timeout_seconds, transport=effective_transport, follow_redirects=False
             ) as client:
                 diagnostics["llm_requests_attempted"] = 1
                 response = client.post(
-                    self.config.base_url + "/chat/completions",
+                    endpoint,
                     json=payload,
-                    headers={"Authorization": "Bearer " + self.config.api_key.get_secret_value()},
+                    headers=headers,
                 )
                 response.raise_for_status()
                 data = response.json()
         except httpx.HTTPStatusError as error:
+            if provider_kind != "openrouter":
+                diagnostics.update(
+                    {
+                        "cost": 0.0,
+                        "cost_currency": "USD",
+                        "cost_source": "local",
+                        "cost_note": "Locale ($0.00)",
+                    }
+                )
             raise GenerationError(
                 f"Provider HTTP {error.response.status_code}; nessun retry automatico", diagnostics
             ) from None
         except (httpx.RequestError, ValueError):
+            if provider_kind != "openrouter":
+                diagnostics.update(
+                    {
+                        "cost": 0.0,
+                        "cost_currency": "USD",
+                        "cost_source": "local",
+                        "cost_note": "Locale ($0.00)",
+                    }
+                )
             raise GenerationError(
                 "Provider irraggiungibile o risposta HTTP non valida", diagnostics
             ) from None
         if not isinstance(data, dict):
             raise GenerationError("Risposta del provider non valida", diagnostics)
-        diagnostics.update(response_diagnostics(data))
+        diagnostics.update(response_diagnostics(data, provider_kind=provider_kind))
         if "error" in data:
             # Non conservare messaggi arbitrari dell'upstream, che possono contenere dati sensibili.
-            raise GenerationError("OpenRouter ha restituito un errore nella risposta", diagnostics)
+            raise GenerationError(
+                "OpenRouter ha restituito un errore nella risposta"
+                if provider_kind == "openrouter"
+                else "Il provider ha restituito un errore nella risposta",
+                diagnostics,
+            )
         try:
             choice = data["choices"][0]
             if not isinstance(choice, dict):

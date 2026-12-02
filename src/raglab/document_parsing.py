@@ -74,6 +74,10 @@ def parsing_plan(name, raw, config, store, attachments=None):
     if len(raw) > MAX_FILE_BYTES:
         raise ValueError("File oltre 20 MiB")
     if not name.lower().endswith(".pdf"):
+        from raglab.office_web_parsing import is_office_web, office_web_plan
+
+        if is_office_web(name):
+            return office_web_plan(name, raw, config, store)
         from raglab.markdown_parsing import markdown_plan
 
         return markdown_plan(name, raw, config, store, attachments)
@@ -135,23 +139,57 @@ def inside(obj, box):
 
 
 def parse_document(
-    name, raw, config: ParseConfig, store, ledger, parser=None, *, attachments=None, check_cancelled=None
+    name,
+    raw,
+    config: ParseConfig,
+    store,
+    ledger,
+    parser=None,
+    *,
+    attachments=None,
+    check_cancelled=None,
+    metadata=None,
 ):
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError("File oltre 20 MiB")
     if not name.lower().endswith(".pdf"):
+        from raglab.office_web_parsing import is_office_web, parse_office_web
+
+        if is_office_web(name):
+            return parse_office_web(
+                name,
+                raw,
+                config,
+                store,
+                ledger,
+                parser,
+                check_cancelled=check_cancelled,
+                metadata=metadata,
+            )
         from raglab.markdown_parsing import parse_markdown
 
         return parse_markdown(
             name, raw, config, store, ledger, parser, attachments, check_cancelled=check_cancelled
         )
-    if len(raw) > MAX_FILE_BYTES:
-        raise ValueError("File oltre 20 MiB")
     reader = inspect_pdf(raw, config)
+    from raglab.providers import resolve_provider_profile
+
+    vision_profile = resolve_provider_profile(
+        store, role="vision", provider_id=getattr(config, "provider_id", None)
+    )
+    effective_mode = (
+        "vision"
+        if config.mode == "openrouter_pdf" and vision_profile.kind != "openrouter"
+        else config.mode
+    )
     identity = {
         "raw": digest(raw),
         "name": name,
         "config": config.model_dump(),
         "version": VERSION,
         "model": config.model or option("vision_model", "google/gemini-2.5-flash-lite"),
+        "provider_id": vision_profile.id,
+        "effective_mode": effective_mode,
         "providers": option("RAG_LLM_PROVIDERS", ""),
     }
     key = digest(identity)
@@ -214,7 +252,7 @@ def parse_document(
                     or (config.ocr == "auto" and len(plain.strip()) < config.min_text_chars)
                 )
                 if remote:
-                    if config.mode == "openrouter_pdf":
+                    if effective_mode == "openrouter_pdf":
                         writer, out = PdfWriter(), io.BytesIO()
                         writer.add_page(reader.pages[number - 1])
                         writer.write(out)
@@ -247,7 +285,9 @@ def parse_document(
                             number,
                             output_artifact=output,
                         )
-                    entry["method"] = config.mode if config.mode in {"vision", "openrouter_pdf"} else "ocr"
+                    entry["method"] = (
+                        effective_mode if effective_mode in {"vision", "openrouter_pdf"} else "ocr"
+                    )
                 else:
                     tables = table_candidates(page, config) if config.mode != "text" else []
                     boxes = [t.bbox for t in tables]

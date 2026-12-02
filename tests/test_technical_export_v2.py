@@ -307,3 +307,280 @@ def test_export_includes_last_run_summary_when_requested(lab):
         assert '"status": "completed"' in md
         assert "125" in md
         assert "0.00042" in md
+
+
+def test_technical_export_v2_exports_all_new_configs_and_redacts_all_secrets(
+    tmp_path, monkeypatch, counter
+):
+    from raglab.agent_models import InlineMCPConnectionRef, InlineSkillRef, InlineToolsSpec
+    from raglab.agent_tools import Connection, save_connection
+    from raglab.chunking import chunk_document
+    from raglab.endpoint_tools import EndpointTool, save_endpoint
+    from raglab.models import IndexSnapshot, digest
+    from raglab.parsing import parse_bytes
+    from raglab.providers import (
+        AIProviderProfile,
+        ProviderCapabilities,
+        RoleDefaults,
+        save_provider,
+        save_roles,
+    )
+    from raglab.python_tools import PythonToolDefinition, save_python_tool
+    from raglab.skills_store import save_skill
+    from raglab.technical_export import ExportRequest, technical_document
+
+    secret_provider_key = "sk-provider-secret-999"
+    secret_header_val = "Bearer header-secret-abc"
+    secret_mcp_token = "mcp-bearer-secret-42"
+    secret_stdio_env_val = "stdio-secret-env-xyz"
+    secret_endpoint_tok = "endpoint-bearer-777"
+    secret_url_query = "url-secret-tok-123"
+
+    store = Store(tmp_path / "ws")
+
+    ollama = save_provider(
+        store,
+        AIProviderProfile(
+            name="Ollama Locale",
+            kind="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+            api_key=secret_provider_key,
+            custom_headers={"Authorization": secret_header_val, "X-Workspace": "lab"},
+            capabilities=ProviderCapabilities(chat=True, embeddings=True, vision=True),
+        ),
+    )
+    tei = save_provider(
+        store,
+        AIProviderProfile(
+            name="TEI Late Embedder",
+            kind="openai_compatible",
+            base_url="http://127.0.0.1:8080/v1",
+            capabilities=ProviderCapabilities(embeddings=True, rerank=True, late_chunking=True),
+        ),
+    )
+    save_roles(
+        store,
+        RoleDefaults(
+            generation_provider_id=ollama.id,
+            generation_model="qwen2.5:14b",
+            embedding_provider_id=tei.id,
+            embedding_model="jinaai/jina-embeddings-v3",
+            rerank_provider_id=ollama.id,
+            rerank_model="llama3.2",
+        ),
+    )
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER_ID", tei.id)
+    monkeypatch.setenv("RAG_EMBEDDING_MODEL", "jinaai/jina-embeddings-v3")
+    monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", "1024")
+    monkeypatch.setenv("RAG_EMBEDDING_MAX_TOKENS", "2048")
+    monkeypatch.setenv("RAG_LATE_CHUNKING_MODE", "http")
+
+    skill_always = save_skill(
+        store,
+        {
+            "name": "strict-citation",
+            "description": "Cite every source chunk.",
+            "instructions": "Always cite [S1], [S2].",
+        },
+    )
+    skill_on_demand = save_skill(
+        store,
+        {
+            "name": "legal-format",
+            "description": "Format Italian legal memos.",
+            "instructions": "Use numbered paragraphs.",
+        },
+    )
+    py_tool = save_python_tool(
+        store,
+        PythonToolDefinition(
+            name="calc_tax",
+            description="Compute VAT amount",
+            input_schema={
+                "type": "object",
+                "properties": {"amount": {"type": "number"}},
+                "required": ["amount"],
+                "additionalProperties": False,
+            },
+            code='def run(args: dict, context: dict):\n    return {"tax": args["amount"] * 0.22}\n',
+            timeout_seconds=5,
+            max_output_bytes=8192,
+        ),
+    )
+    http_tool = save_endpoint(
+        store,
+        EndpointTool(
+            name="erp_lookup",
+            description="Lookup ERP invoice",
+            url=f"https://api.example.com/erp?token={secret_url_query}&env=prod",
+            token=secret_endpoint_tok,
+        ),
+    )
+    mcp_http = save_connection(
+        store,
+        Connection(
+            name="Docs MCP HTTP",
+            transport="http",
+            url=f"https://mcp.example.com/rpc?token={secret_url_query}",
+            token=secret_mcp_token,
+        ),
+    )
+    mcp_stdio = save_connection(
+        store,
+        Connection(
+            name="Local FS MCP",
+            transport="stdio",
+            command="uvx",
+            args=["mcp-server-filesystem", "/workspace"],
+            cwd="/workspace",
+            env={"FS_API_TOKEN": secret_stdio_env_val, "MODE": "ro"},
+        ),
+    )
+
+    doc = parse_bytes("page.html", b"<html><body><h1>Normativa</h1><p>Testo di prova.</p></body></html>")
+    doc = doc.model_copy(
+        update={
+            "metadata": {
+                **doc.metadata,
+                "source_url": f"https://docs.example.com/spec.html?api_key={secret_url_query}",
+                "fetched_at": "2026-12-02T10:00:00Z",
+            }
+        }
+    )
+
+    chunk_cfg = ChunkConfig(
+        strategy="structure",
+        max_tokens=128,
+        overlap=16,
+        contextual_mode="structural",
+        contextual_template="[Doc: {document} | {section}]",
+        contextual_max_calls=25,
+    )
+    chunks = chunk_document(doc, chunk_cfg, counter)
+    snap = IndexSnapshot(
+        id=digest("idx-v2"),
+        collection_id=digest("col-v2"),
+        documents=(doc,),
+        chunks=tuple(chunks),
+        chunk_config=chunk_cfg,
+        tokenizer_hash=counter.file_hash,
+    )
+    store.save_index(snap)
+    store.activate_index(snap.id)
+
+    graph = Graph(
+        kind="query",
+        result_node="agent_1",
+        nodes=(
+            Node(id="q", type="query"),
+            Node(id="idx", type="index_ref", parameters={"index_id": snap.id}),
+            Node(id="mq", type="multi_query", parameters={"count": 2, "provider_id": ollama.id}),
+            Node(id="ret", type="retrieve", parameters=RetrievalConfig(top_k=6).model_dump(mode="json")),
+            Node(
+                id="rr",
+                type="rerank",
+                parameters={
+                    "mode": "llm_rerank",
+                    "provider_id": ollama.id,
+                    "model": "llama3.2",
+                    "top_k": 4,
+                    "score_threshold": 0.45,
+                    "instruction": "Prioritizza requisiti vincolanti",
+                    "text_field": "retrieval",
+                    "blend_alpha": 0.75,
+                },
+            ),
+            Node(
+                id="ext_tools",
+                type="tools",
+                parameters={
+                    "enabled": ["search"],
+                    "custom_tools": [http_tool["id"]],
+                },
+            ),
+            Node(
+                id="ext_mcp",
+                type="mcp_tools",
+                parameters={
+                    "connection_id": mcp_stdio["id"],
+                    "tools_selection": "selected",
+                    "allowed_tools": ["read_file"],
+                    "allow_writes": False,
+                },
+            ),
+            Node(id="merge", type="tools_merge"),
+            Node(
+                id="agent_1",
+                type="agent",
+                parameters={
+                    "model": "qwen2.5:14b",
+                    "provider_id": ollama.id,
+                    "skills": [
+                        InlineSkillRef(skill_id=skill_always["id"], mode="always_on").model_dump(),
+                        InlineSkillRef(skill_id=skill_on_demand["id"], mode="on_demand").model_dump(),
+                    ],
+                    "inline_tools": InlineToolsSpec(
+                        enabled=("search", "read_document"),
+                        custom_endpoint_tools=(http_tool["id"],),
+                        custom_python_tools=(py_tool["id"],),
+                    ).model_dump(),
+                    "inline_mcp_connections": [
+                        InlineMCPConnectionRef(
+                            connection_id=mcp_http["id"],
+                            tools_selection="all",
+                            allow_writes=True,
+                        ).model_dump()
+                    ],
+                },
+            ),
+        ),
+        edges=(
+            Edge(source="q", source_port="query", target="mq", target_port="query"),
+            Edge(source="mq", source_port="query", target="ret", target_port="query"),
+            Edge(source="idx", source_port="index", target="ret", target_port="index"),
+            Edge(source="q", source_port="query", target="rr", target_port="query"),
+            Edge(source="ret", source_port="evidence", target="rr", target_port="evidence"),
+            Edge(source="ext_tools", source_port="tools", target="merge", target_port="a"),
+            Edge(source="ext_mcp", source_port="tools", target="merge", target_port="b"),
+            Edge(source="merge", source_port="tools", target="agent_1", target_port="tools"),
+            Edge(source="q", source_port="query", target="agent_1", target_port="query"),
+            Edge(source="rr", source_port="evidence", target="agent_1", target_port="evidence"),
+            Edge(source="idx", source_port="index", target="agent_1", target_port="index"),
+        ),
+    )
+
+    body = ExportRequest(name="Scheda v2 Completa", graph=graph, index_id=snap.id)
+    md = technical_document(body, store)
+
+    assert "Ollama Locale" in md
+    assert "TEI Late Embedder" in md
+    assert "jinaai/jina-embeddings-v3" in md
+    assert '"max_embedding_tokens": 2048' in md
+    assert '"late_chunking_mode": "http"' in md
+    assert '"contextual_mode": "structural"' in md
+    assert "docs.example.com/spec.html" in md
+    assert "2026-12-02T10:00:00Z" in md
+    assert "Prioritizza requisiti vincolanti" in md
+    assert '"mode": "llm_rerank"' in md
+    assert '"score_threshold": 0.45' in md
+    assert '"text_field": "retrieval"' in md
+    assert '"blend_alpha": 0.75' in md
+    assert "strict-citation" in md
+    assert "legal-format" in md
+    assert "calc_tax" in md
+    assert "erp_lookup" in md
+    assert "Local FS MCP" in md
+    assert "Docs MCP HTTP" in md
+    assert "uvx" in md
+    assert "FS_API_TOKEN" in md
+
+    for secret in (
+        secret_provider_key,
+        secret_header_val,
+        secret_mcp_token,
+        secret_stdio_env_val,
+        secret_endpoint_tok,
+        secret_url_query,
+    ):
+        assert secret not in md, f"Secret leaked in Technical Export v2: {secret}"
+

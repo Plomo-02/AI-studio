@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 from raglab.agent_models import OPTIONAL_INPUTS, is_composable
-from raglab.graphs import QUERY, Edge, Graph, Node, default_graphs, node_parameter_model
+from raglab.graphs import (
+    QUERY,
+    Edge,
+    Graph,
+    Node,
+    default_graphs,
+    node_parameter_model,
+    validate_provider_capabilities,
+)
 from raglab.knowledge.agent import GraphAgentConfig, capabilities
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.knowledge.retrieval import knowledge_requirements, validate_knowledge_query
 from raglab.knowledge.vectors import descriptor_for
 from raglab.models import RetrievalConfig
 from raglab.pipeline import dense_descriptor
-from raglab.pipeline_models import PARAMETERS, MultiQueryConfig, RewriteConfig
+from raglab.pipeline_models import PARAMETERS, MultiQueryConfig, RewriteConfig, split_provider_override
 
 DESCRIPTIONS = {
     "rewrite": ("Query Rewrite", "Rende autonoma la domanda usando la memoria della conversazione.", "llm"),
@@ -39,7 +47,11 @@ DESCRIPTIONS = {
         "BM25, embedding densi o fusione ibrida, con filtri e selezione dei candidati.",
         "retrieval",
     ),
-    "rerank": ("Reranking", "Riordina i candidati con un modello dedicato tramite OpenRouter.", "rerank"),
+    "rerank": (
+        "Reranking",
+        "Riordina i candidati con endpoint /rerank, LLM-as-a-Reranker o cross-encoder opzionale.",
+        "rerank",
+    ),
     "mmr": ("MMR", "Bilancia rilevanza e diversità usando i vettori salvati dei candidati.", "local"),
     "context": ("Contesto", "Deduplica, espande parent/window e applica il budget del prompt.", "local"),
     "generate": (
@@ -395,11 +407,13 @@ def execution_plan(
             raise ValueError(errors[-1]["message"])
     variants = 1
     if "multi_query" in nodes:
-        multi = MultiQueryConfig.model_validate(nodes["multi_query"].parameters)
+        multi = MultiQueryConfig.model_validate(split_provider_override(nodes["multi_query"].parameters)[1])
         variants = multi.count + int(multi.include_original)
     requirements = knowledge_requirements(graph_config) if graph_config else None
     agent = (
-        GraphAgentConfig.model_validate(nodes["graph_agent"].parameters) if "graph_agent" in nodes else None
+        GraphAgentConfig.model_validate(split_provider_override(nodes["graph_agent"].parameters)[1])
+        if "graph_agent" in nodes
+        else None
     )
     requires_dense = (
         requirements["chunk_vectors"] if requirements else config.mode != "bm25"
@@ -510,6 +524,8 @@ def execution_plan(
             warnings.append(
                 "Per diversificare dopo il reranking, conviene dare a MMR più candidati del suo top-k"
             )
+    cap_warnings, provider_ready = validate_provider_capabilities(graph, store, active_ids=set(order))
+    warnings.extend(cap_warnings)
     valid = len(errors) == 0
     return {
         "valid": valid,
@@ -525,6 +541,7 @@ def execution_plan(
         "can_run": (
             valid
             and index is not None
+            and provider_ready
             and dense_ready
             and knowledge_ready
             and knowledge_vectors_ready
