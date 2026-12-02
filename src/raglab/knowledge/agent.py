@@ -15,7 +15,7 @@ from raglab.knowledge.traversal import adjacency
 from raglab.knowledge.vectors import descriptor_for
 from raglab.models import Contract, digest
 from raglab.pipeline import dense_descriptor, json_task
-from raglab.pipeline_models import ModelName
+from raglab.pipeline_models import ModelName, ProviderId
 from raglab.retrieval import eligible_chunk
 
 FIELDS = {
@@ -59,6 +59,7 @@ LIMITS = {
 
 class GraphAgentConfig(Contract):
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
     allowed_search_modes: tuple[Literal["local", "community", "hybrid", "paths"], ...] = (
         "local",
         "community",

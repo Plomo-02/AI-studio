@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 
 from raglab.models import Contract
-from raglab.pipeline_models import MemoryConfig, ModelName
+from raglab.pipeline_models import MemoryConfig, ModelName, ProviderId
 
 
 class IndexRefConfig(Contract):
@@ -18,6 +18,7 @@ class AgentConfig(Contract):
         max_length=12000,
     )
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
     max_steps: int = Field(default=3, ge=1, le=8)
     max_tool_calls: int = Field(default=3, ge=0, le=16)
     max_output_tokens: int = Field(default=768, ge=128, le=2048)
@@ -41,6 +42,7 @@ class AgentConfig(Contract):
 class LoopConfig(AgentConfig):
     max_iterations: int = Field(default=3, ge=1, le=8)
     reviewer_model: ModelName | None = None
+    reviewer_provider_id: ProviderId | None = None
     review_prompt: str = Field(
         default=(
             "Verifica correttezza, completezza e rispetto della richiesta. Accetta solo una "
@@ -54,6 +56,7 @@ class LoopConfig(AgentConfig):
 class RouterConfig(Contract):
     prompt: str = Field(default="Scegli il percorso più adatto alla domanda.", max_length=12000)
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
     mode: Literal["llm", "keywords", "jev", "laya"] = "llm"
     route_a: str = Field(default="Ricerca nei documenti", min_length=1, max_length=200)
     route_b: str = Field(default="Altra elaborazione", min_length=1, max_length=200)

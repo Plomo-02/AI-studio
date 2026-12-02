@@ -1,0 +1,183 @@
+import type { PickerItem } from './SearchablePicker';
+
+export type ProviderKind = 'openrouter' | 'ollama' | 'openai_compatible';
+export type ProviderCapabilityKey = 'chat' | 'embeddings' | 'vision' | 'rerank' | 'late_chunking';
+export type ProviderCapabilities = Record<ProviderCapabilityKey, boolean>;
+
+export type DiscoveredModel = {
+  id: string;
+  name: string;
+  capabilities: ProviderCapabilities;
+  context_length?: number | null;
+};
+
+export type AIProviderProfile = {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  base_url: string;
+  has_api_key: boolean;
+  custom_headers: Record<string, string>;
+  has_custom_headers: boolean;
+  timeout_seconds: number;
+  chat_path: string;
+  embeddings_path: string;
+  rerank_path: string;
+  default_temperature: number;
+  default_max_tokens: number;
+  capabilities: ProviderCapabilities;
+  models_cache: DiscoveredModel[];
+  builtin?: boolean;
+};
+
+export type RoleDefaults = {
+  generation_provider_id: string | null;
+  generation_model: string | null;
+  embedding_provider_id: string | null;
+  embedding_model: string | null;
+  vision_provider_id: string | null;
+  vision_model: string | null;
+  rerank_provider_id: string | null;
+  rerank_model: string | null;
+};
+
+export const CAPABILITY_LABELS: Record<ProviderCapabilityKey, string> = {
+  chat: 'Chat',
+  embeddings: 'Embedding',
+  vision: 'Vision',
+  rerank: 'Rerank',
+  late_chunking: 'Late Chunking',
+};
+
+export const PROVIDER_KIND_LABELS: Record<ProviderKind, string> = {
+  openrouter: 'OpenRouter',
+  ollama: 'Ollama',
+  openai_compatible: 'OpenAI-compatible',
+};
+
+const OPENROUTER_ONLY_KEYS = [
+  'provider',
+  'reasoning',
+  'plugins',
+  'allow_fallbacks',
+  'require_parameters',
+  'transforms',
+  'route',
+  'models',
+] as const;
+
+/** Resolve the effective AI provider profile from node override -> role default -> OpenRouter. */
+export function resolveEffectiveProvider(
+  nodeProviderId: string | null | undefined,
+  roleDefaultProviderId: string | null | undefined,
+  profiles: readonly AIProviderProfile[],
+): AIProviderProfile | undefined {
+  const targetId = nodeProviderId || roleDefaultProviderId || 'openrouter';
+  return profiles.find(p => p.id === targetId) ?? profiles.find(p => p.id === 'openrouter');
+}
+
+/** Return only discovered models declaring the requested capability. */
+export function filterModelsByCapability(
+  models: readonly DiscoveredModel[],
+  capability: ProviderCapabilityKey,
+): DiscoveredModel[] {
+  return models.filter(model => Boolean(model.capabilities?.[capability]));
+}
+
+/** Return only provider profiles declaring the requested capability. */
+export function filterProfilesByCapability(
+  profiles: readonly AIProviderProfile[],
+  capability: ProviderCapabilityKey,
+): AIProviderProfile[] {
+  return profiles.filter(profile => Boolean(profile.capabilities?.[capability]));
+}
+
+/** Strip OpenRouter-specific request fields for non-OpenRouter HTTP dialects. */
+export function buildDialectPayload(
+  kind: ProviderKind,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  if (kind === 'openrouter') {
+    return { ...payload };
+  }
+  const cleaned: Record<string, unknown> = { ...payload };
+  for (const key of OPENROUTER_ONLY_KEYS) {
+    delete cleaned[key];
+  }
+  return cleaned;
+}
+
+/** Convert provider profiles into SearchablePicker items, optionally marking missing capability as disabled. */
+export function providerToPickerItems(
+  profiles: readonly AIProviderProfile[],
+  requiredCapability?: ProviderCapabilityKey,
+): PickerItem[] {
+  return profiles.map(profile => {
+    const activeCaps = (Object.keys(CAPABILITY_LABELS) as ProviderCapabilityKey[])
+      .filter(cap => profile.capabilities?.[cap])
+      .map(cap => CAPABILITY_LABELS[cap]);
+    const supportsRequired = requiredCapability ? Boolean(profile.capabilities?.[requiredCapability]) : true;
+    return {
+      id: profile.id,
+      label: profile.name,
+      category: profile.kind,
+      categoryLabel: PROVIDER_KIND_LABELS[profile.kind],
+      badge: PROVIDER_KIND_LABELS[profile.kind],
+      badgeTone: profile.kind === 'openrouter' ? 'default' : profile.kind === 'ollama' ? 'green' : 'purple',
+      description: profile.base_url,
+      meta: activeCaps.length > 0 ? activeCaps.join(' · ') : 'Nessuna capacità attiva',
+      keywords: [profile.kind, profile.base_url, ...activeCaps],
+      disabled: !supportsRequired,
+    };
+  });
+}
+
+/** Convert discovered models into SearchablePicker items with capability badges. */
+export function discoveredModelsToPickerItems(
+  models: readonly DiscoveredModel[],
+  filterCapability?: ProviderCapabilityKey,
+): PickerItem[] {
+  const source = filterCapability ? filterModelsByCapability(models, filterCapability) : models;
+  return source.map(model => {
+    const caps = model.capabilities;
+    const primary: ProviderCapabilityKey = caps.embeddings
+      ? 'embeddings'
+      : caps.rerank
+        ? 'rerank'
+        : caps.vision
+          ? 'vision'
+          : caps.late_chunking
+            ? 'late_chunking'
+            : 'chat';
+    const allCaps = (Object.keys(CAPABILITY_LABELS) as ProviderCapabilityKey[])
+      .filter(cap => caps[cap])
+      .map(cap => CAPABILITY_LABELS[cap]);
+    return {
+      id: model.id,
+      label: model.name || model.id,
+      category: primary,
+      categoryLabel: CAPABILITY_LABELS[primary],
+      badge: CAPABILITY_LABELS[primary],
+      badgeTone:
+        primary === 'embeddings'
+          ? 'purple'
+          : primary === 'vision'
+            ? 'green'
+            : primary === 'rerank'
+              ? 'orange'
+              : 'default',
+      meta: [
+        allCaps.join(' · '),
+        model.context_length ? `${model.context_length.toLocaleString('it-IT')} ctx` : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      keywords: [model.id, ...allCaps],
+    };
+  });
+}
+
+/** Return the local-zero-cost suffix when cost_source === 'local'. */
+export function formatLocalCostSuffix(costSource?: string | null): string {
+  return costSource === 'local' ? ' (locale)' : '';
+}

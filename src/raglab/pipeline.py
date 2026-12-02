@@ -59,10 +59,13 @@ class Ledger:
                 "model",
                 "response_model",
                 "provider_id",
+                "provider_profile_id",
+                "provider_kind",
                 "upstream_provider",
                 "http_status",
                 "cost_currency",
                 "cost_source",
+                "cost_note",
                 "configuration",
                 "prompt_version",
             )
@@ -94,6 +97,15 @@ class Ledger:
         attempted = [c for c in self.calls if c["requests_attempted"]]
         known_costs = [c["cost"] for c in attempted if c["cost"] is not None]
         has_unknown_cost = any(c["cost"] is None for c in attempted)
+        sources = [c.get("cost_source") for c in attempted if c.get("cost_source")]
+        if attempted and sources and len(sources) == len(attempted) and all(s == "local" for s in sources):
+            cost_source, cost_note = "local", "Locale ($0.00)"
+        elif "openrouter_usage" in sources:
+            cost_source, cost_note = "openrouter_usage", None
+        elif sources:
+            cost_source, cost_note = sources[0], None
+        else:
+            cost_source, cost_note = None, None
         return {
             "max_api_calls": self.max_calls,
             "max_estimated_tokens": self.max_tokens,
@@ -102,6 +114,8 @@ class Ledger:
             "cost_reported_usd": sum(known_costs) if known_costs else (0.0 if not attempted else None),
             "cost_partial": bool(known_costs and has_unknown_cost),
             "has_unknown_cost": has_unknown_cost,
+            "cost_source": cost_source,
+            "cost_note": cost_note,
             "calls": self.calls,
         }
 
@@ -119,12 +133,17 @@ class TrackedEmbedder:
 
 
 def json_task(kind, config, system, payload, ledger, generator=None, max_output=768):
+    from raglab.providers import ProviderClientConfig, resolve_client_config
+
     if generator is None:
-        llm = LLMConfig.from_env()
-        updates = {"max_output_tokens": max_output}
-        if config.model:
-            updates["model"] = config.model
-        generator = OpenRouterGenerator(llm.model_copy(update=updates))
+        resolved = resolve_client_config(
+            getattr(ledger, "store", None),
+            role="generation",
+            provider_id=getattr(config, "provider_id", None),
+            model=getattr(config, "model", None),
+            max_output_tokens=max_output,
+        )
+        generator = OpenRouterGenerator(resolved)
     estimate = (
         len(system.encode("utf-8"))
         + len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
@@ -136,7 +155,7 @@ def json_task(kind, config, system, payload, ledger, generator=None, max_output=
         content, diagnostics = generator.complete_json(system, payload)
         actual_config = getattr(generator, "config", None)
         diagnostics = {**diagnostics, "prompt_version": f"{kind}-json-v1"}
-        if isinstance(actual_config, LLMConfig):
+        if isinstance(actual_config, (LLMConfig, ProviderClientConfig)):
             diagnostics.update(model=actual_config.model, configuration=actual_config.model_dump(mode="json"))
         return content, diagnostics
 

@@ -108,6 +108,7 @@ import { LiveTrace, type LiveEvent } from './LiveTrace';
 import { RewriteFields } from './MemoryFields';
 import type { Conversation } from './memoryTypes';
 import { NodePalette } from './NodePalette';
+import { ProviderOverrideField } from './ProviderOverrideField';
 import { RewriteResult } from './RewriteResult';
 import type { Example, Run, Status } from './types';
 import { userStorage } from './userStorage';
@@ -2302,6 +2303,15 @@ export function GraphStudio({
                         ['it', 'Italiano'],
                         ['auto', 'Come la domanda'],
                       ])}
+                      <ProviderOverrideField
+                        providerId={value('provider_id') as string | null | undefined}
+                        modelValue={value('model') as string | null | undefined}
+                        onProviderChange={v => changeParam('provider_id', v)}
+                        onModelChange={v => changeParam('model', v)}
+                        disabled={disabled}
+                        capability="chat"
+                        label="Profilo AI multi-query"
+                      />
                       {text('model', 'Modello multi-query', status.model)}
                       <small>
                         Campo vuoto: modello configurato nel backend. Le varianti sono fuse con la costante RRF
@@ -2318,6 +2328,15 @@ export function GraphStudio({
                         ['it', 'Italiano'],
                         ['auto', 'Come la domanda'],
                       ])}
+                      <ProviderOverrideField
+                        providerId={value('provider_id') as string | null | undefined}
+                        modelValue={value('model') as string | null | undefined}
+                        onProviderChange={v => changeParam('provider_id', v)}
+                        onModelChange={v => changeParam('model', v)}
+                        disabled={disabled}
+                        capability="chat"
+                        label="Profilo AI HyDE"
+                      />
                       {text('model', 'Modello HyDE', status.model)}
                       <small>
                         I testi ipotetici guidano solo la ricerca densa. Le fonti della risposta restano i
@@ -2384,6 +2403,15 @@ export function GraphStudio({
 
                   {kind === 'generate' && (
                     <>
+                      <ProviderOverrideField
+                        providerId={value('provider_id') as string | null | undefined}
+                        modelValue={value('model') as string | null | undefined}
+                        onProviderChange={v => changeParam('provider_id', v)}
+                        onModelChange={v => changeParam('model', v)}
+                        disabled={disabled}
+                        capability="chat"
+                        label="Profilo AI risposta"
+                      />
                       {text('model', 'Modello risposta', status.model)}
                       {numeric('max_output_tokens', 'Token massimi risposta', 128, 2048, 128)}
                       <small>

@@ -13,7 +13,6 @@ from raglab.generation import (
     ConfigurationError,
     GenerationError,
     Generator,
-    LLMConfig,
     OpenRouterGenerator,
 )
 from raglab.graphs import Graph, default_graphs
@@ -611,13 +610,17 @@ def query(
         else:
             actual_generator = generator
             if actual_generator is None:
-                llm_config = LLMConfig.from_env()
-                updates = {}
-                if configured.model:
-                    updates["model"] = configured.model
-                if "max_output_tokens" in params:
-                    updates["max_output_tokens"] = configured.max_output_tokens
-                llm_config = llm_config.model_copy(update=updates)
+                from raglab.providers import resolve_client_config
+
+                llm_config = resolve_client_config(
+                    store,
+                    role="generation",
+                    provider_id=configured.provider_id,
+                    model=configured.model,
+                    max_output_tokens=configured.max_output_tokens
+                    if "max_output_tokens" in params
+                    else None,
+                )
                 report["generator_config"] = llm_config.model_dump(mode="json")
                 actual_generator = OpenRouterGenerator(llm_config)
 

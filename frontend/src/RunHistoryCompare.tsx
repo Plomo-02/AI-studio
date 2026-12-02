@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { shortName } from './formatters';
+import { formatLocalCostSuffix } from './providerCapabilities';
 import {
   computeMetricDeltas,
   diffRunChunks,
@@ -39,7 +40,8 @@ const formatNumber = (n: number | null | undefined, digits = 0) =>
 const formatTime = (ms: number | null | undefined) =>
   ms == null ? '—' : ms < 1000 ? `${formatNumber(ms, 1)} ms` : `${formatNumber(ms / 1000, 2)} s`;
 
-const formatMoney = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed(6)}`);
+const formatMoney = (n: number | null | undefined, costSource?: string | null) =>
+  n == null ? '—' : `$${n.toFixed(6)}${formatLocalCostSuffix(costSource)}`;
 
 const formatPercent = (n: number | null | undefined) =>
   n == null ? '—' : `${formatNumber(n * 100, 1)}%`;
@@ -280,6 +282,7 @@ export function RunHistoryCompare({
           <span>
             {formatMoney(
               item.metrics?.query_cost_usd ?? item.pipeline?.cost_reported_usd ?? item.metrics?.cost_usd,
+              item.metrics?.cost_source ?? item.pipeline?.cost_source,
             )}
           </span>
         </div>
@@ -733,7 +736,7 @@ export function RunHistoryCompare({
                         Latenza: <strong>{formatTime(item.duration_ms)}</strong>
                       </span>
                       <span>
-                        Costo: <strong>{formatMoney(item.cost_reported_usd)}</strong>
+                        Costo: <strong>{formatMoney(item.cost_reported_usd, item.cost_source)}</strong>
                         {item.cost_partial && (
                           <span className="tag orange workspace-history-partial">parziale</span>
                         )}

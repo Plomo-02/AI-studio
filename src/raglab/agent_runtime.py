@@ -222,7 +222,16 @@ def run_agent(
             embedder=embedder,
         )
     if inputs.get("model"):
-        params = {**params, "model": inputs["model"]["model"]}
+        model_ref = inputs["model"]
+        params = {
+            **params,
+            "model": model_ref["model"],
+            **(
+                {"provider_id": model_ref["provider_id"]}
+                if not params.get("provider_id") and model_ref.get("provider_id")
+                else {}
+            ),
+        }
     config = AgentConfig.model_validate(params)
     retrieval_config = _agent_retrieval_config(config)
     query = inputs["query"]
@@ -471,7 +480,18 @@ def run_loop(
 ):
     config = LoopConfig.model_validate(params)
     if inputs.get("model"):
-        config = LoopConfig.model_validate({**params, "model": inputs["model"]["model"]})
+        model_ref = inputs["model"]
+        config = LoopConfig.model_validate(
+            {
+                **params,
+                "model": model_ref["model"],
+                **(
+                    {"provider_id": model_ref["provider_id"]}
+                    if not params.get("provider_id") and model_ref.get("provider_id")
+                    else {}
+                ),
+            }
+        )
     worker = {k: v for k, v in config.model_dump().items() if k in AgentConfig.model_fields}
     iterations, tool_calls = [], []
     if audit is not None:
@@ -512,7 +532,10 @@ def run_loop(
             raise
         finally:
             tool_calls.extend(worker_audit.get("tool_calls", []))
-        reviewer = AgentConfig(model=config.reviewer_model or config.model)
+        reviewer = AgentConfig(
+            model=config.reviewer_model or config.model,
+            provider_id=config.reviewer_provider_id or config.provider_id,
+        )
         raw, _ = json_task(
             "loop_review",
             reviewer,
@@ -598,7 +621,14 @@ def run_router(inputs, params, ledger, generator=None, *, store=None, complexity
         )
         route = result["diagnostics"]["route"]
         selected = config.easy_model if route == "a" else config.hard_model
-        result.update(query=inputs["query"], model={"model": selected, "route": route})
+        result.update(
+            query=inputs["query"],
+            model={
+                "model": selected,
+                "route": route,
+                **({"provider_id": config.provider_id} if config.provider_id else {}),
+            },
+        )
         result["diagnostics"].update(selected_model=selected, difficulty="easy" if route == "a" else "hard")
         return result
     config = RouterConfig.model_validate(params)

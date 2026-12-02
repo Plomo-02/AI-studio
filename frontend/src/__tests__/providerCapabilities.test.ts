@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildDialectPayload,
+  filterModelsByCapability,
+  filterProfilesByCapability,
+  formatLocalCostSuffix,
+  providerToPickerItems,
+  resolveEffectiveProvider,
+  type AIProviderProfile,
+  type DiscoveredModel,
+} from '../providerCapabilities';
+
+const OPENROUTER: AIProviderProfile = {
+  id: 'openrouter',
+  name: 'OpenRouter',
+  kind: 'openrouter',
+  base_url: 'https://openrouter.ai/api/v1',
+  has_api_key: true,
+  custom_headers: {},
+  has_custom_headers: false,
+  timeout_seconds: 60,
+  chat_path: '/chat/completions',
+  embeddings_path: '/embeddings',
+  rerank_path: '/rerank',
+  default_temperature: 0,
+  default_max_tokens: 768,
+  capabilities: {
+    chat: true,
+    embeddings: true,
+    vision: true,
+    rerank: true,
+    late_chunking: false,
+  },
+  models_cache: [],
+  builtin: true,
+};
+
+const OLLAMA: AIProviderProfile = {
+  id: 'ollama-local',
+  name: 'Ollama Locale',
+  kind: 'ollama',
+  base_url: 'http://127.0.0.1:11434/v1',
+  has_api_key: false,
+  custom_headers: {},
+  has_custom_headers: false,
+  timeout_seconds: 60,
+  chat_path: '/chat/completions',
+  embeddings_path: '/embeddings',
+  rerank_path: '/rerank',
+  default_temperature: 0,
+  default_max_tokens: 1024,
+  capabilities: {
+    chat: true,
+    embeddings: true,
+    vision: true,
+    rerank: false,
+    late_chunking: false,
+  },
+  models_cache: [
+    {
+      id: 'llama3.2',
+      name: 'llama3.2',
+      capabilities: { chat: true, embeddings: false, vision: false, rerank: false, late_chunking: false },
+    },
+    {
+      id: 'llava:13b',
+      name: 'llava:13b',
+      capabilities: { chat: true, embeddings: false, vision: true, rerank: false, late_chunking: false },
+    },
+    {
+      id: 'nomic-embed-text',
+      name: 'nomic-embed-text',
+      capabilities: { chat: false, embeddings: true, vision: false, rerank: false, late_chunking: false },
+    },
+  ],
+};
+
+describe('providerCapabilities', () => {
+  it('resolves effective provider in precedence: node override -> role default -> openrouter', () => {
+    const profiles = [OPENROUTER, OLLAMA];
+    expect(resolveEffectiveProvider('ollama-local', 'openrouter', profiles)?.id).toBe('ollama-local');
+    expect(resolveEffectiveProvider(null, 'ollama-local', profiles)?.id).toBe('ollama-local');
+    expect(resolveEffectiveProvider(null, null, profiles)?.id).toBe('openrouter');
+  });
+
+  it('filters profiles and discovered models by capability', () => {
+    const profiles = [OPENROUTER, OLLAMA];
+    expect(filterProfilesByCapability(profiles, 'rerank').map(p => p.id)).toEqual(['openrouter']);
+    expect(filterProfilesByCapability(profiles, 'vision').map(p => p.id)).toEqual([
+      'openrouter',
+      'ollama-local',
+    ]);
+
+    const models: DiscoveredModel[] = OLLAMA.models_cache;
+    expect(filterModelsByCapability(models, 'vision').map(m => m.id)).toEqual(['llava:13b']);
+    expect(filterModelsByCapability(models, 'embeddings').map(m => m.id)).toEqual(['nomic-embed-text']);
+  });
+
+  it('builds dialect payloads stripping OpenRouter-only extensions for local providers', () => {
+    const raw = {
+      model: 'llama3.2',
+      messages: [{ role: 'user', content: 'ciao' }],
+      provider: { allow_fallbacks: false },
+      reasoning: { enabled: false },
+      plugins: [{ id: 'file-parser' }],
+      allow_fallbacks: false,
+    };
+
+    const forOpenRouter = buildDialectPayload('openrouter', raw);
+    expect(forOpenRouter).toHaveProperty('provider');
+    expect(forOpenRouter).toHaveProperty('reasoning');
+    expect(forOpenRouter).toHaveProperty('plugins');
+
+    for (const kind of ['ollama', 'openai_compatible'] as const) {
+      const cleaned = buildDialectPayload(kind, raw);
+      expect(cleaned.model).toBe('llama3.2');
+      expect(cleaned).not.toHaveProperty('provider');
+      expect(cleaned).not.toHaveProperty('reasoning');
+      expect(cleaned).not.toHaveProperty('plugins');
+      expect(cleaned).not.toHaveProperty('allow_fallbacks');
+    }
+  });
+
+  it('formats picker items with capability metadata and local zero-cost label', () => {
+    const items = providerToPickerItems([OPENROUTER, OLLAMA], 'rerank');
+    expect(items).toHaveLength(2);
+    expect(items[1].disabled).toBe(true);
+    expect(formatLocalCostSuffix('local')).toBe(' (locale)');
+    expect(formatLocalCostSuffix('openrouter_usage')).toBe('');
+  });
+});

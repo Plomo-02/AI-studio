@@ -130,6 +130,8 @@ def run_metrics(report: dict, index: IndexSnapshot, question: Question | None = 
         "query_cost_usd": total_cost,
         "cost_partial": cost_partial,
         "has_unknown_cost": has_unknown_cost,
+        "cost_source": (ledger or {}).get("cost_source") or report.get("cost_source"),
+        "cost_note": (ledger or {}).get("cost_note") or report.get("cost_note"),
         "retrieval_enhancement_cost_usd": extra_cost,
         "api_requests_attempted": (ledger or {}).get("requests_attempted"),
         "api_total_tokens": sum(api_token_counts)

@@ -6,7 +6,8 @@ from pydantic import Field
 
 from raglab.models import Contract
 
-ModelName = Annotated[str, Field(pattern=r"^[^\s/]+/[^\s]+$", max_length=150)]
+ModelName = Annotated[str, Field(min_length=1, max_length=150, pattern=r"^\S+$")]
+ProviderId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 
 
 class ContextConfig(Contract):
@@ -21,12 +22,14 @@ class MultiQueryConfig(Contract):
     include_original: bool = True
     language: Literal["auto", "en", "it"] = "en"
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
 
 
 class HyDEConfig(Contract):
     max_words: int = Field(default=120, ge=40, le=250)
     language: Literal["auto", "en", "it"] = "en"
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
 
 
 class MMRConfig(Contract):
@@ -37,12 +40,14 @@ class MMRConfig(Contract):
 class RerankConfig(Contract):
     top_k: int = Field(default=5, ge=1, le=20)
     model: ModelName = "qwen/qwen3-reranker-8b"
+    provider_id: ProviderId | None = None
     max_documents: int = Field(default=50, ge=1, le=100)
     max_input_bytes: int = Field(default=60000, ge=1000, le=200000)
 
 
 class GenerateConfig(Contract):
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
     max_output_tokens: int = Field(default=768, ge=128, le=2048)
 
 
@@ -66,6 +71,7 @@ class MemoryConfig(Contract):
     embedding_text_chars: int = Field(default=1000, ge=100, le=3000)
     max_embedding_calls: int = Field(default=8, ge=1, le=50)
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
     summary_trigger_turns: int = Field(default=6, ge=1, le=50)
     summary_batch_turns: int = Field(default=12, ge=1, le=50)
     summary_output_tokens: int = Field(default=512, ge=128, le=1536)
@@ -76,6 +82,7 @@ class MemoryConfig(Contract):
 
 class RewriteConfig(Contract):
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
     mode: Literal["contextual", "always"] = "contextual"
     language: Literal["auto", "en", "it"] = "auto"
     max_words: int = Field(default=120, ge=20, le=300)
