@@ -17,7 +17,7 @@ from raglab.agent_tools import connection
 from raglab.embeddings import EmbeddingConfig, read_vectors
 from raglab.endpoint_tools import endpoint
 from raglab.engine import execute_graph
-from raglab.generation import ConfigurationError, GenerationError, LLMConfig, OpenRouterGenerator
+from raglab.generation import ConfigurationError, GenerationError, OpenRouterGenerator
 from raglab.models import Answer, IndexSnapshot, RetrievalConfig, digest
 from raglab.pipeline import (
     Ledger,
@@ -216,6 +216,15 @@ def execution_plan(
     for node in check_nodes:
         if node.id in error_nodes:
             continue
+        node_provider_id = (node.parameters or {}).get("provider_id")
+        if isinstance(node_provider_id, str) and node_provider_id:
+            from raglab.providers import get_provider
+
+            try:
+                get_provider(store, node_provider_id)
+            except ValueError as error:
+                ready = False
+                warnings.append(f"{node.id}: {error}")
         selected = input_index(graph, node, references, base)
         if selected is not None and base is not None and selected.tokenizer_hash != base.tokenizer_hash:
             errors.append(
@@ -840,8 +849,17 @@ def query(
         }
 
     def generate_node(inputs, params):
+        model_input = inputs.get("model") or {}
         configured = GenerateConfig.model_validate(
-            {**params, **({"model": inputs["model"]["model"]} if inputs.get("model") else {})}
+            {
+                **params,
+                **({"model": model_input["model"]} if model_input.get("model") else {}),
+                **(
+                    {"provider_id": model_input["provider_id"]}
+                    if not params.get("provider_id") and model_input.get("provider_id")
+                    else {}
+                ),
+            }
         )
         ctx = inputs["context"]
         node_views[ledger.node_id] = (ctx, ctx.get("evidence", []), ctx.get("evidence_meta", {}))
@@ -852,14 +870,22 @@ def query(
                 text="Non ho trovato evidenze sufficienti nei documenti selezionati.", abstained=True
             )
         else:
-            actual = generator or OpenRouterGenerator(
-                LLMConfig.from_env().model_copy(
-                    update={
-                        **({"model": configured.model} if configured.model else {}),
-                        "max_output_tokens": configured.max_output_tokens,
-                    }
+            if generator is not None:
+                actual = generator
+            else:
+                from raglab.providers import resolve_client_config
+
+                resolved = resolve_client_config(
+                    store,
+                    role="generation",
+                    provider_id=configured.provider_id,
+                    model=configured.model,
+                    max_output_tokens=configured.max_output_tokens
+                    if "max_output_tokens" in params
+                    else None,
                 )
-            )
+                report["generator_config"] = resolved.model_dump(mode="json")
+                actual = OpenRouterGenerator(resolved)
             result, _ = ledger.call(
                 "generation",
                 len(ctx["text"].encode()) + configured.max_output_tokens + 1500,

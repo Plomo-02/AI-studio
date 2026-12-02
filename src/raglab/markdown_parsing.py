@@ -178,11 +178,17 @@ def parse_markdown(
         )
     }
     policy["tables_enabled"] = config.markdown_tables
+    from raglab.providers import resolve_provider_profile
+
+    vision_profile = resolve_provider_profile(
+        store, role="vision", provider_id=getattr(config, "provider_id", None)
+    )
     identity = {
         "source": original.id,
         "version": VERSION,
         "policy": policy,
         "attachments": attachments,
+        "provider_id": vision_profile.id,
         "model": config.model or option("vision_model", "google/gemini-2.5-flash-lite"),
         "providers": option("RAG_LLM_PROVIDERS", ""),
     }

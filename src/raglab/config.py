@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
@@ -52,6 +53,7 @@ class PlatformConfig:
     public_base_url: str | None = None
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     cookie_secure: bool = False
+    allow_private_provider_hosts: bool = False
 
     def __post_init__(self) -> None:
         if self.cookie_samesite not in {"lax", "strict", "none"}:
@@ -101,6 +103,7 @@ class PlatformConfig:
             if explicit_secure is not None
             else bool(public_base_url and public_base_url.startswith("https://"))
         )
+        allow_private_provider_hosts = bool(_parse_bool(os.getenv("RAG_ALLOW_PRIVATE_PROVIDER_HOSTS")))
 
         return cls(
             allowed_hosts=allowed_hosts,
@@ -108,6 +111,7 @@ class PlatformConfig:
             public_base_url=public_base_url,
             cookie_samesite=cookie_samesite,
             cookie_secure=cookie_secure,
+            allow_private_provider_hosts=allow_private_provider_hosts,
         )
 
     def is_origin_allowed(self, origin: str | None) -> bool:
@@ -123,3 +127,11 @@ class PlatformConfig:
             return True
         hostname = (urlsplit(normalized).hostname or "").lower()
         return "*" in self.allowed_hosts or hostname in {host.lower() for host in self.allowed_hosts}
+
+
+platform_config_var: ContextVar[PlatformConfig | None] = ContextVar("raglab_platform_config", default=None)
+
+
+def effective_platform_config() -> PlatformConfig:
+    """Return the active request/app PlatformConfig, falling back to environment settings."""
+    return platform_config_var.get() or PlatformConfig.from_env()

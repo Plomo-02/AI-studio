@@ -38,6 +38,7 @@ import './experiments.css';
 import { AccountGate, type Account } from './AccountGate';
 import { api } from './api';
 import { shortName } from './formatters';
+import { formatLocalCostSuffix } from './providerCapabilities';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConversationTopbar } from './ConversationTopbar';
 import { FlowIcon, stateLabels } from './GraphFlow';
@@ -1270,11 +1271,18 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                     <Metric
                       icon={<Activity size={16} />}
                       label="Costo query"
-                      value={money(m?.query_cost_usd ?? m?.cost_usd)}
+                      value={
+                        money(m?.query_cost_usd ?? m?.cost_usd) +
+                        ((m?.query_cost_usd ?? m?.cost_usd) != null
+                          ? formatLocalCostSuffix(m?.cost_source)
+                          : '')
+                      }
                       note={
-                        (m?.query_cost_usd ?? m?.cost_usd) != null
-                          ? 'USD · riportato da OpenRouter'
-                          : 'Generazione + embedding domanda'
+                        m?.cost_source === 'local'
+                          ? 'Locale ($0.00)'
+                          : (m?.query_cost_usd ?? m?.cost_usd) != null
+                            ? 'USD · riportato da OpenRouter'
+                            : 'Generazione + embedding domanda'
                       }
                     />
                   </div>

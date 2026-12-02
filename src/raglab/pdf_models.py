@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import Field
 
 from raglab.models import Contract
-from raglab.pipeline_models import ModelName
+from raglab.pipeline_models import ModelName, ProviderId
 
 
 class ParseConfig(Contract):
@@ -32,6 +32,7 @@ class ParseConfig(Contract):
     ocr: Literal["off", "auto", "all"] = "auto"
     min_text_chars: int = Field(default=32, ge=0, le=500)
     model: ModelName | None = None
+    provider_id: ProviderId | None = None
     output_adapter: Literal["json", "markdown", "text", "auto"] = "json"
     pdf_engine: Literal["native", "cloudflare-ai", "mistral-ocr"] = "native"
     max_output_tokens: int = Field(default=4096, ge=256, le=16384)

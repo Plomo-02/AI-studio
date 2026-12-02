@@ -3,6 +3,8 @@ import { Bot, Check, Cpu, LogOut, Plus, RefreshCw, Save, Trash2, UserCheck, Wren
 import { api } from './api';
 import type { Account } from './AccountGate';
 import { MCPConnections } from './MCPConnections';
+import { invalidateProviderCache } from './ProviderOverrideField';
+import { ProviderProfilesPanel } from './ProviderProfilesPanel';
 import { SearchablePicker, type PickerItem } from './SearchablePicker';
 
 type Config = Record<string, unknown>;
@@ -277,6 +279,14 @@ export function SetupPanel({
       </div>
 
       {activeTab === 'providers' && (
+      <>
+      <ProviderProfilesPanel
+        disabled={disabled}
+        onChanged={async () => {
+          invalidateProviderCache();
+          await onChanged();
+        }}
+      />
       <form className="panel setup-card" onSubmit={save}>
         <div className="setup-heading">
           <div>
@@ -577,6 +587,7 @@ export function SetupPanel({
           </datalist>
         </fieldset>
       </form>
+      </>
       )}
 
       {activeTab === 'tools' && (

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from raglab.config import PlatformConfig
+from raglab.config import PlatformConfig, platform_config_var
 from raglab.embeddings import EmbeddingConfig, OpenRouterEmbedder, indexing_plan, prepare_vectors
 from raglab.evaluation import load_questions
 from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError, LLMConfig
@@ -124,6 +124,9 @@ def create_app(
     from raglab.decisions import install as install_decisions
 
     install_decisions(app, store)
+    from raglab.providers import install as install_providers
+
+    install_providers(app, store)
     # Keep app.state.active exclusively isolated for advisor/api.py.
     active = threading.Lock()
     locks = ResourceLockRegistry()
@@ -139,12 +142,16 @@ def create_app(
 
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
+        active_config = getattr(request.app.state, "config", platform_config)
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
-            active_config = getattr(request.app.state, "config", platform_config)
             origin = request.headers.get("origin")
             if not active_config.is_origin_allowed(origin):
                 return JSONResponse({"detail": "Origine non consentita"}, status_code=403)
-        response = await call_next(request)
+        token = platform_config_var.set(active_config)
+        try:
+            response = await call_next(request)
+        finally:
+            platform_config_var.reset(token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Cache-Control"] = "no-store"
@@ -226,12 +233,28 @@ def create_app(
 
     @app.get("/api/status")
     def status():
-        configured, error, model, reasoning = False, None, DEFAULT_MODEL, None
+        configured, error, model, reasoning, gateway = False, None, DEFAULT_MODEL, None, "OpenRouter"
         try:
             config = LLMConfig.from_env()
             configured, model, reasoning = True, config.model, config.reasoning_enabled
         except ConfigurationError as problem:
             error = str(problem)
+            from raglab.providers import load_roles, resolve_client_config, resolve_provider_profile
+
+            try:
+                active_profile = resolve_provider_profile(store, role="generation")
+                if active_profile.kind != "openrouter":
+                    roles = load_roles(store)
+                    try:
+                        resolved_cfg = resolve_client_config(store, role="generation")
+                        model = resolved_cfg.model
+                    except ConfigurationError:
+                        model = roles.generation_model or DEFAULT_MODEL
+                    gateway = active_profile.name
+                    configured = True
+                    error = None
+            except ValueError:
+                pass
         try:
             index = store.load_index()
             info = {
@@ -262,7 +285,7 @@ def create_app(
             except ValueError as problem:
                 semantic = {"ready": False, "error": str(problem)}
         return {
-            "gateway": "OpenRouter",
+            "gateway": gateway,
             "model": model,
             "llm_configured": configured,
             "configuration_error": error,
