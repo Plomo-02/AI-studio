@@ -1,7 +1,15 @@
 from __future__ import annotations
 
 from raglab.agent_models import OPTIONAL_INPUTS, is_composable
-from raglab.graphs import QUERY, Edge, Graph, Node, default_graphs, node_parameter_model
+from raglab.graphs import (
+    QUERY,
+    Edge,
+    Graph,
+    Node,
+    default_graphs,
+    node_parameter_model,
+    validate_provider_capabilities,
+)
 from raglab.knowledge.agent import GraphAgentConfig, capabilities
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.knowledge.retrieval import knowledge_requirements, validate_knowledge_query
@@ -39,7 +47,11 @@ DESCRIPTIONS = {
         "BM25, embedding densi o fusione ibrida, con filtri e selezione dei candidati.",
         "retrieval",
     ),
-    "rerank": ("Reranking", "Riordina i candidati con un modello dedicato tramite OpenRouter.", "rerank"),
+    "rerank": (
+        "Reranking",
+        "Riordina i candidati con endpoint /rerank, LLM-as-a-Reranker o cross-encoder opzionale.",
+        "rerank",
+    ),
     "mmr": ("MMR", "Bilancia rilevanza e diversità usando i vettori salvati dei candidati.", "local"),
     "context": ("Contesto", "Deduplica, espande parent/window e applica il budget del prompt.", "local"),
     "generate": (
@@ -512,6 +524,8 @@ def execution_plan(
             warnings.append(
                 "Per diversificare dopo il reranking, conviene dare a MMR più candidati del suo top-k"
             )
+    cap_warnings, provider_ready = validate_provider_capabilities(graph, store, active_ids=set(order))
+    warnings.extend(cap_warnings)
     valid = len(errors) == 0
     return {
         "valid": valid,
@@ -527,6 +541,7 @@ def execution_plan(
         "can_run": (
             valid
             and index is not None
+            and provider_ready
             and dense_ready
             and knowledge_ready
             and knowledge_vectors_ready

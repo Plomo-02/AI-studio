@@ -333,6 +333,8 @@ button:hover:not(:disabled) { color: var(--studio-violet); }
 .advanced-drawer { margin-top: 14px; border: 1px solid var(--studio-line); border-radius: 10px; background: #fcfdff; padding: 10px 14px; }
 .advanced-drawer > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--studio-ink); list-style: none; display: flex; align-items: center; justify-content: space-between; }
 .advanced-drawer[open] > summary { margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--studio-line); }
+.advanced-drawer-body { display: grid; gap: 12px; }
+.advanced-drawer-body > label { display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: var(--studio-ink); line-height: 1.5; }
 
 .setup-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px; border: 1px solid var(--studio-line); border-radius: 12px; background: #fff; margin-bottom: 16px; }
 .setup-tab { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--studio-muted); background: transparent; }

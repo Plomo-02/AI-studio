@@ -511,6 +511,14 @@ def execution_plan(
                 except ValueError as error:
                     dense_ready = False
                     warnings.append(f"{node.id}: {error}")
+    from raglab.graphs import validate_provider_capabilities
+
+    cap_warnings, cap_ready = validate_provider_capabilities(
+        graph, store, active_ids={n.id for n in check_nodes}
+    )
+    warnings.extend(cap_warnings)
+    if not cap_ready:
+        ready = False
     if errors and not allow_invalid:
         raise ValueError(errors[0]["message"])
 
@@ -599,11 +607,13 @@ def query(
     snapshot = combined_index(references, base, store)
     run_id, trace, retrieved, context, retrieval = store.start_run(), [], [], {}, {"nodes": {}}
     ledger = Ledger(store, run_id, max_api_calls, max_estimated_tokens)
+    from raglab.embeddings import OpenRouterEmbedder, resolve_embedding_config
+
     plan = execution_plan(
         graph,
         base,
         store,
-        embedder.config if embedder else EmbeddingConfig.from_env(),
+        embedder.config if embedder else resolve_embedding_config(store),
         generate=generate,
         max_api_calls=max_api_calls,
         conversation_id=conversation_id,
@@ -957,13 +967,13 @@ def query(
         hits = inputs["evidence"]
         if hits:
             question_text = inputs["query"].effective
-            estimate = rerank_estimate(question_text, hits)
+            estimate = rerank_estimate(question_text, hits, text_field=configured.text_field)
             if len(hits) > configured.max_documents or estimate > configured.max_input_bytes:
                 raise ConfigurationError("Reranking oltre il limite di documenti o byte del nodo")
             hits, _ = ledger.call(
                 "rerank",
                 estimate,
-                lambda: (reranker or OpenRouterReranker()).rank(question_text, hits, configured),
+                lambda: (reranker or OpenRouterReranker(store=store)).rank(question_text, hits, configured),
             )
         retrieval["score_type"] = "rerank"
         report["quality_k"] = configured.top_k
@@ -1066,7 +1076,7 @@ def query(
         if not plan["can_run"]:
             raise ConfigurationError("; ".join(plan["warnings"]))
         actual_embedder = (
-            tracked_embedder(embedder, ledger)
+            tracked_embedder(embedder or OpenRouterEmbedder(store=store), ledger)
             if plan["requires_embedder"]
             or any(n.type == "graph_agent" and n.id in plan["order"] for n in graph.nodes)
             else None
