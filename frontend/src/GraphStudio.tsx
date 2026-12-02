@@ -57,7 +57,7 @@ import {
 } from 'lucide-react';
 import './graph-studio.css';
 import { ApiError, api } from './api';
-import { AgentFields, ToolFields, agentKinds } from './AgentFields';
+import { AgentFields, ToolFields, agentKinds, type AgentResourceCatalogs } from './AgentFields';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConnectionFields } from './ConnectionFields';
 import { RerankFields, RouterFields } from './DecisionFields';
@@ -110,6 +110,7 @@ import type { Conversation } from './memoryTypes';
 import { NodePalette } from './NodePalette';
 import { ProviderOverrideField } from './ProviderOverrideField';
 import { RewriteResult } from './RewriteResult';
+import { collectConnectedToolNodes, summarizeAgentBadges } from './toolHelpers';
 import type { Example, Run, Status } from './types';
 import { userStorage } from './userStorage';
 
@@ -214,6 +215,13 @@ export function GraphStudio({
   const [plan, setPlan] = useState<GraphPlan | null>(null);
   const [planBody, setPlanBody] = useState('');
   const [toolRevision, setToolRevision] = useState(0);
+  const [resourceCatalogs, setResourceCatalogs] = useState<AgentResourceCatalogs>({
+    skills: [],
+    endpoints: [],
+    pythonTools: [],
+    mcpConnections: [],
+    loading: true,
+  });
   const [validationError, setValidationError] = useState<unknown>(null);
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const [highlightedErrorNodeId, setHighlightedErrorNodeId] = useState<string | null>(null);
@@ -372,6 +380,35 @@ export function GraphStudio({
     setNodeIdDraft(selected?.id ?? '');
     setRenameError('');
   }, [selected?.id]);
+
+  const refreshResourceCatalogs = useCallback(async () => {
+    try {
+      const [skills, endpoints, pythonTools, mcpConnections] = await Promise.all([
+        api<AgentResourceCatalogs['skills']>('/api/skills'),
+        api<AgentResourceCatalogs['endpoints']>('/api/tools/endpoints'),
+        api<AgentResourceCatalogs['pythonTools']>('/api/tools/python'),
+        api<AgentResourceCatalogs['mcpConnections']>('/api/mcp/connections'),
+      ]);
+      setResourceCatalogs({
+        skills,
+        endpoints,
+        pythonTools,
+        mcpConnections,
+        loading: false,
+      });
+    } catch (err) {
+      setResourceCatalogs(prev => ({
+        ...prev,
+        loading: false,
+        error: err instanceof Error ? err.message : 'Errore caricamento risorse agente',
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    void refreshResourceCatalogs();
+  }, [active, toolRevision, refreshResourceCatalogs]);
 
   const activePlan = planBody === validationKey ? plan : null;
   const validationErrors = useMemo(
@@ -576,6 +613,13 @@ export function GraphStudio({
         const pinned = !!n.data.parameters.index_id;
         const targetIndexId = String(n.data.parameters.index_id ?? index?.id ?? '');
         const baseSummary = n.data.kind === 'index_ref' && targetIndexId ? indexSummaryMap.get(targetIndexId) : undefined;
+        const isAgentNode = agentKinds.includes(n.data.kind);
+        const configBadges = isAgentNode
+          ? summarizeAgentBadges(
+              { ...n.data.definition.defaults, ...n.data.parameters },
+              collectConnectedToolNodes(graph, n.id),
+            )
+          : undefined;
         return {
           ...n,
           selected: n.id === selectedId,
@@ -595,12 +639,14 @@ export function GraphStudio({
             disabled,
             connectingPort,
             indexSummary: baseSummary ? { ...baseSummary, pinned } : undefined,
+            configBadges,
             onSettings: openSettings,
           },
         };
       }),
     [
       nodes,
+      graph,
       projectedNodeStates,
       errorNodeIds,
       highlightedErrorNodeId,
@@ -2134,6 +2180,15 @@ export function GraphStudio({
                       onChange={(k, v) => changeParam(k, v)}
                       disabled={disabled}
                       model={status.model}
+                      catalogs={resourceCatalogs}
+                      connectedExternalTools={collectConnectedToolNodes(graph, selected.id)}
+                      onRefreshCatalogs={() => {
+                        void refreshResourceCatalogs();
+                      }}
+                      onRegistryChange={() => {
+                        setPlanBody('');
+                        setToolRevision(v => v + 1);
+                      }}
                     />
                   )}
 
