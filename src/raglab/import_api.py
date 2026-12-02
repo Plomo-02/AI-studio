@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from raglab import office_web_parsing
 from raglab.chunking import chunk_document
 from raglab.chunking_service import make_snapshot
+from raglab.contextual_chunking import contextualize_chunks
 from raglab.document_parsing import parse_document, parsing_plan
 from raglab.embeddings import OpenRouterEmbedder
 from raglab.generation import GenerationError
@@ -58,7 +59,7 @@ class ImportUrlRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
 
 
-def install(app, store, locks, counter, parser=None, *, jobs=None):
+def install(app, store, locks, counter, parser=None, *, jobs=None, generator=None):
     jobs = jobs or JobManager(store)
     directory = store.root / "imports"
 
@@ -402,6 +403,21 @@ def install(app, store, locks, counter, parser=None, *, jobs=None):
                         )
                     )
                     ctx.update_progress(phase="chunking", processed=idx, total=len(documents))
+                ctx.check_cancelled()
+                if body.chunking.contextual_mode != "none":
+                    chunks = contextualize_chunks(
+                        documents,
+                        chunks,
+                        body.chunking,
+                        store,
+                        audit=audit,
+                        budget=budget,
+                        generator=generator,
+                        check_cancelled=ctx.check_cancelled,
+                        on_progress=lambda done, total: ctx.update_progress(
+                            phase="contextual_chunking", processed=done, total=total
+                        ),
+                    )
                 ctx.check_cancelled()
                 graph = default_graphs(body.chunking, RetrievalConfig())[0]
                 index = make_snapshot(

@@ -523,6 +523,7 @@ def create_app(
                     document_name=body.document_name,
                     preview=preview,
                     budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
+                    generator=task_generator or generator,
                 )
                 if preview:
                     return preview_payload(result, audit, actual_counter)
@@ -569,6 +570,10 @@ def create_app(
                     preview=False,
                     budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
                     cancel_check=ctx.check_cancelled,
+                    generator=task_generator or generator,
+                    on_progress=lambda done, total: ctx.update_progress(
+                        phase="contextual_chunking", completed=done, total=total
+                    ),
                 )
                 if body.activate:
                     store.activate_index(result.id)
@@ -869,7 +874,14 @@ def create_app(
     install_memory(app, store, locks, current_index)
     from raglab.import_api import install as install_imports
 
-    install_imports(app, store, locks, lambda: counter or load_counter(tokenizer_dir), jobs=jobs)
+    install_imports(
+        app,
+        store,
+        locks,
+        lambda: counter or load_counter(tokenizer_dir),
+        jobs=jobs,
+        generator=task_generator or generator,
+    )
     from raglab.advisor.api import install as install_advisor
 
     install_advisor(

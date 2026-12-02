@@ -68,6 +68,12 @@ class Chunk(Contract):
     context_source: SourceRange | None = None
     parent_id: str | None = None
     context_kind: Literal["parent", "sentence_window"] | None = None
+    retrieval_text: str | None = None
+
+    @property
+    def effective_retrieval_text(self) -> str:
+        """Return contextualized text for indexing/retrieval, falling back to canonical text."""
+        return self.retrieval_text or self.text
 
     @model_validator(mode="after")
     def context_contains_child(self) -> Chunk:
@@ -93,15 +99,39 @@ class ChunkConfig(Contract):
         "parent_child",
         "sentence_window",
     ] = "tokens"
-    max_tokens: Annotated[int, Field(ge=8, le=480)] = 384
+    max_tokens: Annotated[int, Field(ge=8, le=8192)] = 384
     overlap: Annotated[int, Field(ge=0)] = 48
     tokenizer_revision: str = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
     character_size: Annotated[int, Field(ge=32, le=16000)] = 1200
-    parent_tokens: Annotated[int, Field(ge=64, le=4096)] = 1536
+    parent_tokens: Annotated[int, Field(ge=64, le=16384)] = 1536
     window_sentences: Annotated[int, Field(ge=0, le=5)] = 1
     semantic_threshold: Annotated[float, Field(ge=0, le=2)] = 0.25
-    semantic_min_tokens: Annotated[int, Field(ge=8, le=480)] = 64
+    semantic_min_tokens: Annotated[int, Field(ge=8, le=8192)] = 64
     semantic_buffer: Annotated[int, Field(ge=0, le=2)] = 0
+    contextual_mode: Literal["none", "structural", "llm"] = "none"
+    contextual_template: str | None = Field(default=None, max_length=500)
+    contextual_prompt: str | None = Field(default=None, max_length=2000)
+    contextual_provider_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    contextual_model: str | None = Field(default=None, max_length=150)
+    contextual_max_calls: int = Field(default=50, ge=1, le=5000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_contextual_strings(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        normalized = dict(value)
+        for key in (
+            "contextual_template",
+            "contextual_prompt",
+            "contextual_provider_id",
+            "contextual_model",
+        ):
+            raw = normalized.get(key)
+            if isinstance(raw, str):
+                stripped = raw.strip()
+                normalized[key] = stripped or None
+        return normalized
 
     @model_validator(mode="after")
     def overlap_fits(self) -> ChunkConfig:
@@ -116,18 +146,26 @@ class ChunkConfig(Contract):
     def effective_parameters(self) -> dict:
         """La baseline token mantiene gli hash originali; i parametri inattivi non contano."""
         result = {key: getattr(self, key) for key in ("max_tokens", "overlap", "tokenizer_revision")}
-        if self.strategy == "tokens":
-            return result
-        result["strategy"] = self.strategy
-        fields = {
-            "characters": ["character_size"],
-            "parent_child": ["parent_tokens"],
-            "sentence_window": ["parent_tokens", "window_sentences"],
-            "semantic": ["semantic_threshold", "semantic_min_tokens", "semantic_buffer"],
-        }
-        result.update({key: getattr(self, key) for key in fields.get(self.strategy, [])})
-        if self.strategy in {"semantic", "sentence_window"}:
-            result["overlap"] = 0
+        if self.strategy != "tokens":
+            result["strategy"] = self.strategy
+            fields = {
+                "characters": ["character_size"],
+                "parent_child": ["parent_tokens"],
+                "sentence_window": ["parent_tokens", "window_sentences"],
+                "semantic": ["semantic_threshold", "semantic_min_tokens", "semantic_buffer"],
+            }
+            result.update({key: getattr(self, key) for key in fields.get(self.strategy, [])})
+            if self.strategy in {"semantic", "sentence_window"}:
+                result["overlap"] = 0
+        if self.contextual_mode != "none":
+            result["contextual_mode"] = self.contextual_mode
+            if self.contextual_mode == "structural" and self.contextual_template:
+                result["contextual_template"] = self.contextual_template
+            elif self.contextual_mode == "llm":
+                for key in ("contextual_prompt", "contextual_provider_id", "contextual_model"):
+                    val = getattr(self, key)
+                    if val is not None:
+                        result[key] = val
         return result
 
 

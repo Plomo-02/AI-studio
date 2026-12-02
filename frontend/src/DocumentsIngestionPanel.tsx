@@ -25,6 +25,7 @@ import type { StudioIndex } from './GraphStudio';
 import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
 import { ParsingDefaultsPanel, type ParsingDefaults } from './ParsingDefaultsPanel';
 import { ParsingFields } from './ParsingFields';
+import { ProviderOverrideField } from './ProviderOverrideField';
 import type { Status } from './types';
 
 type Config = Record<string, unknown>;
@@ -102,6 +103,12 @@ const chunkDefaults: Config = {
   semantic_threshold: 0.25,
   semantic_min_tokens: 64,
   semantic_buffer: 0,
+  contextual_mode: 'none',
+  contextual_template: '',
+  contextual_prompt: '',
+  contextual_provider_id: null,
+  contextual_model: '',
+  contextual_max_calls: 50,
 };
 
 const strategies: Record<string, string> = {
@@ -1035,7 +1042,7 @@ export function DocumentsIngestionPanel({
                 'max_tokens',
                 'Token massimi chunk caricati',
                 8,
-                480,
+                8192,
               )}
               {!['semantic', 'sentence_window'].includes(String(chunks.strategy)) &&
                 numberField(
@@ -1063,97 +1070,167 @@ export function DocumentsIngestionPanel({
                 </select>
               </label>
             </div>
-            {(chunks.strategy === 'characters' ||
-              chunks.strategy === 'semantic' ||
-              ['parent_child', 'sentence_window'].includes(String(chunks.strategy))) && (
-              <details className="advanced-drawer" open>
-                <summary>Opzioni avanzate chunking importazione</summary>
-                <div className="setup-grid">
-                  {['parent_child', 'sentence_window'].includes(String(chunks.strategy)) &&
-                    numberField(
-                      chunks,
-                      setChunk,
-                      'parent_tokens',
-                      chunks.strategy === 'parent_child'
-                        ? 'Token massimi parent caricati'
-                        : 'Token massimi finestra caricati',
-                      64,
-                      4096,
-                    )}
-                  {chunks.strategy === 'sentence_window' &&
-                    numberField(
-                      chunks,
-                      setChunk,
-                      'window_sentences',
-                      'Frasi vicine dei documenti caricati',
-                      0,
-                      5,
-                    )}
-                  {chunks.strategy === 'characters' &&
-                    numberField(
-                      chunks,
-                      setChunk,
-                      'character_size',
-                      'Caratteri per chunk caricati',
-                      32,
-                      16000,
-                    )}
-                  {chunks.strategy === 'semantic' && (
-                    <>
-                      {numberField(
-                        chunks,
-                        setChunk,
-                        'semantic_threshold',
-                        'Soglia semantica documenti caricati',
-                        0,
-                        2,
-                        0.01,
-                      )}
-                      {numberField(
-                        chunks,
-                        setChunk,
-                        'semantic_min_tokens',
-                        'Token minimi semantici caricati',
-                        8,
-                        Number(chunks.max_tokens),
-                      )}
-                      {numberField(
-                        chunks,
-                        setChunk,
-                        'semantic_buffer',
-                        'Gruppi vicini per embedding caricati',
-                        0,
-                        2,
-                      )}
-                      <label>
-                        Massimo chiamate chunking semantico
-                        <input
-                          aria-label="Massimo chiamate chunking semantico"
-                          disabled={disabled}
-                          type="number"
-                          min={1}
-                          max={100}
-                          value={chunkCalls}
-                          onChange={e => setChunkCalls(Number(e.target.value))}
-                        />
-                      </label>
-                      <label>
-                        Budget token chunking semantico
-                        <input
-                          aria-label="Budget token chunking semantico"
-                          disabled={disabled}
-                          type="number"
-                          min={1000}
-                          max={5000000}
-                          value={chunkTokens}
-                          onChange={e => setChunkTokens(Number(e.target.value))}
-                        />
-                      </label>
-                    </>
+            <details
+              className="advanced-drawer"
+              open={chunks.strategy !== 'tokens' || String(chunks.contextual_mode ?? 'none') !== 'none'}
+            >
+              <summary>Opzioni avanzate chunking importazione</summary>
+              <div className="setup-grid">
+                {['parent_child', 'sentence_window'].includes(String(chunks.strategy)) &&
+                  numberField(
+                    chunks,
+                    setChunk,
+                    'parent_tokens',
+                    chunks.strategy === 'parent_child'
+                      ? 'Token massimi parent caricati'
+                      : 'Token massimi finestra caricati',
+                    64,
+                    16384,
                   )}
+                {chunks.strategy === 'sentence_window' &&
+                  numberField(
+                    chunks,
+                    setChunk,
+                    'window_sentences',
+                    'Frasi vicine dei documenti caricati',
+                    0,
+                    5,
+                  )}
+                {chunks.strategy === 'characters' &&
+                  numberField(
+                    chunks,
+                    setChunk,
+                    'character_size',
+                    'Caratteri per chunk caricati',
+                    32,
+                    16000,
+                  )}
+                {chunks.strategy === 'semantic' && (
+                  <>
+                    {numberField(
+                      chunks,
+                      setChunk,
+                      'semantic_threshold',
+                      'Soglia semantica documenti caricati',
+                      0,
+                      2,
+                      0.01,
+                    )}
+                    {numberField(
+                      chunks,
+                      setChunk,
+                      'semantic_min_tokens',
+                      'Token minimi semantici caricati',
+                      8,
+                      Number(chunks.max_tokens),
+                    )}
+                    {numberField(
+                      chunks,
+                      setChunk,
+                      'semantic_buffer',
+                      'Gruppi vicini per embedding caricati',
+                      0,
+                      2,
+                    )}
+                    <label>
+                      Massimo chiamate chunking semantico
+                      <input
+                        aria-label="Massimo chiamate chunking semantico"
+                        disabled={disabled}
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={chunkCalls}
+                        onChange={e => setChunkCalls(Number(e.target.value))}
+                      />
+                    </label>
+                    <label>
+                      Budget token chunking semantico
+                      <input
+                        aria-label="Budget token chunking semantico"
+                        disabled={disabled}
+                        type="number"
+                        min={1000}
+                        max={5000000}
+                        value={chunkTokens}
+                        onChange={e => setChunkTokens(Number(e.target.value))}
+                      />
+                    </label>
+                  </>
+                )}
+                {selectField(
+                  chunks,
+                  setChunk,
+                  'contextual_mode',
+                  'Contextual Chunking importazione',
+                  {
+                    none: 'Nessuno (solo testo originale)',
+                    structural: 'Strutturale (deterministico · $0.00)',
+                    llm: 'LLM (contesto situazionale · cache)',
+                  },
+                )}
+                {chunks.contextual_mode === 'llm' &&
+                  numberField(
+                    chunks,
+                    setChunk,
+                    'contextual_max_calls',
+                    'Budget chiamate contesto LLM importazione',
+                    1,
+                    5000,
+                  )}
+              </div>
+              {chunks.contextual_mode === 'structural' && (
+                <div className="setup-grid" style={{ marginTop: '10px' }}>
+                  <label style={{ gridColumn: '1 / -1' }}>
+                    Template contesto strutturale importazione
+                    <input
+                      aria-label="Template contesto strutturale importazione"
+                      disabled={disabled}
+                      maxLength={500}
+                      placeholder="[Documento: {document} | Sezione: {section} | {location}]"
+                      value={String(chunks.contextual_template ?? '')}
+                      onChange={e => setChunk('contextual_template', e.target.value)}
+                    />
+                  </label>
                 </div>
-              </details>
-            )}
+              )}
+              {chunks.contextual_mode === 'llm' && (
+                <div className="setup-grid" style={{ marginTop: '10px' }}>
+                  <label style={{ gridColumn: '1 / -1' }}>
+                    Prompt contesto LLM importazione
+                    <textarea
+                      aria-label="Prompt contesto LLM importazione"
+                      disabled={disabled}
+                      maxLength={2000}
+                      rows={2}
+                      placeholder="Fornisci un breve contesto situazionale (1-2 frasi) per collocare questo chunk."
+                      value={String(chunks.contextual_prompt ?? '')}
+                      onChange={e => setChunk('contextual_prompt', e.target.value)}
+                    />
+                  </label>
+                  <ProviderOverrideField
+                    capability="chat"
+                    label="Profilo AI contesto LLM importazione"
+                    providerId={(chunks.contextual_provider_id as string | null | undefined) ?? null}
+                    modelValue={(chunks.contextual_model as string | null | undefined) ?? null}
+                    onProviderChange={next => setChunk('contextual_provider_id', next)}
+                    onModelChange={next => setChunk('contextual_model', next)}
+                    disabled={disabled}
+                  />
+                  <label>
+                    Modello contesto LLM importazione
+                    <input
+                      aria-label="Modello contesto LLM importazione"
+                      disabled={disabled}
+                      maxLength={150}
+                      placeholder="Usa modello del profilo / ruolo"
+                      value={String(chunks.contextual_model ?? '')}
+                      onChange={e => setChunk('contextual_model', e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+            </details>
             {dirtyParse && (
               <p className="setup-error">
                 Le impostazioni del parser sono cambiate: esegui nuovamente il parsing prima di

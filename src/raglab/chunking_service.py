@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from raglab.chunking import chunk_document
+from raglab.contextual_chunking import contextual_plan, contextualize_chunks
 from raglab.embeddings import OpenRouterEmbedder
 from raglab.engine import execute_graph
 from raglab.graphs import default_graphs
@@ -66,14 +67,30 @@ def catalog():
     ]
 
 
+def _preview_base_chunks(index, config, counter):
+    if config.strategy != "semantic":
+        return [c for doc in index.documents for c in chunk_document(doc, config, counter)]
+    if (
+        index.chunk_config.strategy == "semantic"
+        and index.chunk_config.max_tokens == config.max_tokens
+        and index.chunk_config.semantic_threshold == config.semantic_threshold
+    ):
+        return list(index.chunks)
+    fallback = config.model_copy(update={"strategy": "sentences", "overlap": 0})
+    return [c for doc in index.documents for c in chunk_document(doc, fallback, counter)]
+
+
 def preflight(index, config, counter, store, embedder, budget):
     if (
         counter.file_hash != index.tokenizer_hash
         or config.tokenizer_revision != index.chunk_config.tokenizer_revision
     ):
         raise ValueError("Tokenizer diverso dall'indice di partenza")
-    if config.strategy != "semantic":
-        return {
+    if config.strategy == "semantic":
+        plan = semantic_plan(index.documents, config, counter, store, embedder.config, budget)
+        result = {k: v for k, v in plan.items() if k != "batches"}
+    else:
+        result = {
             "calls": 0,
             "units": 0,
             "cached_units": 0,
@@ -81,8 +98,19 @@ def preflight(index, config, counter, store, embedder, budget):
             "cost_upper_bound_estimate_usd": 0.0,
             "within_budget": True,
         }
-    plan = semantic_plan(index.documents, config, counter, store, embedder.config, budget)
-    return {k: v for k, v in plan.items() if k != "batches"}
+    if config.contextual_mode != "none":
+        base_chunks = _preview_base_chunks(index, config, counter)
+        ctx = contextual_plan(index.documents, base_chunks, config, store, budget=budget)
+        result["contextual"] = ctx
+        result["calls"] = result["calls"] + ctx["calls"]
+        result["token_upper_bound_estimate"] = (
+            result["token_upper_bound_estimate"] + ctx["token_upper_bound_estimate"]
+        )
+        result["within_budget"] = bool(result["within_budget"] and ctx["within_budget"])
+        if config.strategy != "semantic":
+            result["units"] = ctx["units"]
+            result["cached_units"] = ctx["cached_units"]
+    return result
 
 
 def make_snapshot(documents, chunks, config, counter, store, graph, audit, embedder=None, *, persist=True):
@@ -96,16 +124,19 @@ def make_snapshot(documents, chunks, config, counter, store, graph, audit, embed
         "implementation": "bm25-okapi-v1",
     }
     provenance = None
-    if config.strategy != "tokens":
+    if config.strategy != "tokens" or config.contextual_mode != "none":
         provenance = store.put_json(
             {
                 "algorithm": "source-splitters-v1",
                 "config": config.effective_parameters(),
                 "embedding_config": embedder.config.model_dump() if embedder else None,
                 "evidence": audit.get("evidence", []),
+                "contextual": audit.get("contextual"),
             }
         )
         identity.update(chunks=[c.id for c in chunks], chunking_artifact=provenance)
+        if config.contextual_mode != "none":
+            identity["retrieval_texts"] = [c.retrieval_text for c in chunks]
     result = IndexSnapshot(
         id=digest(identity),
         collection_id=collection_id,
@@ -138,6 +169,8 @@ def chunk_job(
     document_name=None,
     preview=False,
     cancel_check=None,
+    generator=None,
+    on_progress=None,
 ):
     from raglab.progress import ExecutionCancelledError
 
@@ -198,6 +231,18 @@ def chunk_job(
                         audit=audit,
                         budget=budget,
                     )
+                )
+            if config.contextual_mode != "none":
+                chunks = contextualize_chunks(
+                    inputs["text"],
+                    chunks,
+                    config,
+                    store,
+                    audit=audit,
+                    budget=budget,
+                    generator=generator,
+                    check_cancelled=cancel_check,
+                    on_progress=on_progress,
                 )
             return {"chunks": chunks}
 
