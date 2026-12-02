@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDialectPayload,
+  checkLateChunkingCapability,
   checkRerankProviderCapability,
   filterModelsByCapability,
   filterProfilesByCapability,
@@ -158,5 +159,28 @@ describe('providerCapabilities', () => {
     const crossEncoder = checkRerankProviderCapability('cross_encoder_local', OLLAMA);
     expect(crossEncoder.compatible).toBe(false);
     expect(crossEncoder.warning).toContain('local-ml');
+
+    const crossEncoderReady = checkRerankProviderCapability('cross_encoder_local', OLLAMA, true);
+    expect(crossEncoderReady.compatible).toBe(true);
+    expect(crossEncoderReady.warning).toBeNull();
+  });
+
+  it('checks late chunking profile compatibility and local-ml availability', () => {
+    expect(checkLateChunkingCapability('off', OLLAMA).compatible).toBe(true);
+
+    const unsupportedHttp = checkLateChunkingCapability('http', OLLAMA);
+    expect(unsupportedHttp.compatible).toBe(false);
+    expect(unsupportedHttp.warning).toContain('late_chunking');
+
+    const jinaProfile: AIProviderProfile = {
+      ...OLLAMA,
+      id: 'tei-late',
+      name: 'TEI Late',
+      capabilities: { chat: false, embeddings: true, vision: false, rerank: false, late_chunking: true },
+    };
+    expect(checkLateChunkingCapability('http', jinaProfile).compatible).toBe(true);
+
+    expect(checkLateChunkingCapability('local', OLLAMA, false).compatible).toBe(false);
+    expect(checkLateChunkingCapability('local', OLLAMA, true).compatible).toBe(true);
   });
 });

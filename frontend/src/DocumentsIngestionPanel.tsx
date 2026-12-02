@@ -25,6 +25,13 @@ import type { StudioIndex } from './GraphStudio';
 import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
 import { ParsingDefaultsPanel, type ParsingDefaults } from './ParsingDefaultsPanel';
 import { ParsingFields } from './ParsingFields';
+import {
+  checkLateChunkingCapability,
+  resolveEffectiveProvider,
+  type AIProviderProfile,
+  type LateChunkingMode,
+  type RoleDefaults,
+} from './providerCapabilities';
 import { ProviderOverrideField } from './ProviderOverrideField';
 import type { Status } from './types';
 
@@ -180,6 +187,11 @@ export function DocumentsIngestionPanel({
   const [docFormat, setDocFormat] = useState<DocumentFormatFilter>('all');
   const [importUrl, setImportUrl] = useState('');
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 'all'>(() => (chunkingTarget ? 3 : 1));
+  const [providerProfiles, setProviderProfiles] = useState<AIProviderProfile[]>([]);
+  const [roleDefaults, setRoleDefaults] = useState<RoleDefaults | null>(null);
+  const [lateChunkingMode, setLateChunkingMode] = useState<LateChunkingMode>(
+    () => status?.semantic?.late_chunking_mode ?? 'off',
+  );
   const importSectionRef = useRef<HTMLElement>(null);
 
   const showStep = (target: 1 | 2 | 3 | 4) => step === 'all' || step === target;
@@ -187,6 +199,16 @@ export function DocumentsIngestionPanel({
   const index = status?.index ?? null;
   const visionModel = String(account?.settings?.vision_model ?? '');
   const disabled = locked || !!busy;
+  const effectiveEmbedProfile = resolveEffectiveProvider(
+    status?.semantic?.provider_id,
+    roleDefaults?.embedding_provider_id,
+    providerProfiles,
+  );
+  const lateCheck = checkLateChunkingCapability(
+    lateChunkingMode,
+    effectiveEmbedProfile,
+    Boolean(status?.semantic?.local_ml_available),
+  );
   const hasPdf = !!job?.files.some(f => f.name.toLowerCase().endsWith('.pdf'));
   const hasMarkdown = !!job?.files.some(f => f.name.toLowerCase().endsWith('.md'));
 
@@ -194,6 +216,12 @@ export function DocumentsIngestionPanel({
     api<ImportJob[]>('/api/imports')
       .then(setJobs)
       .catch(e => setError(e instanceof Error ? e.message : 'Errore caricamento importazioni'));
+    api<{ profiles: AIProviderProfile[]; roles: RoleDefaults }>('/api/providers')
+      .then(data => {
+        setProviderProfiles(data.profiles ?? []);
+        setRoleDefaults(data.roles ?? null);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -339,7 +367,7 @@ export function DocumentsIngestionPanel({
     await action('Embedding', async () => {
       const terminal = await startAndPollJob(
         '/api/semantic-index',
-        {},
+        { late_chunking_mode: lateChunkingMode },
         { onUpdate: setActiveBgJob },
       );
       if (terminal.status === 'cancelled') {
@@ -509,6 +537,7 @@ export function DocumentsIngestionPanel({
         </div>
 
         {index ? (
+          <>
           <div className="semantic-notice-row">
             <div className={`semantic-notice ${status?.semantic?.ready ? 'ready' : ''}`}>
               <div>
@@ -521,16 +550,23 @@ export function DocumentsIngestionPanel({
                   </strong>
                   <small>
                     {status?.semantic?.ready
-                      ? `${status.semantic.model} · ${status.semantic.dimensions} dimensioni · OpenRouter`
-                      : `${status?.semantic?.cached_chunks ?? 0}/${index.chunks} chunk in cache · fino a ${status?.semantic?.calls ?? '—'} chiamate · stima ${money(status?.semantic?.cost_upper_bound_estimate_usd)} USD`}
+                      ? `${status.semantic.model} · ${status.semantic.dimensions ?? 'auto'} dimensioni · ${effectiveEmbedProfile?.name ?? 'OpenRouter'}${status.semantic.late_chunking_mode && status.semantic.late_chunking_mode !== 'off' ? ` · Late Chunking (${status.semantic.late_chunking_mode})` : ''}`
+                      : `${status?.semantic?.cached_chunks ?? 0}/${index.chunks} chunk in cache · fino a ${status?.semantic?.calls ?? '—'} chiamate · stima ${money(status?.semantic?.cost_upper_bound_estimate_usd)} USD · ${effectiveEmbedProfile?.capabilities?.late_chunking ? 'profilo compatibile late_chunking' : 'late_chunking non dichiarato dal profilo'}`}
                   </small>
                 </span>
               </div>
-              {!status?.semantic?.ready && (
+              {(!status?.semantic?.ready || lateChunkingMode !== (status?.semantic?.late_chunking_mode ?? 'off')) && (
                 <button
                   className="secondary-button"
                   type="button"
-                  disabled={disabled || !status?.llm_configured || !status?.semantic?.within_budget}
+                  disabled={
+                    disabled ||
+                    !lateCheck.compatible ||
+                    (!status?.llm_configured &&
+                      lateChunkingMode !== 'local' &&
+                      (!effectiveEmbedProfile || effectiveEmbedProfile.kind === 'openrouter')) ||
+                    !status?.semantic?.within_budget
+                  }
                   onClick={runSemanticIndexJob}
                 >
                   <Zap size={14} />
@@ -539,6 +575,36 @@ export function DocumentsIngestionPanel({
               )}
             </div>
           </div>
+          <div className="setup-grid" style={{ marginTop: '12px' }}>
+            <label>
+              Late Chunking (Step 4)
+              <select
+                aria-label="Late Chunking Step 4"
+                disabled={disabled}
+                value={lateChunkingMode}
+                onChange={e => setLateChunkingMode(e.target.value as LateChunkingMode)}
+              >
+                <option value="off">Disattivato (embedding standard per chunk)</option>
+                <option value="http">HTTP compatibile (late_chunking=true · Jina/TEI)</option>
+                <option value="local">Locale opzionale (.[local-ml] MPS/CPU)</option>
+              </select>
+            </label>
+            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '4px' }}>
+              <span className="tiny-label">DIAGNOSTICA PROFILO EMBEDDING</span>
+              <small style={{ color: '#526277' }}>
+                {effectiveEmbedProfile
+                  ? `${effectiveEmbedProfile.name} · late_chunking=${effectiveEmbedProfile.capabilities?.late_chunking ? 'sì' : 'no'}`
+                  : 'Profilo OpenRouter predefinito'}{' '}
+                · locale ML: {status?.semantic?.local_ml_available ? 'installato' : '.[local-ml] non installato'}
+              </small>
+            </div>
+          </div>
+          {lateCheck.warning && (
+            <p role="alert" className="setup-error" style={{ marginTop: '8px' }}>
+              {lateCheck.warning}
+            </p>
+          )}
+          </>
         ) : (
           <div className="documents-empty-banner">
             <p>

@@ -183,6 +183,7 @@ export function formatLocalCostSuffix(costSource?: string | null): string {
 }
 
 export type RerankMode = 'api_rerank' | 'llm_rerank' | 'cross_encoder_local';
+export type LateChunkingMode = 'off' | 'http' | 'local';
 
 export type RerankCapabilityCheck = {
   compatible: boolean;
@@ -194,8 +195,12 @@ export type RerankCapabilityCheck = {
 export function checkRerankProviderCapability(
   mode: RerankMode,
   profile: AIProviderProfile | undefined,
+  localMlAvailable = false,
 ): RerankCapabilityCheck {
   if (mode === 'cross_encoder_local') {
+    if (localMlAvailable) {
+      return { compatible: true, warning: null, alternatives: [] };
+    }
     return {
       compatible: false,
       warning:
@@ -218,6 +223,39 @@ export function checkRerankProviderCapability(
       compatible: false,
       warning: `Il profilo «${profile.name}» non supporta la capacità Chat richiesta da llm_rerank. Seleziona un profilo chat oppure usa il nodo mmr.`,
       alternatives: ['mmr'],
+    };
+  }
+  return { compatible: true, warning: null, alternatives: [] };
+}
+
+/** Check whether workspace embedding profile or optional local-ml extra supports Late Chunking. */
+export function checkLateChunkingCapability(
+  mode: LateChunkingMode,
+  profile: AIProviderProfile | undefined,
+  localMlAvailable = false,
+): RerankCapabilityCheck {
+  if (mode === 'off') {
+    return { compatible: true, warning: null, alternatives: [] };
+  }
+  if (mode === 'local') {
+    if (localMlAvailable) {
+      return { compatible: true, warning: null, alternatives: [] };
+    }
+    return {
+      compatible: false,
+      warning:
+        'La modalità Late Chunking locale richiede il pacchetto opzionale .[local-ml] (transformers + torch). Imposta off oppure usa un profilo HTTP con late_chunking.',
+      alternatives: ['off', 'http'],
+    };
+  }
+  if (!profile) {
+    return { compatible: true, warning: null, alternatives: [] };
+  }
+  if (!profile.capabilities?.embeddings || !profile.capabilities?.late_chunking) {
+    return {
+      compatible: false,
+      warning: `Il profilo embedding «${profile.name}» non supporta late_chunking=true. Imposta off, scegli un profilo TEI/Jina compatibile oppure usa local (.[local-ml]).`,
+      alternatives: ['off', 'local'],
     };
   }
   return { compatible: true, warning: null, alternatives: [] };

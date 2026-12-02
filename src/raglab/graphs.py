@@ -425,11 +425,14 @@ def validate_provider_capabilities(
         except ValidationError:
             continue
         if configured.mode == "cross_encoder_local":
-            ready = False
-            warnings.append(
-                f"{node.id}: La modalità cross_encoder_local richiede l'extra opzionale .[local-ml]; "
-                "usa api_rerank, llm_rerank o il nodo mmr."
-            )
+            from raglab.late_chunking import is_local_ml_available
+
+            if not is_local_ml_available():
+                ready = False
+                warnings.append(
+                    f"{node.id}: La modalità cross_encoder_local richiede l'extra opzionale .[local-ml]; "
+                    "usa api_rerank, llm_rerank o il nodo mmr."
+                )
             continue
         try:
             profile = resolve_provider_profile(store, role="rerank", provider_id=configured.provider_id)

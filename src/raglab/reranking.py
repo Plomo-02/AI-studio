@@ -170,19 +170,77 @@ class OpenRouterReranker:
         return resolved
 
     def rank(self, question, hits, config):
-        if config.mode == "cross_encoder_local":
-            raise ConfigurationError(
-                "Reranking cross_encoder_local non disponibile: installa l'extra opzionale .[local-ml] "
-                "(transformers/sentence-transformers) oppure usa api_rerank, llm_rerank o mmr."
-            )
-
         estimate = rerank_estimate(question, hits, text_field=config.text_field)
         if len(hits) > config.max_documents or estimate > config.max_input_bytes:
             raise ValueError("Reranking oltre il budget di documenti/byte del nodo; ridurre i candidati")
 
+        if config.mode == "cross_encoder_local":
+            return self._rank_cross_encoder_local(question, hits, config, estimate)
         if config.mode == "llm_rerank":
             return self._rank_llm(question, hits, config, estimate)
         return self._rank_api(question, hits, config, estimate)
+
+    def _rank_cross_encoder_local(self, question, hits, config, estimate: int):
+        import numpy as np
+
+        from raglab.late_chunking import load_local_ml_modules, select_local_ml_device
+
+        torch_mod, transformers_mod = load_local_ml_modules()
+        device = select_local_ml_device(torch_mod)
+        model_name = config.model or "cross-encoder/ms-marco-MiniLM-L-6-v2"
+        tokenizer = transformers_mod.AutoTokenizer.from_pretrained(model_name)
+        model = transformers_mod.AutoModelForSequenceClassification.from_pretrained(model_name)
+        if hasattr(model, "to"):
+            model = model.to(device)
+        if hasattr(model, "eval"):
+            model.eval()
+
+        passages = [hit_rerank_text(h, config.text_field) for h in hits]
+        queries = [question for _ in passages]
+        encoded = tokenizer(
+            queries,
+            text_pair=passages,
+            padding=True,
+            truncation=True,
+            return_tensors="pt",
+        )
+        model_inputs = {
+            k: (v.to(device) if hasattr(v, "to") else v) for k, v in encoded.items()
+        }
+        with torch_mod.no_grad():
+            outputs = model(**model_inputs)
+
+        logits_obj = getattr(outputs, "logits", outputs)
+        if hasattr(logits_obj, "detach"):
+            logits_obj = logits_obj.detach()
+        if hasattr(logits_obj, "cpu"):
+            logits_obj = logits_obj.cpu()
+        arr = np.asarray(
+            logits_obj.numpy() if hasattr(logits_obj, "numpy") else logits_obj, dtype=np.float32
+        )
+        raw_scores = arr[:, 0] if arr.ndim > 1 else arr
+        probs = 1.0 / (1.0 + np.exp(-np.clip(raw_scores, -40.0, 40.0)))
+        scored = sorted(
+            [(idx, float(score)) for idx, score in enumerate(probs.tolist())],
+            key=lambda item: -item[1],
+        )
+        result = _finalize_rerank_hits(hits, scored, config)
+        diagnostics = {
+            "gateway": "local_ml",
+            "provider_profile_id": config.provider_id or "local_ml",
+            "provider_kind": "local_ml",
+            "mode": config.mode,
+            "model": model_name,
+            "device": device,
+            "requests_attempted": 0,
+            "input_token_upper_bound_estimate": estimate,
+            "cost": 0.0,
+            "cost_currency": "USD",
+            "cost_source": "local",
+            "cost_note": "Locale ($0.00)",
+            "usage": None,
+        }
+        return result, diagnostics
 
     def _rank_api(self, question, hits, config, estimate: int):
         from raglab import providers as provider_registry

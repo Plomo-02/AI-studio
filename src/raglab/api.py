@@ -4,18 +4,24 @@ import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from raglab.config import PlatformConfig, is_local_execution_enabled, platform_config_var
-from raglab.embeddings import EmbeddingConfig, OpenRouterEmbedder, indexing_plan, prepare_vectors
+from raglab.embeddings import (
+    EmbeddingConfig,
+    OpenRouterEmbedder,
+    indexing_plan,
+    prepare_vectors,
+    resolve_embedding_config,
+)
 from raglab.evaluation import load_questions
 from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError, LLMConfig
 from raglab.graphs import Graph
@@ -45,6 +51,13 @@ class ChunkingRequest(BaseModel):
     max_tokens: int = Field(default=500000, ge=1, le=2000000)
     source_index_id: IndexId
     activate: bool = True
+
+
+class SemanticIndexRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    late_chunking_mode: Literal["off", "http", "local"] | None = None
+    provider_id: str | None = Field(default=None, max_length=64)
+    model: str | None = Field(default=None, max_length=150)
 
 
 class QueryRequest(BaseModel):
@@ -290,18 +303,28 @@ def create_app(
         semantic = None
         if info:
             try:
-                embedding_config = embedder.config if embedder else EmbeddingConfig.from_env()
+                from raglab.late_chunking import is_local_ml_available
+                from raglab.providers import resolve_provider_profile
+
+                embedding_config = embedder.config if embedder else resolve_embedding_config(store)
+                effective_profile = resolve_provider_profile(
+                    store, role="embedding", provider_id=embedding_config.provider_id
+                )
                 descriptor = store.load_vector_index(index.id, embedding_config.semantic_hash())
                 plan = indexing_plan(index, store, embedding_config)
                 semantic = {
                     "ready": descriptor is not None,
                     "model": embedding_config.model,
                     "provider": embedding_config.provider,
+                    "provider_id": effective_profile.id,
                     "dimensions": embedding_config.dimensions,
+                    "late_chunking_mode": embedding_config.late_chunking_mode,
+                    "late_chunking_supported": bool(effective_profile.capabilities.late_chunking),
+                    "local_ml_available": is_local_ml_available(),
                     **{k: v for k, v in plan.items() if k != "batches"},
                     "vector_index_id": descriptor["id"] if descriptor else None,
                 }
-            except ValueError as problem:
+            except (ValueError, ConfigurationError) as problem:
                 semantic = {"ready": False, "error": str(problem)}
         return {
             "gateway": gateway,
@@ -600,15 +623,37 @@ def create_app(
         return respond(handle, background=True, default_error_status=422)
 
     @app.post("/api/semantic-index")
-    def build_semantic_index(background: bool = False):
+    def build_semantic_index(
+        background: bool = False,
+        body: Annotated[SemanticIndexRequest | None, Body()] = None,
+    ):
         index = current_index()
 
         def work(ctx):
             try:
+                if embedder is not None:
+                    actual_embedder = embedder
+                    if body and body.late_chunking_mode is not None:
+                        actual_embedder = OpenRouterEmbedder(
+                            embedder.config.model_copy(
+                                update={"late_chunking_mode": body.late_chunking_mode}
+                            ),
+                            api_key=embedder.api_key,
+                            transport=embedder.transport,
+                            store=store,
+                        )
+                else:
+                    resolved_cfg = resolve_embedding_config(
+                        store,
+                        provider_id=body.provider_id if body else None,
+                        model=body.model if body else None,
+                        late_chunking_mode=body.late_chunking_mode if body else None,
+                    )
+                    actual_embedder = OpenRouterEmbedder(resolved_cfg, store=store)
                 result = prepare_vectors(
                     index,
                     store,
-                    embedder or OpenRouterEmbedder(),
+                    actual_embedder,
                     cancel_check=ctx.check_cancelled,
                     on_progress=lambda done, total: ctx.update_progress(
                         phase="embedding", completed=done, total=total
@@ -622,6 +667,7 @@ def create_app(
                 "dimensions": result["dimensions"],
                 "chunks": len(result["chunk_ids"]),
                 "reused": result["reused"],
+                "late_chunking_mode": result.get("late_chunking_mode", "off"),
             }
 
         handle = jobs.submit(

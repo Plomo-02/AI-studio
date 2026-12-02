@@ -32,6 +32,7 @@ class EmbeddingConfig(Contract):
     base_url: str | None = None
     dimensions: int | None = Field(default=None, ge=1, le=65536)
     max_embedding_tokens: int = Field(default=512, ge=64, le=32768)
+    late_chunking_mode: Literal["off", "http", "local"] = "off"
     query_template: str = QUERY_TEMPLATE
     send_dimensions: bool = False
     multimodal_mode: Literal["text", "image", "joint"] = "text"
@@ -73,6 +74,8 @@ class EmbeddingConfig(Contract):
                 base_url=self.base_url,
                 max_embedding_tokens=self.max_embedding_tokens,
             )
+        if self.late_chunking_mode != "off":
+            identity["late_chunking_mode"] = self.late_chunking_mode
         return digest(identity)
 
     @classmethod
@@ -90,6 +93,7 @@ class EmbeddingConfig(Contract):
             )
             raw_tokens = option("RAG_EMBEDDING_MAX_TOKENS", "").strip()
             max_tokens = int(raw_tokens) if raw_tokens else 512
+            late_mode = (option("RAG_LATE_CHUNKING_MODE", "off") or "off").strip().lower()
             return cls(
                 model=model,
                 provider=option(
@@ -99,6 +103,7 @@ class EmbeddingConfig(Contract):
                 base_url=option("RAG_EMBEDDING_BASE_URL", "").strip() or None,
                 dimensions=dimensions,
                 max_embedding_tokens=max_tokens,
+                late_chunking_mode=late_mode,
                 query_template=QUERY_TEMPLATE if model == "qwen/qwen3-embedding-8b" else "{}",
                 price_per_million_snapshot=0.01 if model == "qwen/qwen3-embedding-8b" else None,
                 cache_revision=option("RAG_EMBEDDING_CACHE_REVISION", "qwen3-retrieval-v1"),
@@ -181,6 +186,7 @@ def resolve_embedding_config(
     model: str | None = None,
     dimensions: int | None = None,
     max_embedding_tokens: int | None = None,
+    late_chunking_mode: Literal["off", "http", "local"] | None = None,
 ) -> EmbeddingConfig:
     """Resolve effective EmbeddingConfig from workspace provider registry or legacy env defaults."""
     if store is None and provider_id is None and model is None:
@@ -190,6 +196,8 @@ def resolve_embedding_config(
             updates["dimensions"] = dimensions
         if max_embedding_tokens is not None:
             updates["max_embedding_tokens"] = max_embedding_tokens
+        if late_chunking_mode is not None:
+            updates["late_chunking_mode"] = late_chunking_mode
         return cfg.model_copy(update=updates) if updates else cfg
 
     from raglab.providers import (
@@ -218,6 +226,8 @@ def resolve_embedding_config(
             updates["dimensions"] = dimensions
         if max_embedding_tokens is not None:
             updates["max_embedding_tokens"] = max_embedding_tokens
+        if late_chunking_mode is not None:
+            updates["late_chunking_mode"] = late_chunking_mode
         return cfg.model_copy(update=updates) if updates else cfg
 
     try:
@@ -229,6 +239,11 @@ def resolve_embedding_config(
     effective_dims = dimensions if dimensions is not None else hint_dims
     effective_tokens = max_embedding_tokens if max_embedding_tokens is not None else (hint_tokens or 512)
     is_openrouter = profile.kind == "openrouter"
+    effective_mode = (
+        late_chunking_mode
+        if late_chunking_mode is not None
+        else ((option("RAG_LATE_CHUNKING_MODE", "off") or "off").strip().lower())
+    )
     cfg = EmbeddingConfig(
         model=effective_model,
         provider=("deepinfra/us" if effective_model == "qwen/qwen3-embedding-8b" else "")
@@ -238,6 +253,7 @@ def resolve_embedding_config(
         base_url=profile.base_url,
         dimensions=effective_dims,
         max_embedding_tokens=effective_tokens,
+        late_chunking_mode=effective_mode,
         query_template=QUERY_TEMPLATE if effective_model == "qwen/qwen3-embedding-8b" else "{}",
         price_per_million_snapshot=(0.01 if effective_model == "qwen/qwen3-embedding-8b" else None)
         if is_openrouter
@@ -504,6 +520,10 @@ def chunk_input(chunk, store, config):
 
 
 def indexing_plan(index: IndexSnapshot, store: Store, config: EmbeddingConfig) -> dict:
+    if config.late_chunking_mode != "off":
+        from raglab.late_chunking import validate_late_chunking_support
+
+        validate_late_chunking_support(store, config)
     missing = []
     for chunk in index.chunks:
         if not store.get_embedding(cache_key(chunk_input(chunk, store, config), "document", config)):
@@ -520,19 +540,30 @@ def indexing_plan(index: IndexSnapshot, store: Store, config: EmbeddingConfig) -
         size += length
     if current:
         batches.append(current)
+    doc_calls = (
+        len({c.source.document_id for c in missing})
+        if config.late_chunking_mode == "http"
+        else (0 if config.late_chunking_mode == "local" else len(batches))
+    )
     token_estimate = sum(input_estimate(chunk_input(c, store, config)) for c in missing)
     return {
         "total_chunks": len(index.chunks),
         "cached_chunks": len(index.chunks) - len(missing),
         "missing_chunks": len(missing),
-        "calls": len(batches),
+        "calls": doc_calls,
         "token_upper_bound_estimate": token_estimate,
-        "cost_upper_bound_estimate_usd": token_estimate * config.price_per_million_snapshot / 1_000_000
-        if config.price_per_million_snapshot is not None
-        else None,
+        "cost_upper_bound_estimate_usd": (
+            0.0
+            if config.late_chunking_mode == "local"
+            else (
+                token_estimate * config.price_per_million_snapshot / 1_000_000
+                if config.price_per_million_snapshot is not None
+                else None
+            )
+        ),
         "price_per_million_snapshot": config.price_per_million_snapshot,
         "price_date": config.price_date,
-        "within_budget": len(batches) <= config.max_index_calls
+        "within_budget": doc_calls <= config.max_index_calls
         and token_estimate <= config.max_index_token_estimate,
         "batches": batches,
     }
@@ -575,28 +606,70 @@ def prepare_vectors(
     started = time.perf_counter()
     total_batches = len(plan["batches"])
     try:
-        for batch_idx, batch in enumerate(plan["batches"], 1):
-            if cancel_check is not None:
-                cancel_check()
-            if time.perf_counter() - started > 300:
-                raise ValueError("Tempo massimo di indicizzazione raggiunto; cache parziale conservata")
-            vectors, diagnostics = embedder.embed([chunk_input(c, store, config) for c in batch])
-            if config.dimensions is None and embedder.config.dimensions is not None:
-                config = embedder.config
-                save_detected_dimensions(store, config, config.dimensions)
-                report["config"] = config.model_dump()
-            report["calls"].append(diagnostics)
-            for chunk, vector in zip(batch, vectors, strict=True):
-                store.cache_embedding(
-                    cache_key(chunk_input(chunk, store, config), "document", config),
-                    {
-                        "vector_artifact": store.put_bytes(vector_bytes(vector.reshape(1, -1))),
-                        "response": diagnostics,
-                    },
+        if config.late_chunking_mode != "off":
+            from raglab.late_chunking import LateChunkingEmbedder, late_chunking_embedder_for
+
+            lc_embedder = (
+                embedder
+                if isinstance(embedder, LateChunkingEmbedder)
+                else late_chunking_embedder_for(
+                    store, config, transport=getattr(embedder, "transport", None)
                 )
-            write_json(path, report)
-            if on_progress is not None:
-                on_progress(batch_idx, total_batches)
+            )
+            docs_by_id = {d.id: d for d in index.documents}
+            missing_ids = {c.id for batch in plan["batches"] for c in batch}
+            grouped: dict[str, list] = {}
+            for chunk in index.chunks:
+                if chunk.id in missing_ids:
+                    grouped.setdefault(chunk.source.document_id, []).append(chunk)
+            total_groups = len(grouped)
+            for doc_idx, (doc_id, doc_chunks) in enumerate(grouped.items(), 1):
+                if cancel_check is not None:
+                    cancel_check()
+                if time.perf_counter() - started > 300:
+                    raise ValueError("Tempo massimo di indicizzazione raggiunto; cache parziale conservata")
+                document = docs_by_id.get(doc_id)
+                doc_text = document.text if document is not None else "\n\n".join(c.text for c in doc_chunks)
+                vectors, diagnostics = lc_embedder.embed_document_chunks(doc_text, doc_chunks)
+                if config.dimensions is None and lc_embedder.config.dimensions is not None:
+                    config = lc_embedder.config
+                    save_detected_dimensions(store, config, config.dimensions)
+                    report["config"] = config.model_dump()
+                report["calls"].append(diagnostics)
+                for chunk, vector in zip(doc_chunks, vectors, strict=True):
+                    store.cache_embedding(
+                        cache_key(chunk_input(chunk, store, config), "document", config),
+                        {
+                            "vector_artifact": store.put_bytes(vector_bytes(vector.reshape(1, -1))),
+                            "response": diagnostics,
+                        },
+                    )
+                write_json(path, report)
+                if on_progress is not None:
+                    on_progress(doc_idx, total_groups)
+        else:
+            for batch_idx, batch in enumerate(plan["batches"], 1):
+                if cancel_check is not None:
+                    cancel_check()
+                if time.perf_counter() - started > 300:
+                    raise ValueError("Tempo massimo di indicizzazione raggiunto; cache parziale conservata")
+                vectors, diagnostics = embedder.embed([chunk_input(c, store, config) for c in batch])
+                if config.dimensions is None and embedder.config.dimensions is not None:
+                    config = embedder.config
+                    save_detected_dimensions(store, config, config.dimensions)
+                    report["config"] = config.model_dump()
+                report["calls"].append(diagnostics)
+                for chunk, vector in zip(batch, vectors, strict=True):
+                    store.cache_embedding(
+                        cache_key(chunk_input(chunk, store, config), "document", config),
+                        {
+                            "vector_artifact": store.put_bytes(vector_bytes(vector.reshape(1, -1))),
+                            "response": diagnostics,
+                        },
+                    )
+                write_json(path, report)
+                if on_progress is not None:
+                    on_progress(batch_idx, total_batches)
         if cancel_check is not None:
             cancel_check()
         matrix = np.concatenate(
@@ -619,6 +692,7 @@ def prepare_vectors(
             "config": config.model_dump(),
             "chunk_ids": [c.id for c in index.chunks],
             "dimensions": config.dimensions,
+            "late_chunking_mode": config.late_chunking_mode,
             "vectors_artifact": artifact,
             "normalization": "l2-float32-v1",
             "created_at": datetime.now(UTC).isoformat(),

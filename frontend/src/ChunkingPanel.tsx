@@ -6,6 +6,11 @@ import { ChunkPreview, type PreviewChunk, type PreviewParent } from './ChunkPrev
 import { formatContextualModeLabel, summarizeContextualPreview } from './chunkPreviewHelpers';
 import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
 import { ProviderOverrideField } from './ProviderOverrideField';
+import {
+  resolveEffectiveProvider,
+  type AIProviderProfile,
+  type RoleDefaults,
+} from './providerCapabilities';
 import { SearchablePicker, type PickerItem } from './SearchablePicker';
 
 const STRATEGY_CATEGORIES: Record<string, { category: string; categoryLabel: string; keywords: string[] }> = {
@@ -62,6 +67,7 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
   const [documentName, setDocumentName] = useState(index.names[0] ?? '');
   const [plans, setPlans] = useState<{ corpus: Plan; preview: Plan } | null>(null);
   const [previewResult, setPreviewResult] = useState<{ requestKey: string; value: Preview } | null>(null);
+  const [embedDiag, setEmbedDiag] = useState<{ profileName: string; lateChunking: boolean; localMl: boolean } | null>(null);
   const [selected, setSelected] = useState(0);
   const [maxCalls, setMaxCalls] = useState(50);
   const [maxTokens, setMaxTokens] = useState(500000);
@@ -81,7 +87,21 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
   useEffect(() => { onConfigChange?.(normalizedConfig); }, [body, onConfigChange]);
   const semantic = config.strategy === 'semantic';
   const contextualMode = config.contextual_mode ?? 'none';
-  useEffect(() => { request<Strategy[]>('/api/chunking/catalog').then(setStrategies).catch(e => setError(e.message)); }, []);
+  useEffect(() => {
+    request<Strategy[]>('/api/chunking/catalog').then(setStrategies).catch(e => setError(e.message));
+    Promise.all([
+      request<{ profiles: AIProviderProfile[]; roles: RoleDefaults }>('/api/providers').catch(() => null),
+      request<{ semantic?: { provider_id?: string | null; late_chunking_supported?: boolean; local_ml_available?: boolean } }>('/api/status').catch(() => null),
+    ]).then(([provData, stData]) => {
+      if (!mounted.current || !provData) return;
+      const eff = resolveEffectiveProvider(stData?.semantic?.provider_id, provData.roles?.embedding_provider_id, provData.profiles ?? []);
+      setEmbedDiag({
+        profileName: eff?.name ?? 'OpenRouter',
+        lateChunking: Boolean(eff?.capabilities?.late_chunking || stData?.semantic?.late_chunking_supported),
+        localMl: Boolean(stData?.semantic?.local_ml_available),
+      });
+    });
+  }, []);
   useEffect(() => {
     request<{ versions: Version[] }>('/api/indexes').then(v => setVersions(v.versions)).catch(e => setError(e.message));
     if (activeIndex.current !== index.id) { activeIndex.current = index.id; setConfig(normalizeChunkConfig(index.chunk_config)); }
@@ -301,6 +321,7 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
     </section>
     {preview && <section className="panel chunk-preview"><div className="panel-title"><div><Scissors size={17}/><h2>Anteprima dei chunk</h2><span className="tag">{preview.chunks_count} chunk · {preview.total_tokens.toLocaleString('it-IT')} token</span></div><span className="chunk-preview-time"><Clock3 size={13}/>{(preview.duration_ms / 1000).toFixed(2)} s</span></div><p className="chunk-preview-summary" data-preview-strategy={preview.config.strategy}><strong>{label(preview.config.strategy)}</strong> · {preview.config.max_tokens} token massimi{preview.config.strategy === 'parent_child' ? ` child / ${preview.config.parent_tokens} token massimi parent` : ''}{preview.config.contextual_mode && preview.config.contextual_mode !== 'none' ? ` · Contesto: ${formatContextualModeLabel(preview.config.contextual_mode)} (${summarizeContextualPreview(preview.chunks).enrichedCount}/${preview.chunks_count} arricchiti)` : ''} · Documento: {preview.document_name} · {preview.calls} chiamate · costo riportato {usd(preview.cost_reported_usd)}. Questa anteprima non cambia l’indice attivo.</p>
       {preview.config.strategy === 'parent_child' && <p className="chunk-preview-explanation">{preview.chunks_count} child per la ricerca, raggruppati in {preview.parents.length} parent per il contesto. {preview.parents.filter(p => p.child_ids.length === 1).length} parent contengono un solo child: una sezione breve può coincidere con un chunk Structure-aware. Seleziona i child per confrontare il testo indicizzato con il parent.</p>}
+      {embedDiag && <p className="chunk-note" aria-label="Diagnostica Late Chunking">Compatibilità embedding / Late Chunking ({embedDiag.profileName}): {embedDiag.lateChunking ? 'HTTP late_chunking=true supportato' : 'HTTP late_chunking non dichiarato dal profilo'} · runner locale (.[local-ml]): {embedDiag.localMl ? 'disponibile' : 'non installato'}.</p>}
       <ChunkPreview chunks={preview.chunks} parents={preview.parents ?? []} selected={selected} onSelect={setSelected}/>
       {semantic && <details className="semantic-boundaries"><summary>Distanze semantiche e confini calcolati</summary><div><table><thead><tr><th>Offset</th><th>Distanza coseno</th><th>Taglio</th><th>Motivo</th></tr></thead><tbody>{preview.semantic_evidence.flatMap(e => e.boundaries).map((b, i) => <tr key={i}><td>{b.offset}</td><td>{b.distance.toFixed(4)}</td><td>{b.split ? 'Sì' : 'No'}</td><td>{b.forced_by_budget ? 'Token massimi' : b.split ? 'Soglia semantica' : 'Continuità'}</td></tr>)}</tbody></table></div></details>}
     </section>}
