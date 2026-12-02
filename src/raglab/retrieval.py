@@ -39,7 +39,7 @@ def select_hits(hits: list[Hit], config: RetrievalConfig) -> list[Hit]:
 class BM25:
     def __init__(self, chunks: tuple[Chunk, ...]):
         self.chunks = chunks
-        self.terms = [Counter(lexical_tokens(chunk.text)) for chunk in chunks]
+        self.terms = [Counter(lexical_tokens(chunk.effective_retrieval_text)) for chunk in chunks]
 
     def search(self, query: str, config: RetrievalConfig, limit: int | None = None) -> list[Hit]:
         eligible = [i for i, chunk in enumerate(self.chunks) if eligible_chunk(chunk, config)]

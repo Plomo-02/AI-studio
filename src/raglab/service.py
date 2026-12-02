@@ -142,6 +142,7 @@ def ingest(
     *,
     embedder=None,
     budget=None,
+    generator=None,
 ) -> IndexSnapshot:
     graph = graph or default_graphs(chunk_config, RetrievalConfig())[0]
     if graph.kind != "ingestion":
@@ -224,6 +225,18 @@ def ingest(
                     max_embedding_tokens=embed_limit,
                 )
             ]
+            if config.contextual_mode != "none":
+                from raglab.contextual_chunking import contextualize_chunks
+
+                chunks = contextualize_chunks(
+                    inputs["text"],
+                    chunks,
+                    config,
+                    store,
+                    audit=chunk_audit,
+                    budget=budget,
+                    generator=generator,
+                )
             chunk_audit["status"] = "completed"
             return {"chunks": chunks}
         except Exception as error:

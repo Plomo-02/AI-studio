@@ -151,7 +151,41 @@ def variants(body, base, store):
     return result
 
 
-def plan(body, store, embedding_config, task_generator=None):
+def _estimate_candidate_contextual_calls(
+    candidate, base, store, task_generator, counter
+) -> tuple[int, str | None]:
+    if not candidate.get("chunking"):
+        return 0, None
+    from raglab.chunking import chunk_document
+    from raglab.contextual_chunking import contextual_plan
+
+    total_calls = 0
+    for node_id, raw_cfg in candidate["chunking"].items():
+        cfg = ChunkConfig.model_validate(raw_cfg)
+        if cfg.contextual_mode != "llm":
+            continue
+        node = next(n for n in candidate["graph"]["nodes"] if n["id"] == node_id)
+        selected = store.load_index(node["parameters"].get("index_id") or base.id)
+        base_split_matches = (
+            cfg.model_copy(update={"contextual_mode": "none"}).effective_parameters()
+            == selected.chunk_config.model_copy(update={"contextual_mode": "none"}).effective_parameters()
+        )
+        if base_split_matches or counter is None:
+            chunks = selected.chunks
+        else:
+            chunks = [c for doc in selected.documents for c in chunk_document(doc, cfg, counter)]
+        ctx_plan = contextual_plan(selected.documents, chunks, cfg, store, generator=task_generator)
+        total_calls += ctx_plan["calls"]
+        if not ctx_plan["within_budget"]:
+            return (
+                total_calls,
+                f"Contextual chunking oltre contextual_max_calls={ctx_plan['max_calls']} "
+                f"({ctx_plan['calls']} chiamate richieste)",
+            )
+    return total_calls, None
+
+
+def plan(body, store, embedding_config, task_generator=None, *, counter=None):
     base = store.load_index(body.index_id)
     dataset = load_dataset(store, body.dataset_id, base)
     rows = [Item.model_validate(q) for q in dataset["questions"]]
@@ -175,6 +209,7 @@ def plan(body, store, embedding_config, task_generator=None):
     calls, details = 0, []
     for candidate in candidates:
         estimate = None
+        contextual_calls = 0
         if not candidate.get("error"):
             try:
                 estimate = execution_plan(
@@ -189,6 +224,12 @@ def plan(body, store, embedding_config, task_generator=None):
                 if not estimate["can_run"]:
                     candidate["error"] = "; ".join(estimate["warnings"])
                 calls += (estimate["max_api_calls_estimate"] + int(body.objective in JUDGED)) * len(dev)
+                contextual_calls, ctx_error = _estimate_candidate_contextual_calls(
+                    candidate, base, store, task_generator, counter
+                )
+                calls += contextual_calls
+                if ctx_error and not candidate.get("error"):
+                    candidate["error"] = ctx_error
             except ValueError as error:
                 candidate["error"] = str(error)
         details.append(
@@ -199,6 +240,7 @@ def plan(body, store, embedding_config, task_generator=None):
                 "max_calls_per_question": estimate["max_api_calls_estimate"] + int(body.objective in JUDGED)
                 if estimate
                 else None,
+                "contextual_calls": contextual_calls,
                 "prepares_chunking": bool(candidate["chunking"]),
             }
         )
@@ -270,7 +312,9 @@ def search(
     reranker=None,
     update=lambda report: None,
 ):
-    overview, candidates, dev, test = plan(body, store, embedding_config, task_generator)
+    overview, candidates, dev, test = plan(
+        body, store, embedding_config, task_generator, counter=counter
+    )
     original_active = store.load_index().id
     report = {
         "name": body.name,
@@ -389,7 +433,14 @@ def search(
 
                     node = next(n for n in raw["nodes"] if n["id"] == identifier)
                     selected = store.load_index(node["parameters"].get("index_id") or body.index_id)
-                    snapshot, _ = chunk_job(selected, ChunkConfig.model_validate(config), counter, store)
+                    snapshot, _ = chunk_job(
+                        selected,
+                        ChunkConfig.model_validate(config),
+                        counter,
+                        store,
+                        cancel_check=checkpoint,
+                        generator=task_generator or generator,
+                    )
                     node["parameters"]["index_id"] = snapshot.id
                 candidate["graph"] = raw
                 record["graph"] = raw
@@ -521,7 +572,7 @@ def install(
     @app.post("/api/experiments/plan")
     def preflight(body: SearchRequest):
         try:
-            return plan(body, store, config(), task_generator)[0]
+            return plan(body, store, config(), task_generator, counter=get_counter())[0]
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
 
@@ -567,7 +618,7 @@ def install(
     @app.post("/api/experiments")
     def start(body: SearchRequest):
         try:
-            overview = plan(body, store, config(), task_generator)[0]
+            overview = plan(body, store, config(), task_generator, counter=get_counter())[0]
             if not overview["can_run"]:
                 raise ValueError("Nessuna configurazione eseguibile nella griglia")
         except ValueError as error:
