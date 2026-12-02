@@ -118,7 +118,7 @@ export function ParsingFields({
             'mistral-ocr': 'Mistral OCR',
           })}
       </div>
-      <details className="setup-details" open>
+      <details className="setup-details">
         <summary>Tabelle: rilevamento, intestazioni e rappresentazione</summary>
         <div className="setup-grid">
           {hasPdf &&
@@ -181,7 +181,7 @@ export function ParsingFields({
           </label>
         </div>
       </details>
-      <details className="setup-details" open>
+      <details className="setup-details">
         <summary>Immagini, grafici e diagrammi</summary>
         <div className="setup-grid">
           {select(parse, p, 'image_strategy', 'Strategia immagini', {

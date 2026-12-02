@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Bot, Check, LogOut, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Bot, Check, Cpu, LogOut, Plus, RefreshCw, Save, Trash2, UserCheck, Wrench } from 'lucide-react';
 import { api } from './api';
 import type { Account } from './AccountGate';
 import { MCPConnections } from './MCPConnections';
+import { SearchablePicker, type PickerItem } from './SearchablePicker';
 
 type Config = Record<string, unknown>;
 type Model = {
@@ -41,6 +42,8 @@ export function SetupPanel({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
+  const [activeTab, setActiveTab] = useState<'providers' | 'tools' | 'account'>('providers');
+  const [catalogTarget, setCatalogTarget] = useState<'model' | 'vision_model' | 'embedding'>('model');
 
   // Centralized MCP preview state for SetupPanel management
   const [mcpSelection, setMcpSelection] = useState<Record<string, unknown>>({});
@@ -202,6 +205,30 @@ export function SetupPanel({
     );
   }
 
+  const modelPickerItems = useMemo<PickerItem[]>(
+    () =>
+      models.map(m => {
+        const isEmbedding = m.kind === 'embedding';
+        const hasImage = m.input_modalities.includes('image');
+        return {
+          id: m.id,
+          label: m.id,
+          category: isEmbedding ? 'embedding' : hasImage ? 'vision' : 'chat',
+          categoryLabel: isEmbedding ? 'Embedding' : hasImage ? 'Vision' : 'Chat',
+          badge: isEmbedding ? 'Embedding' : hasImage ? 'Vision' : 'Chat',
+          badgeTone: isEmbedding ? 'purple' : hasImage ? 'green' : 'default',
+          meta: [
+            m.recommended_dimensions ? `${m.recommended_dimensions} dim` : null,
+            m.context_length ? `${m.context_length.toLocaleString('it-IT')} ctx` : null,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          keywords: [m.kind, ...m.input_modalities],
+        };
+      }),
+    [models],
+  );
+
   return (
     <div className="setup-page">
       {error && (
@@ -216,10 +243,44 @@ export function SetupPanel({
         </p>
       )}
 
+      <div className="setup-tabs" role="tablist" aria-label="Categorie impostazioni">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'providers'}
+          className={`setup-tab ${activeTab === 'providers' ? 'active' : ''}`}
+          onClick={() => setActiveTab('providers')}
+        >
+          <Cpu size={14} />
+          Provider AI &amp; Modelli
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'tools'}
+          className={`setup-tab ${activeTab === 'tools' ? 'active' : ''}`}
+          onClick={() => setActiveTab('tools')}
+        >
+          <Wrench size={14} />
+          Strumenti &amp; Skill
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'account'}
+          className={`setup-tab ${activeTab === 'account' ? 'active' : ''}`}
+          onClick={() => setActiveTab('account')}
+        >
+          <UserCheck size={14} />
+          Account &amp; Beta
+        </button>
+      </div>
+
+      {activeTab === 'providers' && (
       <form className="panel setup-card" onSubmit={save}>
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">01 / ACCOUNT E OPENROUTER</span>
+            <span className="eyebrow">01 / PROVIDER AI E MODELLI</span>
             <h2>I tuoi modelli e credenziali.</h2>
             <p>
               {user
@@ -227,17 +288,6 @@ export function SetupPanel({
                 : 'Avvia con raglab serve per abilitare gli account personali.'}
             </p>
           </div>
-          {account && (
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={disabled}
-              onClick={onLogout}
-            >
-              <LogOut size={14} />
-              Esci
-            </button>
-          )}
         </div>
         <fieldset disabled={disabled || !account}>
           <div className="setup-grid">
@@ -283,46 +333,46 @@ export function SetupPanel({
             )}
             {modelField('model', 'Modello generativo predefinito')}
             {modelField('vision_model', 'Modello immagini e OCR predefinito', true)}
-            <label>
-              Provider generativi ammessi
-              <input
-                aria-label="Provider generativi ammessi"
-                value={String(config.providers ?? '')}
-                placeholder="Vuoto: instradamento OpenRouter"
-                onChange={e => setConfig(c => ({ ...c, providers: e.target.value }))}
-              />
-            </label>
-            {select(
-              config,
-              (k, v) => setConfig(c => ({ ...c, [k]: v })),
-              'reasoning',
-              'Reasoning dei modelli',
-              {
-                default: 'Default del modello',
-                false: 'Disattivato',
-                true: 'Attivato',
-              },
-            )}
-            {n(
-              config,
-              (k, v) => setConfig(c => ({ ...c, [k]: v })),
-              'output_tokens',
-              'Token massimi risposta',
-              128,
-              8192,
-            )}
-            {n(
-              config,
-              (k, v) => setConfig(c => ({ ...c, [k]: v })),
-              'total_tokens',
-              'Budget input e output generativo',
-              2000,
-              500000,
-            )}
           </div>
-          <details className="setup-details" open>
-            <summary>Embedding testuali e multimodali</summary>
+          <details className="advanced-drawer">
+            <summary>Opzioni avanzate modelli ed embedding</summary>
             <div className="setup-grid">
+              <label>
+                Provider generativi ammessi
+                <input
+                  aria-label="Provider generativi ammessi"
+                  value={String(config.providers ?? '')}
+                  placeholder="Vuoto: instradamento OpenRouter"
+                  onChange={e => setConfig(c => ({ ...c, providers: e.target.value }))}
+                />
+              </label>
+              {select(
+                config,
+                (k, v) => setConfig(c => ({ ...c, [k]: v })),
+                'reasoning',
+                'Reasoning dei modelli',
+                {
+                  default: 'Default del modello',
+                  false: 'Disattivato',
+                  true: 'Attivato',
+                },
+              )}
+              {n(
+                config,
+                (k, v) => setConfig(c => ({ ...c, [k]: v })),
+                'output_tokens',
+                'Token massimi risposta',
+                128,
+                8192,
+              )}
+              {n(
+                config,
+                (k, v) => setConfig(c => ({ ...c, [k]: v })),
+                'total_tokens',
+                'Budget input e output generativo',
+                2000,
+                500000,
+              )}
               <label>
                 Modello embedding
                 <input
@@ -455,6 +505,53 @@ export function SetupPanel({
             </button>
           </div>
           {catalogStatus && <p>{catalogStatus}</p>}
+          {models.length > 0 && (
+            <details className="advanced-drawer" open>
+              <summary>Cerca e assegna modello dal catalogo ({models.length})</summary>
+              <div className="compact-filter-bar">
+                <label>
+                  Applica selezione a
+                  <select
+                    aria-label="Ruolo modello catalogo"
+                    value={catalogTarget}
+                    onChange={e => setCatalogTarget(e.target.value as typeof catalogTarget)}
+                  >
+                    <option value="model">Modello generativo predefinito</option>
+                    <option value="vision_model">Modello immagini e OCR</option>
+                    <option value="embedding">Modello embedding</option>
+                  </select>
+                </label>
+              </div>
+              <SearchablePicker
+                compact
+                items={modelPickerItems}
+                selectedIds={[
+                  catalogTarget === 'embedding'
+                    ? String(embedding.model ?? '')
+                    : String(config[catalogTarget] ?? ''),
+                ]}
+                disabled={disabled}
+                ariaLabel="Catalogo modelli"
+                searchPlaceholder="Cerca modello (es. qwen, claude, vision, embed)…"
+                categoryOrder={['chat', 'vision', 'embedding']}
+                onSelect={id => {
+                  if (catalogTarget === 'embedding') {
+                    const found = models.find(m => m.id === id);
+                    setConfig(c => ({
+                      ...c,
+                      embedding: {
+                        ...embedding,
+                        model: id,
+                        dimensions: found?.recommended_dimensions ?? embedding.dimensions,
+                      },
+                    }));
+                  } else {
+                    setConfig(c => ({ ...c, [catalogTarget]: id }));
+                  }
+                }}
+              />
+            </details>
+          )}
           <datalist id="chat-models">
             {models
               .filter(m => m.kind === 'chat')
@@ -480,7 +577,9 @@ export function SetupPanel({
           </datalist>
         </fieldset>
       </form>
+      )}
 
+      {activeTab === 'tools' && (
       <section className="panel setup-card">
         <div className="setup-heading">
           <div>
@@ -649,11 +748,39 @@ export function SetupPanel({
           </div>
         </div>
       </section>
+      )}
+
+      {activeTab === 'account' && (
+      <>
+      <section className="panel setup-card">
+        <div className="setup-heading">
+          <div>
+            <span className="eyebrow">01 / ACCOUNT PERSONALE</span>
+            <h2>Profilo e sessione.</h2>
+            <p>
+              {user
+                ? `Accesso attivo come ${user.username}. Dati, cronologia e chiavi restano isolati per account.`
+                : 'Avvia con raglab serve per abilitare gli account personali.'}
+            </p>
+          </div>
+          {account && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={disabled}
+              onClick={onLogout}
+            >
+              <LogOut size={14} />
+              Esci
+            </button>
+          )}
+        </div>
+      </section>
 
       <section className="panel setup-card">
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">03 / FUNZIONALITÀ SPERIMENTALI</span>
+            <span className="eyebrow">02 / FUNZIONALITÀ SPERIMENTALI</span>
             <h2>Consulente di progetto.</h2>
             <p>
               Lo sviluppo del Consulente multi-agente è temporaneamente in pausa. Puoi riattivarlo
@@ -676,6 +803,8 @@ export function SetupPanel({
           </span>
         </label>
       </section>
+      </>
+      )}
     </div>
   );
 }

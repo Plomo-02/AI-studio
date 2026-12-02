@@ -4,6 +4,20 @@ import './chunking.css';
 import { api as request } from './api';
 import { ChunkPreview, type PreviewChunk, type PreviewParent } from './ChunkPreview';
 import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
+import { SearchablePicker, type PickerItem } from './SearchablePicker';
+
+const STRATEGY_CATEGORIES: Record<string, { category: string; categoryLabel: string; keywords: string[] }> = {
+  tokens: { category: 'base', categoryLabel: 'Base', keywords: ['token', 'finestra', 'overlap'] },
+  characters: { category: 'base', categoryLabel: 'Base', keywords: ['caratteri', 'character'] },
+  sentences: { category: 'base', categoryLabel: 'Base', keywords: ['frasi', 'sentence'] },
+  paragraphs: { category: 'base', categoryLabel: 'Base', keywords: ['paragrafi', 'paragraph'] },
+  recursive: { category: 'structural', categoryLabel: 'Strutturali', keywords: ['ricorsivo', 'titoli'] },
+  structure: { category: 'structural', categoryLabel: 'Strutturali', keywords: ['structure', 'sezioni', 'tabelle'] },
+  code: { category: 'structural', categoryLabel: 'Strutturali', keywords: ['code', 'codice', 'funzioni'] },
+  semantic: { category: 'semantic', categoryLabel: 'Semantiche', keywords: ['semantic', 'embedding', 'coseno'] },
+  parent_child: { category: 'contextual', categoryLabel: 'Contestuali', keywords: ['parent', 'child', 'contesto'] },
+  sentence_window: { category: 'contextual', categoryLabel: 'Contestuali', keywords: ['window', 'contesto', 'frasi'] },
+};
 
 export type ChunkConfig = {
   strategy: string; max_tokens: number; overlap: number; tokenizer_revision: string;
@@ -36,6 +50,7 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [planRevision, setPlanRevision] = useState(0);
+  const [versionQuery, setVersionQuery] = useState('');
   const activeIndex = useRef(index.id);
   const mounted = useRef(true);
   const body = JSON.stringify({ activate: activateResult, config, document_name: documentName, source_index_id: index.id, max_calls: maxCalls, max_tokens: maxTokens });
@@ -113,17 +128,61 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
     finally { setAction(''); onBusy(false); }
   }
   const disabled = locked || !!action;
+  const strategyItems: PickerItem[] = strategies.map(s => {
+    const meta = STRATEGY_CATEGORIES[s.id] ?? {
+      category: 'base',
+      categoryLabel: 'Base',
+      keywords: [],
+    };
+    return {
+      id: s.id,
+      label: s.label,
+      description: s.description,
+      category: meta.category,
+      categoryLabel: meta.categoryLabel,
+      badge: s.paid ? 'Embedding' : 'Locale',
+      badgeTone: s.paid ? 'purple' : 'green',
+      keywords: [s.id, ...meta.keywords],
+    };
+  });
+  const filteredVersions = versions.filter(v => {
+    const q = versionQuery.trim().toLocaleLowerCase('it');
+    if (!q) return true;
+    return `${label(v.config.strategy)} ${v.config.strategy} ${v.id} ${v.chunks}`
+      .toLocaleLowerCase('it')
+      .includes(q);
+  });
+  const versionOptions = filteredVersions.some(v => v.id === index.id)
+    ? filteredVersions
+    : [...versions.filter(v => v.id === index.id), ...filteredVersions];
+
   return <div className="chunking-workspace">
-    <section className="panel chunk-version"><div><Layers3 size={20}/><div><strong>{activateResult ? 'Indice attivo' : 'Indice di questo nodo'}</strong><p>{label(index.chunk_config.strategy)} · {index.id.slice(0, 12)} · ogni versione conserva chunk e riferimenti originali</p></div></div>{activateResult && <label>Versioni salvate<select aria-label="Versione indice" disabled={disabled} value={index.id} onChange={e => activate(e.target.value)}>{versions.map(v => <option key={v.id} value={v.id}>{label(v.config.strategy)} · {v.chunks} chunk · {v.id.slice(0, 8)}</option>)}</select></label>}</section>
-    <section className="panel chunk-config"><div className="chunk-section-title"><div><span className="eyebrow">01 / STRATEGIA</span><h2>Come dividiamo le fonti?</h2><p>Tutte le strategie mantengono gli intervalli originali. PDF e Markdown condividono gli stessi parametri. I confini di pagina o degli elementi estratti vengono rispettati.</p></div><Scissors size={22}/></div>
-      <div role="radiogroup" aria-label="Strategia di chunking" className="chunk-strategies">{strategies.map(s => <button type="button" key={s.id} role="radio" aria-checked={config.strategy === s.id} disabled={disabled} className={config.strategy === s.id ? 'selected' : ''} onClick={() => setConfig(previous => ({ ...previous, strategy: s.id }))}><div><strong>{s.label}</strong>{s.paid ? <Sparkles size={14}/> : <span className="chunk-free">Locale</span>}</div><p>{s.description}</p><span className="radio-indicator"/></button>)}</div>
+    <section className="panel chunk-version"><div><Layers3 size={20}/><div><strong>{activateResult ? 'Indice attivo' : 'Indice di questo nodo'}</strong><p>{label(index.chunk_config.strategy)} · {index.id.slice(0, 12)} · ogni versione conserva chunk e riferimenti originali</p></div></div>{activateResult && <div className="compact-filter-bar">{versions.length > 2 && <input aria-label="Cerca versione indice" placeholder="Filtra versioni…" value={versionQuery} onChange={e => setVersionQuery(e.target.value)} />}<label>Versioni salvate<select aria-label="Versione indice" disabled={disabled} value={index.id} onChange={e => activate(e.target.value)}>{versionOptions.map(v => <option key={v.id} value={v.id}>{label(v.config.strategy)} · {v.chunks} chunk · {v.id.slice(0, 8)}</option>)}</select></label></div>}</section>
+    <section className="panel chunk-config"><div className="chunk-section-title"><div><span className="eyebrow">01 / STRATEGIA</span><h2>Come dividiamo le fonti?</h2><p>Tutte le strategie mantengono gli intervalli originali. Cerca per nome o tipologia e apri le opzioni avanzate solo quando servono.</p></div><Scissors size={22}/></div>
+      <SearchablePicker
+        items={strategyItems}
+        selectedIds={[config.strategy]}
+        disabled={disabled}
+        ariaLabel="Strategia di chunking"
+        searchLabel="Cerca strategia di chunking"
+        searchPlaceholder="Cerca strategia (es. recursive, parent, semantic, token)…"
+        categoryOrder={['base', 'structural', 'contextual', 'semantic']}
+        onSelect={id => setConfig(previous => ({ ...previous, strategy: id }))}
+      />
       <div className="chunk-fields"><label>{config.strategy === 'parent_child' ? 'Token massimi child' : 'Token massimi chunk'}<input aria-label="Token massimi chunk" disabled={disabled} type="number" min="8" max="480" value={config.max_tokens} onChange={e => change('max_tokens', Number(e.target.value))}/></label>
         {!['semantic', 'sentence_window'].includes(config.strategy) && <label>Overlap (token)<input aria-label="Overlap chunk" disabled={disabled} type="number" min="0" max={config.max_tokens - 1} value={config.overlap} onChange={e => change('overlap', Number(e.target.value))}/></label>}
-        {config.strategy === 'characters' && <label>Caratteri per finestra<input aria-label="Caratteri per finestra" disabled={disabled} type="number" min="32" max="16000" value={config.character_size} onChange={e => change('character_size', Number(e.target.value))}/></label>}
-        {['parent_child', 'sentence_window'].includes(config.strategy) && <label>{config.strategy === 'parent_child' ? 'Token massimi parent' : 'Token massimi finestra'}<input aria-label="Token massimi contesto esteso" disabled={disabled} type="number" min="64" max="4096" value={config.parent_tokens} onChange={e => change('parent_tokens', Number(e.target.value))}/></label>}
-        {config.strategy === 'sentence_window' && <label>Frasi vicine per lato<input aria-label="Frasi vicine per lato" disabled={disabled} type="number" min="0" max="5" value={config.window_sentences} onChange={e => change('window_sentences', Number(e.target.value))}/></label>}
-        {semantic && <><label>Soglia distanza coseno<input aria-label="Soglia semantica" disabled={disabled} type="number" min="0" max="2" step="0.05" value={config.semantic_threshold} onChange={e => change('semantic_threshold', Number(e.target.value))}/></label><label>Token minimi gruppo di frasi<input aria-label="Token minimi semantici" disabled={disabled} type="number" min="8" max={config.max_tokens} value={config.semantic_min_tokens} onChange={e => change('semantic_min_tokens', Number(e.target.value))}/></label><label>Gruppi vicini per embedding<input aria-label="Buffer semantico" disabled={disabled} type="number" min="0" max="2" value={config.semantic_buffer} onChange={e => change('semantic_buffer', Number(e.target.value))}/></label></>}
       </div>
+      {(config.strategy === 'characters' || semantic || ['parent_child', 'sentence_window'].includes(config.strategy)) && (
+        <details className="advanced-drawer" open={config.strategy !== 'tokens'}>
+          <summary>Opzioni avanzate ({label(config.strategy)})</summary>
+          <div className="chunk-fields" style={{ marginTop: 0 }}>
+            {config.strategy === 'characters' && <label>Caratteri per finestra<input aria-label="Caratteri per finestra" disabled={disabled} type="number" min="32" max="16000" value={config.character_size} onChange={e => change('character_size', Number(e.target.value))}/></label>}
+            {['parent_child', 'sentence_window'].includes(config.strategy) && <label>{config.strategy === 'parent_child' ? 'Token massimi parent' : 'Token massimi finestra'}<input aria-label="Token massimi contesto esteso" disabled={disabled} type="number" min="64" max="4096" value={config.parent_tokens} onChange={e => change('parent_tokens', Number(e.target.value))}/></label>}
+            {config.strategy === 'sentence_window' && <label>Frasi vicine per lato<input aria-label="Frasi vicine per lato" disabled={disabled} type="number" min="0" max="5" value={config.window_sentences} onChange={e => change('window_sentences', Number(e.target.value))}/></label>}
+            {semantic && <><label>Soglia distanza coseno<input aria-label="Soglia semantica" disabled={disabled} type="number" min="0" max="2" step="0.05" value={config.semantic_threshold} onChange={e => change('semantic_threshold', Number(e.target.value))}/></label><label>Token minimi gruppo di frasi<input aria-label="Token minimi semantici" disabled={disabled} type="number" min="8" max={config.max_tokens} value={config.semantic_min_tokens} onChange={e => change('semantic_min_tokens', Number(e.target.value))}/></label><label>Gruppi vicini per embedding<input aria-label="Buffer semantico" disabled={disabled} type="number" min="0" max="2" value={config.semantic_buffer} onChange={e => change('semantic_buffer', Number(e.target.value))}/></label></>}
+          </div>
+        </details>
+      )}
       <p className="chunk-note">{config.strategy === 'tokens' ? 'Overlap esatto a token. Gli altri metodi preferiscono sovrapporre unità intere entro il valore richiesto; per unità troppo lunghe usano un fallback a token.' : config.strategy === 'semantic' ? 'Distanza = 1 − coseno. Una soglia più bassa crea più confini. Il minimo raggruppa frasi brevi prima degli embedding; il limite massimo può forzare un taglio. Nessun overlap aggiunto.' : config.strategy === 'parent_child' ? 'La ricerca usa i child. Il modello legge i parent deduplicati; se il budget residuo non basta, legge il child. Sezioni Markdown e unità estratte dei PDF delimitano i parent; un parent breve può contenere un solo child.' : config.strategy === 'sentence_window' ? 'La ricerca usa singole frasi; il modello legge anche le vicine. Frasi molto lunghe vengono spezzate a token. Nessun overlap aggiunto ai passaggi indicizzati.' : 'Dimensioni massime, conteggiate con E5. Unità lunghe vengono divise per rispettare il limite; l’overlap preferisce unità intere. I titoli sono conservati nei metadati.'}</p>
     </section>
     <section className="panel chunk-actions"><div className="chunk-section-title"><div><span className="eyebrow">02 / ISPEZIONA E APPLICA</span><h2>Prima guarda i confini.</h2><p>Genera anteprima mostra i chunk del solo documento selezionato. {activateResult ? 'Crea e attiva versione' : 'Crea versione per questo nodo'} ricalcola i chunk di tutti i {index.names.length} documenti e {activateResult ? 'li usa nelle prossime ricerche' : 'collega la nuova versione soltanto al nodo indice selezionato'}. Le versioni precedenti restano disponibili.</p></div></div>

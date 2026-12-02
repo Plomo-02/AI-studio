@@ -145,6 +145,7 @@ def run_empty_workspace_checks(browser, output: Path):
             )
             page.get_by_role("button", name="Apri impostazioni", exact=True).click()
             expect(page).to_have_url(f"http://127.0.0.1:{port}/#/settings")
+            page.get_by_role("tab", name="Account & Beta", exact=True).click()
             beta_toggle = page.get_by_label("Abilita Consulente (Beta / In pausa)", exact=True)
             beta_toggle.check()
             expect(page.get_by_role("button", name="Apri consulente di progetto", exact=True)).to_be_visible()
@@ -260,11 +261,18 @@ def run_indexed_workbench_checks(browser, output: Path):
             page.goto(f"http://127.0.0.1:{port}", wait_until="networkidle")
             expect(page.locator(".studio-node")).to_have_count(5, timeout=15000)
 
-            # 1. URL hash sync + browser back/forward + Avatar menu
+            # 1. URL hash sync + browser back/forward + Avatar menu + Stepper Documents & SearchablePicker
             page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
             expect(page).to_have_url(f"http://127.0.0.1:{port}/#/documents")
+            page.get_by_role("tab", name="3 Chunking & Contesto").click()
+            page.get_by_label("Cerca strategia di chunking", exact=True).fill("parent")
+            expect(page.get_by_role("radio", name=re.compile("Parent–child"))).to_be_visible()
+            page.get_by_label("Cerca strategia di chunking", exact=True).fill("")
             page.get_by_role("button", name="Apri impostazioni", exact=True).click()
             expect(page).to_have_url(f"http://127.0.0.1:{port}/#/settings")
+            expect(page.get_by_role("tab", name="Provider AI & Modelli", exact=True)).to_be_visible()
+            expect(page.get_by_role("tab", name="Strumenti & Skill", exact=True)).to_be_visible()
+            expect(page.get_by_role("tab", name="Account & Beta", exact=True)).to_be_visible()
             page.go_back()
             expect(page).to_have_url(f"http://127.0.0.1:{port}/#/documents")
             page.get_by_role("button", name="Menu account", exact=True).click()
@@ -352,8 +360,14 @@ def run_indexed_workbench_checks(browser, output: Path):
                 page.get_by_role("button", name="Esegui Flowgraph", exact=True).click()
             assert p1.value.status == 200
             expect(page.locator(".studio-run-result")).to_be_visible(timeout=15000)
+            expect(page.get_by_role("button", name="Esegui Flowgraph", exact=True)).to_be_enabled(
+                timeout=15000
+            )
 
             page.get_by_label("Top-k retrieval", exact=True).fill("6")
+            expect(page.get_by_role("button", name="Esegui Flowgraph", exact=True)).to_be_enabled(
+                timeout=15000
+            )
             with page.expect_response(
                 lambda r: r.url.endswith("/api/executions") and r.request.method == "POST"
             ) as p2:
@@ -456,6 +470,7 @@ def run_indexed_workbench_checks(browser, output: Path):
             assert created_mcp.status == 200, created_mcp.text()
             page.get_by_role("button", name="Apri impostazioni", exact=True).click()
             expect(page).to_have_url(f"http://127.0.0.1:{port}/#/settings")
+            page.get_by_role("tab", name="Strumenti & Skill", exact=True).click()
             page.get_by_role("button", name="Nuova connessione", exact=True).click()
             page.get_by_label("Nome connessione decision model", exact=True).fill("Laya E2E")
             page.get_by_label("Chiave API decision model impostazioni", exact=True).fill("laya-key")
