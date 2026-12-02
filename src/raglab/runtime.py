@@ -4,6 +4,7 @@ import os
 from contextvars import ContextVar
 
 settings: ContextVar[dict | None] = ContextVar("raglab_user_settings", default=None)
+local_execution: ContextVar[bool | None] = ContextVar("raglab_local_execution", default=None)
 
 
 def option(name, default=""):
