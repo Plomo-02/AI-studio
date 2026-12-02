@@ -236,8 +236,18 @@ def resolve_embedding_config(
         raise ConfigurationError(str(err)) from None
 
     hint_dims, hint_tokens = _profile_model_hints(profile, effective_model)
-    effective_dims = dimensions if dimensions is not None else hint_dims
-    effective_tokens = max_embedding_tokens if max_embedding_tokens is not None else (hint_tokens or 512)
+    raw_env_dims = option("RAG_EMBEDDING_DIMENSIONS", "").strip()
+    env_dims = int(raw_env_dims) if raw_env_dims and raw_env_dims.lower() != "auto" else None
+    raw_env_tokens = option("RAG_EMBEDDING_MAX_TOKENS", "").strip()
+    env_tokens = int(raw_env_tokens) if raw_env_tokens else None
+    effective_dims = (
+        dimensions if dimensions is not None else (hint_dims if hint_dims is not None else env_dims)
+    )
+    effective_tokens = (
+        max_embedding_tokens
+        if max_embedding_tokens is not None
+        else (hint_tokens or env_tokens or 512)
+    )
     is_openrouter = profile.kind == "openrouter"
     effective_mode = (
         late_chunking_mode

@@ -1,6 +1,6 @@
 # AI Studio — Provider AI Locali, Parser Office/Web, Chunking Avanzato, Reranking Custom e Agenti Estensibili
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

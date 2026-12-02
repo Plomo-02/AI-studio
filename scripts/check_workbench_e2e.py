@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+import httpx
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from conftest import counter as counter_fixture  # noqa: E402
 from conftest import lab as lab_fixture  # noqa: E402
 
+import raglab.providers as providers_mod  # noqa: E402
 import raglab.retrieval as retrieval_mod  # noqa: E402
 from raglab.api import create_app  # noqa: E402
 from raglab.storage import Store  # noqa: E402
@@ -237,6 +239,198 @@ def run_empty_workspace_checks(browser, output: Path):
             stop_server(server, listener, thread)
 
 
+def run_extensible_features_e2e(page, context, port: int, root: Path, output: Path):
+    """Exercise Ticket 09: Settings tabs, Office/HTML ingestion, inline Agent, custom Rerank, Export v2."""
+    # A. Tab Settings: create local Ollama profile + mocked discovery, then Skill & tested Python tool
+    page.get_by_role("button", name="Apri impostazioni", exact=True).click()
+    expect(page).to_have_url(f"http://127.0.0.1:{port}/#/settings")
+    page.get_by_role("tab", name="Provider AI & Modelli", exact=True).click()
+    page.get_by_role("button", name="Nuovo profilo", exact=True).click()
+    page.get_by_label("Nome profilo AI", exact=True).fill("Ollama Locale E2E")
+    page.get_by_label("Tipo profilo AI", exact=True).select_option("ollama")
+    page.get_by_label("Base URL profilo AI", exact=True).fill("http://127.0.0.1:11434/v1")
+    page.get_by_role("button", name="Crea profilo", exact=True).click()
+    expect(page.get_by_role("button", name=re.compile("Ollama Locale E2E")).first).to_be_visible(
+        timeout=10000
+    )
+    page.get_by_role("button", name="Testa connessione & carica modelli", exact=True).click()
+    expect(page.get_by_role("radiogroup", name="Modelli scoperti")).to_contain_text(
+        "llama3.2", timeout=10000
+    )
+
+    page.get_by_role("tab", name="Strumenti & Skill", exact=True).click()
+    page.get_by_role("button", name="Nuova Skill", exact=True).click()
+    page.get_by_label("Nome della Skill", exact=True).fill("settings-skill")
+    page.get_by_label("Descrizione della Skill", exact=True).fill("Checklist tecnica di verifica")
+    page.get_by_label("Istruzioni Markdown della Skill", exact=True).fill(
+        "Elenca sempre i parametri validati."
+    )
+    page.get_by_role("button", name="Salva Skill", exact=True).click()
+    expect(page.get_by_role("button", name=re.compile("settings-skill")).first).to_be_visible(timeout=10000)
+
+    page.get_by_role("button", name="Nuovo script Python", exact=True).click()
+    page.get_by_label("Nome identificatore script Python", exact=True).fill("double_metric")
+    page.get_by_label("Descrizione script Python", exact=True).fill("Raddoppia il numero in ingresso")
+    page.get_by_label("Schema parametri script Python", exact=True).fill(
+        json.dumps(
+            {
+                "type": "object",
+                "properties": {"n": {"type": "number"}},
+                "required": ["n"],
+                "additionalProperties": False,
+            }
+        )
+    )
+    page.get_by_label("Codice Python dello script", exact=True).fill(
+        'def run(args: dict, context: dict):\n    return {"doubled": args["n"] * 2}\n'
+    )
+    page.get_by_role("button", name="Salva script Python", exact=True).click()
+    expect(page.get_by_role("button", name=re.compile("double_metric")).first).to_be_visible(timeout=10000)
+    page.get_by_label("Argomenti di prova double_metric", exact=True).fill('{"n": 7}')
+    page.get_by_role("button", name="Testa script", exact=True).click()
+    expect(page.get_by_label("Risultato test double_metric", exact=True)).to_contain_text(
+        '"doubled": 14', timeout=15000
+    )
+
+    # Create an MCP connection via API for Flowgraph attachment without leaving extra noise
+    mcp_res = context.request.post(
+        f"http://127.0.0.1:{port}/api/mcp/connections",
+        data={
+            "name": "Docs MCP E2E",
+            "url": "https://mcp.e2e.example/rpc",
+            "auth": "bearer",
+            "token": "t-e2e",
+        },
+    )
+    assert mcp_res.status == 200, mcp_res.text()
+
+    # B. Stepper Documenti & Ingestion: upload DOCX + HTML, parse, contextual preview, Step 4 diagnostic
+    import docx
+
+    docx_path = root / "office-e2e.docx"
+    document = docx.Document()
+    document.add_heading("Specifica E2E", level=1)
+    document.add_paragraph("Regola di sistema estratta da file Word nativo senza LibreOffice.")
+    document.save(str(docx_path))
+
+    html_path = root / "web-e2e.html"
+    html_path.write_text(
+        "<html><body><nav>Menu</nav><main><h1>Guida Web</h1>"
+        "<p>Contenuto pulito HTML.</p></main></body></html>",
+        encoding="utf-8",
+    )
+
+    page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+    expect(page).to_have_url(f"http://127.0.0.1:{port}/#/documents")
+    page.get_by_role("tab", name="1 Sorgenti File/URL").click()
+    page.get_by_label("Carica documenti", exact=True).set_input_files([str(docx_path), str(html_path)])
+    expect(page.get_by_role("tab", name="2 Parsing & Anteprima")).to_have_attribute(
+        "aria-selected", "true", timeout=15000
+    )
+    page.get_by_role("button", name="Calcola piano · nessuna inferenza", exact=True).click()
+    parse_btn = page.get_by_role("button", name=re.compile(r"^Esegui parsing"))
+    expect(parse_btn).to_be_enabled(timeout=15000)
+    parse_btn.click()
+    expect(page.get_by_role("button", name="Continua a Chunking & Indice →", exact=True)).to_be_visible(
+        timeout=15000
+    )
+
+    # Step 3: Open Advanced options, set Contextual Chunking = structural, generate preview
+    page.get_by_role("tab", name="3 Chunking & Contesto").click()
+    page.locator(".documents-chunking-section details.advanced-drawer summary").click()
+    page.get_by_label("Modalità Contextual Chunking", exact=True).select_option("structural")
+    page.get_by_role("button", name="Genera anteprima", exact=True).click()
+    expect(page.get_by_label("Contesto aggiunto", exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_label("Testo del chunk selezionato", exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_label("Diagnostica Late Chunking", exact=True)).to_be_visible(timeout=15000)
+
+    # Step 4: Inspect Late Chunking control and profile diagnostic
+    page.get_by_role("tab", name="4 Indice & Embedding").click()
+    expect(page.get_by_label("Late Chunking Step 4", exact=True)).to_be_visible(timeout=10000)
+    expect(page.get_by_text("DIAGNOSTICA PROFILO EMBEDDING", exact=True)).to_be_visible()
+
+    # C. Flowgraph Studio: custom rerank + inline Agent config (+ Crea nuovo + badges) + Technical Export v2
+    page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
+    expect(page).to_have_url(f"http://127.0.0.1:{port}/#/flowgraph")
+    agent_rerank_graph = {
+        "schema_version": 1,
+        "kind": "query",
+        "result_node": "agent_main",
+        "nodes": [
+            {"id": "query", "type": "query", "parameters": {}},
+            {"id": "index", "type": "index_ref", "parameters": {}},
+            {"id": "retrieve", "type": "retrieve", "parameters": {"mode": "bm25", "top_k": 5}},
+            {"id": "rerank", "type": "rerank", "parameters": {"mode": "api_rerank", "top_k": 3}},
+            {"id": "agent_main", "type": "agent", "parameters": {"max_steps": 3}},
+        ],
+        "edges": [
+            {"source": "query", "target": "retrieve", "source_port": "query", "target_port": "query"},
+            {"source": "index", "target": "retrieve", "source_port": "index", "target_port": "index"},
+            {"source": "query", "target": "rerank", "source_port": "query", "target_port": "query"},
+            {"source": "retrieve", "target": "rerank", "source_port": "evidence", "target_port": "evidence"},
+            {"source": "query", "target": "agent_main", "source_port": "query", "target_port": "query"},
+            {"source": "index", "target": "agent_main", "source_port": "index", "target_port": "index"},
+            {
+                "source": "rerank",
+                "target": "agent_main",
+                "source_port": "evidence",
+                "target_port": "evidence",
+            },
+        ],
+    }
+    graph_json_path = root / "agent-rerank-v2.json"
+    graph_json_path.write_text(json.dumps(agent_rerank_graph), encoding="utf-8")
+    page.locator('.graph-studio input[type="file"]').set_input_files(graph_json_path)
+    expect(page.locator(".studio-node")).to_have_count(5, timeout=15000)
+
+    # Inspect rerank node -> switch to llm_rerank & open Opzioni avanzate
+    page.locator('[data-node-kind="rerank"]').click()
+    page.get_by_label("Modalità reranking", exact=True).select_option("llm_rerank")
+    page.locator("aside.studio-inspector details.advanced-drawer summary").click()
+    page.get_by_label("Soglia minima score (0–1)", exact=True).fill("0.4")
+    page.get_by_label("Istruzione / criterio personalizzato", exact=True).fill(
+        "Prioritizza fonti tecniche verificabili"
+    )
+
+    # Inspect agent node -> inline Skill (+ Crea nuovo), double_metric & MCP, check badges + width
+    agent_card = page.locator('[data-node-kind="agent"]')
+    width_before = agent_card.evaluate("el => el.getBoundingClientRect().width")
+    agent_card.click()
+    page.get_by_label("Crea nuova Skill", exact=True).click()
+    page.get_by_role("tab", name="Compila campi", exact=True).click()
+    page.get_by_label("Nome nuova skill", exact=True).fill("inline-modal-skill")
+    page.get_by_label("Descrizione nuova skill", exact=True).fill("Creata direttamente dal nodo agente")
+    page.get_by_label("Istruzioni nuova skill", exact=True).fill("Controlla sempre i vincoli inline.")
+    page.get_by_role("button", name="Crea e collega", exact=True).click()
+    expect(page.get_by_label("Modalità skill inline-modal-skill", exact=True)).to_be_visible(timeout=10000)
+
+    # Toggle Python tool double_metric and MCP Docs MCP E2E on agent inspector
+    page.locator('.agent-inline-section[aria-label="Strumenti inline dell\'agente"]').get_by_text(
+        "double_metric", exact=True
+    ).click()
+    page.locator('.agent-inline-section[aria-label="Server MCP inline dell\'agente"]').get_by_text(
+        "Docs MCP E2E", exact=True
+    ).click()
+    expect(page.get_by_label("Strumenti effettivi attivi", exact=True)).to_contain_text("double_metric")
+    expect(agent_card.get_by_label("Risorse agente configurate", exact=True)).to_be_visible()
+    width_after = agent_card.evaluate("el => el.getBoundingClientRect().width")
+    assert abs(width_after - width_before) <= 2, f"Card agente allargata: {width_before} -> {width_after}"
+
+    # Open Technical Export v2 and verify all configured v2 metadata without leaking secrets
+    page.get_by_role("button", name="Scheda tecnica", exact=True).click()
+    dialog = page.locator("dialog.technical-dialog")
+    expect(dialog).to_be_visible(timeout=15000)
+    pre = dialog.locator("pre")
+    expect(pre).to_contain_text("Ollama Locale E2E")
+    expect(pre).to_contain_text("Prioritizza fonti tecniche verificabili")
+    expect(pre).to_contain_text("inline-modal-skill")
+    expect(pre).to_contain_text("double_metric")
+    expect(pre).to_contain_text("Docs MCP E2E")
+    assert "t-e2e" not in pre.inner_text()
+    dialog.get_by_role("button", name="Chiudi scheda tecnica", exact=True).click()
+    page.screenshot(path=str(output / "e2e-extensible-flowgraph.png"), full_page=True)
+
+
 def run_indexed_workbench_checks(browser, output: Path):
     with tempfile.TemporaryDirectory(prefix="e2e-workbench-") as directory:
         root = Path(directory)
@@ -245,6 +439,21 @@ def run_indexed_workbench_checks(browser, output: Path):
         app = create_app(store.root, counter=counter)
         server, port, listener, thread = start_server(app)
         original_retrieve = retrieval_mod.retrieve
+        original_transport = providers_mod._DEFAULT_TRANSPORT
+        prev_local_exec = os.environ.get("RAG_ALLOW_LOCAL_EXECUTION")
+        os.environ["RAG_ALLOW_LOCAL_EXECUTION"] = "1"
+
+        def mock_provider_transport(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/v1/models"):
+                return httpx.Response(
+                    200, json={"data": [{"id": "llama3.2"}, {"id": "nomic-embed-text"}]}
+                )
+            if url.endswith("/api/tags"):
+                return httpx.Response(200, json={"models": [{"name": "llama3.2"}]})
+            return httpx.Response(404, json={"error": f"Unexpected mock request: {url}"})
+
+        providers_mod._DEFAULT_TRANSPORT = httpx.MockTransport(mock_provider_transport)
 
         def slow_retrieve_on_marker(*args, **kwargs):
             query_text = kwargs.get("query") if "query" in kwargs else (args[2] if len(args) > 2 else "")
@@ -485,12 +694,21 @@ def run_indexed_workbench_checks(browser, output: Path):
             page.get_by_role("button", name="Conferma eliminazione", exact=True).click()
             expect(page.get_by_label("Connessione MCP", exact=True)).to_have_value("")
 
-            # 11. Mobile responsiveness (390x844)
+            # 11. Extensible AI providers, Skills/Python, Office/HTML, inline Agent & Technical Export v2
+            run_extensible_features_e2e(page, context, port, root, output)
+
+            # 12. Mobile responsiveness (390x844) across primary views
             page.set_viewport_size({"width": 390, "height": 844})
             page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
             page.wait_for_timeout(300)
             assert_no_horizontal_overflow(page)
             page.screenshot(path=str(output / "e2e-flowgraph-mobile.png"), full_page=True)
+            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+            page.wait_for_timeout(200)
+            assert_no_horizontal_overflow(page)
+            page.get_by_role("button", name="Apri impostazioni", exact=True).click()
+            page.wait_for_timeout(200)
+            assert_no_horizontal_overflow(page)
             page.get_by_role("button", name="Apri risultati e test", exact=True).click()
             page.wait_for_timeout(200)
             assert_no_horizontal_overflow(page)
@@ -501,6 +719,11 @@ def run_indexed_workbench_checks(browser, output: Path):
             context.close()
         finally:
             retrieval_mod.retrieve = original_retrieve
+            providers_mod._DEFAULT_TRANSPORT = original_transport
+            if prev_local_exec is None:
+                os.environ.pop("RAG_ALLOW_LOCAL_EXECUTION", None)
+            else:
+                os.environ["RAG_ALLOW_LOCAL_EXECUTION"] = prev_local_exec
             stop_server(server, listener, thread)
 
 

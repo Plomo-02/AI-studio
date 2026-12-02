@@ -311,7 +311,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 <input
                   aria-label="Nome nuova skill"
                   placeholder="rag-citations"
-                  pattern="^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$"
+                  pattern="^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,79}$"
                   required
                   disabled={busy}
                   value={name}
