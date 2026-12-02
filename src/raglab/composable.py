@@ -38,6 +38,8 @@ from raglab.pipeline_models import (
     split_provider_override,
 )
 from raglab.progress import ExecutionCancelledError
+from raglab.python_tools import get_python_tool
+from raglab.skills_store import get_skill
 
 
 def selected_indexes(graph, base, store):
@@ -274,18 +276,78 @@ def execution_plan(
                 + int(node.type == "agent_loop")
             )
             sources = tool_sources(node.id)
-            mcp_count = len(
-                {
-                    MCPToolsConfig.model_validate(n.parameters).connection_id
-                    for n in sources
-                    if n.type == "mcp_tools" and n.id not in error_nodes
-                }
-            )
+            seen_tool_names: dict[str, tuple[str, str]] = {}
+
+            def register_tool_name(
+                kind_tag: str,
+                identifier: str,
+                name: str,
+                *,
+                target_node_id: str = node.id,
+                seen_map: dict[str, tuple[str, str]] = seen_tool_names,
+            ) -> None:
+                nonlocal ready
+                existing = seen_map.get(name)
+                if existing is not None and existing != (kind_tag, identifier):
+                    ready = False
+                    warnings.append(f"{target_node_id}: Due tool collegati usano lo stesso nome: {name}")
+                else:
+                    seen_map[name] = (kind_tag, identifier)
+
+            for ref in config.skills:
+                try:
+                    get_skill(store, ref.skill_id)
+                except ValueError as error:
+                    ready = False
+                    warnings.append(f"{node.id}: {error}")
+
+            for src in sources:
+                if src.type == "tools" and src.id not in error_nodes:
+                    for identifier in ToolsConfig.model_validate(src.parameters).custom_tools:
+                        try:
+                            ep = endpoint(store, identifier)
+                            register_tool_name("endpoint", identifier, ep["name"])
+                        except ValueError:
+                            pass
+
+            inline_tools = config.inline_tools
+            if inline_tools is not None:
+                for identifier in inline_tools.custom_endpoint_tools:
+                    try:
+                        ep = endpoint(store, identifier)
+                        register_tool_name("endpoint", identifier, ep["name"])
+                    except ValueError as error:
+                        ready = False
+                        warnings.append(f"{node.id}: {error}")
+                for identifier in inline_tools.custom_python_tools:
+                    try:
+                        py = get_python_tool(store, identifier)
+                        register_tool_name("python", identifier, py["name"])
+                    except ValueError as error:
+                        ready = False
+                        warnings.append(f"{node.id}: {error}")
+
+            for ref in config.inline_mcp_connections:
+                try:
+                    remote = connection(store, ref.connection_id)
+                    if remote.get("auth") == "oauth" and not remote.get("authorized"):
+                        raise ValueError("Completa l’accesso al servizio nelle impostazioni MCP")
+                except ValueError as error:
+                    ready = False
+                    warnings.append(f"{node.id}: {error}")
+
+            mcp_ids = {
+                MCPToolsConfig.model_validate(n.parameters).connection_id
+                for n in sources
+                if n.type == "mcp_tools" and n.id not in error_nodes
+            } | {ref.connection_id for ref in config.inline_mcp_connections}
+            mcp_ids.discard(None)
+            mcp_count = len(mcp_ids)
             has_endpoints = any(
                 n.type == "tools" and ToolsConfig.model_validate(n.parameters).custom_tools
                 for n in sources
                 if n.id not in error_nodes
-            )
+            ) or bool(inline_tools and inline_tools.custom_endpoint_tools)
             if mcp_count or has_endpoints:
                 calls += iterations * (config.max_tool_calls + 3 * mcp_count)
             has_index = any(e.target == node.id and e.target_port == "index" for e in graph.edges)
@@ -293,7 +355,7 @@ def execution_plan(
                 n.type == "tools" and "search" in ToolsConfig.model_validate(n.parameters).enabled
                 for n in sources
                 if n.id not in error_nodes
-            )
+            ) or bool(inline_tools and "search" in inline_tools.enabled)
             uses_retrieval = node.type == "self_rag" or (
                 has_index and (node.type == "reflection_agent" or has_search)
             )

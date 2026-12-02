@@ -1,15 +1,55 @@
 """Contratti dei nodi componibili; i segreti MCP rimangono nel workspace."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
 from raglab.models import Contract
 from raglab.pipeline_models import MemoryConfig, ModelName, ProviderId
 
+HEX_ID_PATTERN = r"^[0-9a-f]{32}$"
+
+
+def _validate_unique_hex_ids(value: list[str] | tuple[str, ...]) -> list[str]:
+    if len(value) != len(set(value)) or any(
+        len(item) != 32 or any(c not in "0123456789abcdef" for c in item) for item in value
+    ):
+        raise ValueError("I riferimenti ai tool devono essere ID univoci di 32 caratteri esadecimali")
+    return list(value)
+
 
 class IndexRefConfig(Contract):
     index_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class InlineSkillRef(Contract):
+    skill_id: str = Field(pattern=HEX_ID_PATTERN)
+    mode: Literal["on_demand", "always_on"] = "on_demand"
+
+
+class InlineToolsSpec(Contract):
+    enabled: list[Literal["search", "read_document", "calculator"]] = Field(default_factory=list)
+    custom_endpoint_tools: list[str] = Field(default_factory=list, max_length=100)
+    custom_python_tools: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("custom_endpoint_tools", "custom_python_tools")
+    @classmethod
+    def valid_tool_ids(cls, value: list[str]) -> list[str]:
+        return _validate_unique_hex_ids(value)
+
+
+class InlineMCPConnectionRef(Contract):
+    connection_id: str = Field(pattern=HEX_ID_PATTERN)
+    tools_selection: Literal["all", "subset"] = "all"
+    allowed_tools: tuple[str, ...] = Field(default=(), max_length=100)
+    allow_writes: bool = False
+
+    @field_validator("tools_selection", mode="before")
+    @classmethod
+    def normalize_tools_selection(cls, value: Any) -> Any:
+        if value == "selected":
+            return "subset"
+        return value
 
 
 class AgentConfig(Contract):
@@ -31,6 +71,9 @@ class AgentConfig(Contract):
     require_sources: bool = False
     citation_policy: Literal["corpus", "corpus_or_calculator"] = "corpus"
     memory: MemoryConfig | None = None
+    skills: tuple[InlineSkillRef, ...] = Field(default=(), max_length=50)
+    inline_tools: InlineToolsSpec | None = None
+    inline_mcp_connections: tuple[InlineMCPConnectionRef, ...] = Field(default=(), max_length=32)
 
     @model_validator(mode="after")
     def candidate_budget(self) -> "AgentConfig":
@@ -94,11 +137,7 @@ class ToolsConfig(Contract):
     @field_validator("custom_tools")
     @classmethod
     def valid_tools(cls, value):
-        if len(value) != len(set(value)) or any(
-            len(item) != 32 or any(c not in "0123456789abcdef" for c in item) for item in value
-        ):
-            raise ValueError("I riferimenti ai tool devono essere ID univoci di 32 caratteri esadecimali")
-        return value
+        return _validate_unique_hex_ids(value)
 
 
 class MCPToolsConfig(Contract):
