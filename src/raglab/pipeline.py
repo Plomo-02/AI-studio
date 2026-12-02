@@ -10,7 +10,14 @@ import numpy as np
 from raglab.embeddings import OpenRouterEmbedder, read_vectors
 from raglab.generation import ConfigurationError, GenerationError, LLMConfig, OpenRouterGenerator
 from raglab.models import Hit
-from raglab.pipeline_models import HyDEConfig, MMRConfig, MultiQueryConfig, QueryBundle, SearchInput
+from raglab.pipeline_models import (
+    HyDEConfig,
+    MMRConfig,
+    MultiQueryConfig,
+    QueryBundle,
+    SearchInput,
+    split_provider_override,
+)
 from raglab.retrieval import select_hits
 from raglab.storage import write_json
 
@@ -132,14 +139,14 @@ class TrackedEmbedder:
         return self.ledger.call("embedding", estimate, lambda: self.embedder.embed(texts))
 
 
-def json_task(kind, config, system, payload, ledger, generator=None, max_output=768):
+def json_task(kind, config, system, payload, ledger, generator=None, max_output=768, *, provider_id=None):
     from raglab.providers import ProviderClientConfig, resolve_client_config
 
     if generator is None:
         resolved = resolve_client_config(
             getattr(ledger, "store", None),
             role="generation",
-            provider_id=getattr(config, "provider_id", None),
+            provider_id=provider_id if provider_id is not None else getattr(config, "provider_id", None),
             model=getattr(config, "model", None),
             max_output_tokens=max_output,
         )
@@ -163,7 +170,8 @@ def json_task(kind, config, system, payload, ledger, generator=None, max_output=
 
 
 def multi_query(bundle: QueryBundle, params, ledger, generator=None):
-    config = MultiQueryConfig.model_validate(params)
+    provider_id, clean_params = split_provider_override(params)
+    config = MultiQueryConfig.model_validate(clean_params)
     system = (
         "Generate alternative search queries for the question. "
         "Preserve intent and exact technical identifiers. "
@@ -172,7 +180,13 @@ def multi_query(bundle: QueryBundle, params, ledger, generator=None):
         f"Language: {config.language}."
     )
     content, diagnostics = json_task(
-        "multi_query", config, system, {"question": bundle.effective}, ledger, generator
+        "multi_query",
+        config,
+        system,
+        {"question": bundle.effective},
+        ledger,
+        generator,
+        provider_id=provider_id,
     )
     try:
         raw = json.loads(content)

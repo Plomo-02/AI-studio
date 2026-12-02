@@ -14,7 +14,14 @@ from raglab.metrics import run_metrics
 from raglab.models import ChunkConfig, RetrievalConfig
 from raglab.pdf_models import ParseConfig
 from raglab.pipeline import Ledger
-from raglab.pipeline_models import GenerateConfig, HyDEConfig, MultiQueryConfig, RerankConfig, RewriteConfig
+from raglab.pipeline_models import (
+    GenerateConfig,
+    HyDEConfig,
+    MultiQueryConfig,
+    RerankConfig,
+    RewriteConfig,
+    split_provider_override,
+)
 from raglab.service import query
 
 
@@ -280,9 +287,11 @@ def test_model_discovery_v1_models_and_ollama_api_tags_fallback(tmp_path, counte
 
 
 def test_local_model_validation_allows_local_slugs_and_rejects_whitespace():
-    assert GenerateConfig(model="llama3.2", provider_id="ollama-local").model == "llama3.2"
+    assert split_provider_override({"model": "llama3.2", "provider_id": "ollama-local"})[0] == "ollama-local"
+    assert GenerateConfig(model="llama3.2").model == "llama3.2"
     assert AgentConfig(model="qwen2.5:14b", provider_id="ollama-local").model == "qwen2.5:14b"
-    assert MultiQueryConfig(model="mistral", provider_id="p1").provider_id == "p1"
+    assert split_provider_override({"model": "mistral", "provider_id": "p1"}) == ("p1", {"model": "mistral"})
+    assert MultiQueryConfig(model="mistral").model == "mistral"
     assert HyDEConfig(model="phi4", provider_id="p1").model == "phi4"
     assert RewriteConfig(model="llama3.2", provider_id="p1").model == "llama3.2"
     assert RerankConfig(model="bge-reranker-v2-m3", provider_id="p1").model == "bge-reranker-v2-m3"

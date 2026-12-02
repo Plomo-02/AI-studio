@@ -9,7 +9,7 @@ from raglab.agent_models import NEW_PARAMETERS, NEW_PORTS, OPTIONAL_INPUTS, is_c
 from raglab.knowledge.agent import GraphAgentConfig
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.models import ChunkConfig, Contract, RetrievalConfig, digest
-from raglab.pipeline_models import PARAMETERS, ContextConfig
+from raglab.pipeline_models import PARAMETERS, ContextConfig, split_provider_override
 
 NODE_PARAMETER_MODELS = {
     "chunk": ChunkConfig,
@@ -165,7 +165,12 @@ class Graph(Contract):
                     add_error("invalid_parameters", message, node.id)
                 return
             try:
-                model.model_validate(node.parameters)
+                _, clean_params = (
+                    split_provider_override(node.parameters)
+                    if node.type in {"generate", "multi_query", "graph_agent"}
+                    else (None, node.parameters)
+                )
+                model.model_validate(clean_params)
             except ValidationError as exc:
                 parts = []
                 for item in exc.errors():
@@ -351,7 +356,8 @@ class Graph(Contract):
                         retrieval_config.mode == "graph" and retrieval_config.seed_mode == "lexical"
                     )
                     if agent:
-                        policy = GraphAgentConfig.model_validate(agent.parameters)
+                        _, agent_params = split_provider_override(agent.parameters)
+                        policy = GraphAgentConfig.model_validate(agent_params)
                         incompatible_hyde = not any(m != "lexical" for m in policy.allowed_seed_modes) or (
                             policy.on_error == "manual" and retrieval_config.seed_mode == "lexical"
                         )

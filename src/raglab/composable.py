@@ -35,6 +35,7 @@ from raglab.pipeline_models import (
     QueryBundle,
     RewriteConfig,
     SearchInput,
+    split_provider_override,
 )
 from raglab.progress import ExecutionCancelledError
 
@@ -385,7 +386,7 @@ def execution_plan(
                     p.count + int(p.include_original)
                     for n in ancestors
                     if n.type == "multi_query" and n.id not in error_nodes
-                    for p in [MultiQueryConfig.model_validate(n.parameters)]
+                    for p in [MultiQueryConfig.model_validate(split_provider_override(n.parameters)[1])]
                 ),
                 default=1,
             )
@@ -419,7 +420,7 @@ def execution_plan(
                             None,
                         )
                         policy = (
-                            GraphAgentConfig.model_validate(planner.parameters)
+                            GraphAgentConfig.model_validate(split_provider_override(planner.parameters)[1])
                             if planner and planner.id not in error_nodes
                             else None
                         )
@@ -754,6 +755,7 @@ def query(
         configured = GraphRetrievalConfig.model_validate(target.parameters)
         knowledge = store.load_knowledge_graph(configured.knowledge_graph_id, index_id=selected.id)
         report["agent_decision"] = {"status": "planning", "knowledge_graph_id": knowledge.id}
+        agent_provider_id, agent_params = split_provider_override(params)
         try:
             _, decision = choose_search(
                 inputs["query"].effective,
@@ -762,11 +764,12 @@ def query(
                 store,
                 embedder.config if embedder else EmbeddingConfig.from_env(),
                 configured,
-                GraphAgentConfig.model_validate(params),
+                GraphAgentConfig.model_validate(agent_params),
                 ledger,
                 task_generator,
                 has_hyde=any(s.embedding_text is not None for s in inputs["query"].searches),
                 audit=report["agent_decision"],
+                provider_id=agent_provider_id,
             )
         except Exception as error:
             report["agent_decision"].update(status="failed", error=str(error))
@@ -850,17 +853,11 @@ def query(
 
     def generate_node(inputs, params):
         model_input = inputs.get("model") or {}
-        configured = GenerateConfig.model_validate(
-            {
-                **params,
-                **({"model": model_input["model"]} if model_input.get("model") else {}),
-                **(
-                    {"provider_id": model_input["provider_id"]}
-                    if not params.get("provider_id") and model_input.get("provider_id")
-                    else {}
-                ),
-            }
-        )
+        gen_provider_id, gen_params = split_provider_override(params)
+        if model_input.get("model"):
+            gen_params["model"] = model_input["model"]
+        configured = GenerateConfig.model_validate(gen_params)
+        effective_provider_id = gen_provider_id or model_input.get("provider_id")
         ctx = inputs["context"]
         node_views[ledger.node_id] = (ctx, ctx.get("evidence", []), ctx.get("evidence_meta", {}))
         if not generate:
@@ -878,10 +875,10 @@ def query(
                 resolved = resolve_client_config(
                     store,
                     role="generation",
-                    provider_id=configured.provider_id,
+                    provider_id=effective_provider_id,
                     model=configured.model,
                     max_output_tokens=configured.max_output_tokens
-                    if "max_output_tokens" in params
+                    if "max_output_tokens" in gen_params
                     else None,
                 )
                 report["generator_config"] = resolved.model_dump(mode="json")

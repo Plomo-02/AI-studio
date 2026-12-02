@@ -8,7 +8,7 @@ from raglab.knowledge.retrieval import knowledge_requirements, validate_knowledg
 from raglab.knowledge.vectors import descriptor_for
 from raglab.models import RetrievalConfig
 from raglab.pipeline import dense_descriptor
-from raglab.pipeline_models import PARAMETERS, MultiQueryConfig, RewriteConfig
+from raglab.pipeline_models import PARAMETERS, MultiQueryConfig, RewriteConfig, split_provider_override
 
 DESCRIPTIONS = {
     "rewrite": ("Query Rewrite", "Rende autonoma la domanda usando la memoria della conversazione.", "llm"),
@@ -395,11 +395,13 @@ def execution_plan(
             raise ValueError(errors[-1]["message"])
     variants = 1
     if "multi_query" in nodes:
-        multi = MultiQueryConfig.model_validate(nodes["multi_query"].parameters)
+        multi = MultiQueryConfig.model_validate(split_provider_override(nodes["multi_query"].parameters)[1])
         variants = multi.count + int(multi.include_original)
     requirements = knowledge_requirements(graph_config) if graph_config else None
     agent = (
-        GraphAgentConfig.model_validate(nodes["graph_agent"].parameters) if "graph_agent" in nodes else None
+        GraphAgentConfig.model_validate(split_provider_override(nodes["graph_agent"].parameters)[1])
+        if "graph_agent" in nodes
+        else None
     )
     requires_dense = (
         requirements["chunk_vectors"] if requirements else config.mode != "bm25"

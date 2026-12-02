@@ -15,7 +15,7 @@ from raglab.knowledge.traversal import adjacency
 from raglab.knowledge.vectors import descriptor_for
 from raglab.models import Contract, digest
 from raglab.pipeline import dense_descriptor, json_task
-from raglab.pipeline_models import ModelName, ProviderId
+from raglab.pipeline_models import ModelName
 from raglab.retrieval import eligible_chunk
 
 FIELDS = {
@@ -59,7 +59,6 @@ LIMITS = {
 
 class GraphAgentConfig(Contract):
     model: ModelName | None = None
-    provider_id: ProviderId | None = None
     allowed_search_modes: tuple[Literal["local", "community", "hybrid", "paths"], ...] = (
         "local",
         "community",
@@ -317,6 +316,7 @@ def choose_search(
     *,
     has_hyde=False,
     audit=None,
+    provider_id: str | None = None,
 ):
     available = capabilities(graph, index, store, embedding_config, policy, base, has_hyde=has_hyde)
     catalog = graph_catalog(question, graph, index, policy, base)
@@ -353,7 +353,14 @@ def choose_search(
         }
         try:
             content, diagnostics = json_task(
-                "graph_agent", policy, system, payload, ledger, generator, policy.max_output_tokens
+                "graph_agent",
+                policy,
+                system,
+                payload,
+                ledger,
+                generator,
+                policy.max_output_tokens,
+                provider_id=provider_id,
             )
             if audit is not None:
                 audit["raw_output"] = content[:12000]

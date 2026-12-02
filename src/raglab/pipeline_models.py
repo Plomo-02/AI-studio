@@ -17,12 +17,25 @@ class ContextConfig(Contract):
     evidence_top_k: int | None = Field(default=None, ge=1, le=100)
 
 
+class ProviderOverrideInput(Contract):
+    provider_id: ProviderId | None = None
+
+
+def split_provider_override(params: dict | None) -> tuple[str | None, dict]:
+    """Estrae e valida `provider_id` senza aggiungerlo ai modelli verificati dall'advisor."""
+    if not isinstance(params, dict) or "provider_id" not in params:
+        return None, dict(params or {})
+    rest = dict(params)
+    raw_provider = rest.pop("provider_id")
+    provider_id = ProviderOverrideInput.model_validate({"provider_id": raw_provider}).provider_id
+    return provider_id, rest
+
+
 class MultiQueryConfig(Contract):
     count: int = Field(default=2, ge=1, le=4)
     include_original: bool = True
     language: Literal["auto", "en", "it"] = "en"
     model: ModelName | None = None
-    provider_id: ProviderId | None = None
 
 
 class HyDEConfig(Contract):
@@ -47,7 +60,6 @@ class RerankConfig(Contract):
 
 class GenerateConfig(Contract):
     model: ModelName | None = None
-    provider_id: ProviderId | None = None
     max_output_tokens: int = Field(default=768, ge=128, le=2048)
 
 

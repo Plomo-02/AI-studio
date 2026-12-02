@@ -360,7 +360,14 @@ def query(
         multi_query,
         tracked_embedder,
     )
-    from raglab.pipeline_models import GenerateConfig, MMRConfig, QueryBundle, RerankConfig, SearchInput
+    from raglab.pipeline_models import (
+        GenerateConfig,
+        MMRConfig,
+        QueryBundle,
+        RerankConfig,
+        SearchInput,
+        split_provider_override,
+    )
     from raglab.reranking import OpenRouterReranker, rerank_estimate
 
     ledger = Ledger(store, run_id, max_api_calls, max_estimated_tokens)
@@ -512,10 +519,12 @@ def query(
     def graph_agent_handler(inputs, params):
         from raglab.knowledge.agent import GraphAgentConfig, choose_search
 
+        agent_provider_id, agent_params = split_provider_override(params)
+        agent_policy = GraphAgentConfig.model_validate(agent_params)
         report["agent_decision"] = {
             "status": "planning",
             "knowledge_graph_id": frozen_knowledge.id,
-            "policy": GraphAgentConfig.model_validate(params).model_dump(mode="json"),
+            "policy": agent_policy.model_dump(mode="json"),
         }
         try:
             _, decision = choose_search(
@@ -525,11 +534,12 @@ def query(
                 store,
                 actual_embedder.config,
                 configured_retrieval,
-                GraphAgentConfig.model_validate(params),
+                agent_policy,
                 ledger,
                 task_generator,
                 has_hyde=any(n.type == "hyde" for n in graph.nodes),
                 audit=report["agent_decision"],
+                provider_id=agent_provider_id,
             )
         except Exception as error:
             report["agent_decision"].update(status="failed", error=str(error))
@@ -600,7 +610,8 @@ def query(
         }
 
     def generate_handler(inputs, params):
-        configured = GenerateConfig.model_validate(params)
+        gen_provider_id, gen_params = split_provider_override(params)
+        configured = GenerateConfig.model_validate(gen_params)
         answer_question = inputs["query"].effective
         if not generate:
             return {"answer": None, "diagnostics": {"bypassed": True, "reason": "Generazione disattivata"}}
@@ -617,10 +628,10 @@ def query(
                 llm_config = resolve_client_config(
                     store,
                     role="generation",
-                    provider_id=configured.provider_id,
+                    provider_id=gen_provider_id,
                     model=configured.model,
                     max_output_tokens=configured.max_output_tokens
-                    if "max_output_tokens" in params
+                    if "max_output_tokens" in gen_params
                     else None,
                 )
                 report["generator_config"] = llm_config.model_dump(mode="json")
