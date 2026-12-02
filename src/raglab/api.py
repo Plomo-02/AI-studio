@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
@@ -13,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from raglab.config import PlatformConfig
+from raglab.config import PlatformConfig, is_local_execution_enabled
 from raglab.embeddings import EmbeddingConfig, OpenRouterEmbedder, indexing_plan, prepare_vectors
 from raglab.evaluation import load_questions
 from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError, LLMConfig
@@ -28,6 +29,7 @@ from raglab.models import ChunkConfig, RetrievalConfig
 from raglab.observability import flush as flush_observability
 from raglab.pipeline_models import RewriteConfig
 from raglab.progress import current as progress_current
+from raglab.runtime import local_execution
 from raglab.service import load_counter, query
 from raglab.storage import ResourceConflictError, ResourceNotFoundError, Store
 
@@ -101,9 +103,17 @@ def create_app(
     task_generator=None,
     reranker=None,
     config: PlatformConfig | None = None,
+    allow_local_execution: bool | None = None,
 ) -> FastAPI:
     load_dotenv(Path.cwd() / ".env", override=False)
     platform_config = config or PlatformConfig.from_env()
+    if allow_local_execution is not None:
+        platform_config = replace(platform_config, allow_local_execution=allow_local_execution)
+    local_execution_override: bool | None = (
+        allow_local_execution
+        if allow_local_execution is not None
+        else (config.allow_local_execution if config is not None else None)
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -113,6 +123,7 @@ def create_app(
 
     app = FastAPI(title="AI Studio", version="0.2.0", lifespan=lifespan)
     app.state.config = platform_config
+    app.state.local_execution_override = local_execution_override
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform_config.allowed_hosts))
     store = Store(workspace)
     from raglab.agent_tools import install as install_tools
@@ -121,6 +132,12 @@ def create_app(
     from raglab.endpoint_tools import install as install_endpoint_tools
 
     install_endpoint_tools(app, store)
+    from raglab.python_tools import install as install_python_tools
+
+    install_python_tools(app, store)
+    from raglab.skills_store import install as install_skills
+
+    install_skills(app, store)
     from raglab.decisions import install as install_decisions
 
     install_decisions(app, store)
@@ -144,7 +161,11 @@ def create_app(
             origin = request.headers.get("origin")
             if not active_config.is_origin_allowed(origin):
                 return JSONResponse({"detail": "Origine non consentita"}, status_code=403)
-        response = await call_next(request)
+        token = local_execution.set(is_local_execution_enabled(app_state=request.app.state))
+        try:
+            response = await call_next(request)
+        finally:
+            local_execution.reset(token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Cache-Control"] = "no-store"
@@ -267,6 +288,7 @@ def create_app(
             "llm_configured": configured,
             "configuration_error": error,
             "reasoning_enabled": reasoning,
+            "allow_local_execution": is_local_execution_enabled(app_state=app.state),
             "index": info,
             "semantic": semantic,
         }

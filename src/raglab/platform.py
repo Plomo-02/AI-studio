@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -52,9 +53,17 @@ def create_app(
     *,
     workspace_factory=None,
     config: PlatformConfig | None = None,
+    allow_local_execution: bool | None = None,
 ):
     load_dotenv(Path.cwd() / ".env", override=False)
     platform_config = config or PlatformConfig.from_env()
+    if allow_local_execution is not None:
+        platform_config = replace(platform_config, allow_local_execution=allow_local_execution)
+    local_execution_override: bool | None = (
+        allow_local_execution
+        if allow_local_execution is not None
+        else (config.allow_local_execution if config is not None else None)
+    )
     accounts = Accounts(workspace)
 
     @asynccontextmanager
@@ -66,6 +75,7 @@ def create_app(
     app = FastAPI(title="AI Studio · account personali", lifespan=lifespan)
     app.state.accounts = accounts
     app.state.config = platform_config
+    app.state.local_execution_override = local_execution_override
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform_config.allowed_hosts))
     workspaces, apps_lock, attempts = {}, threading.RLock(), {}
     catalog, catalog_lock = {"at": 0, "models": []}, threading.Lock()
@@ -83,11 +93,16 @@ def create_app(
             if user["id"] not in workspaces:
                 if workspace_factory is None:
                     workspace_app = create_workspace_app(
-                        accounts.workspace(user), tokenizer_dir, config=platform_config
+                        accounts.workspace(user),
+                        tokenizer_dir,
+                        config=platform_config,
+                        allow_local_execution=local_execution_override,
                     )
                 else:
                     workspace_app = workspace_factory(accounts.workspace(user), tokenizer_dir)
                     workspace_app.state.config = platform_config
+                    if local_execution_override is not None:
+                        workspace_app.state.local_execution_override = local_execution_override
                     if not hasattr(workspace_app.state, "locks"):
                         workspace_app.state.locks = ResourceLockRegistry()
                 workspaces[user["id"]] = workspace_app

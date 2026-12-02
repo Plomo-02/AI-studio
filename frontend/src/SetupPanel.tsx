@@ -3,7 +3,9 @@ import { Bot, Check, Cpu, LogOut, Plus, RefreshCw, Save, Trash2, UserCheck, Wren
 import { api } from './api';
 import type { Account } from './AccountGate';
 import { MCPConnections } from './MCPConnections';
+import { PythonToolsPanel } from './PythonToolsPanel';
 import { SearchablePicker, type PickerItem } from './SearchablePicker';
+import { SkillsPanel } from './SkillsPanel';
 
 type Config = Record<string, unknown>;
 type Model = {
@@ -583,22 +585,28 @@ export function SetupPanel({
       <section className="panel setup-card">
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">02 / INTEGRAZIONI CENTRALIZZATE</span>
-            <h2>Connessioni MCP e Decision Model.</h2>
+            <span className="eyebrow">02 / STRUMENTI E SKILL</span>
+            <h2>MCP, Script Python, Skill e Decision Model.</h2>
             <p>
-              Configura qui i server MCP (OAuth o Bearer) e i Decision Model Jev/Laya usati dai
-              nodi del Flowgraph.
+              Configura qui i server MCP (HTTP o locale stdio), gli script Python custom, la
+              libreria Skill SKILL.md e i Decision Model Jev/Laya usati dai nodi del Flowgraph.
             </p>
           </div>
         </div>
         <div className="setup-integrations-grid">
           <div className="setup-subpanel">
-            <h3>Server MCP</h3>
+            <h3>Server MCP (HTTP &amp; stdio)</h3>
             <MCPConnections
               value={mcpSelection}
               onChange={(key, val) => setMcpSelection(prev => ({ ...prev, [key]: val }))}
               disabled={disabled}
             />
+          </div>
+          <div className="setup-subpanel">
+            <PythonToolsPanel disabled={disabled} />
+          </div>
+          <div className="setup-subpanel">
+            <SkillsPanel disabled={disabled} />
           </div>
           <div className="setup-subpanel">
             <div className="setup-subpanel-header">

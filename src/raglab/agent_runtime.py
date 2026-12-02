@@ -52,54 +52,71 @@ class Toolset:
         self.embedder = embedder
         self.catalog, self.calls, self.hits, self.clients = {}, [], [], {}
         self.endpoints = {}
+        self._mcp_clients = []
         mcp_catalogs = {}
-        for bundle in bundles:
-            for item in bundle or []:
-                if item["kind"] == "local":
-                    for name in item["enabled"]:
-                        if name in {"search", "read_document"} and index is None:
+        try:
+            for bundle in bundles:
+                for item in bundle or []:
+                    if item["kind"] == "local":
+                        for name in item["enabled"]:
+                            if name in {"search", "read_document"} and index is None:
+                                continue
+                            self.catalog[name] = {"name": name, **LOCAL_TOOLS[name]}
+                        for identifier in item.get("custom_tools", []):
+                            tool = endpoint(store, identifier, private=True)
+                            name = tool["name"]
+                            if name in self.endpoints and self.endpoints[name]["id"] != identifier:
+                                raise ValueError("Due tool collegati usano lo stesso nome: " + name)
+                            self.catalog[name] = {
+                                "name": name,
+                                "description": tool["description"],
+                                "inputSchema": tool["input_schema"],
+                            }
+                            self.endpoints[name] = tool
+                    else:
+                        if item.get("tools_selection") == "selected" and not item["allowed_tools"]:
                             continue
-                        self.catalog[name] = {"name": name, **LOCAL_TOOLS[name]}
-                    for identifier in item.get("custom_tools", []):
-                        tool = endpoint(store, identifier, private=True)
-                        name = tool["name"]
-                        if name in self.endpoints and self.endpoints[name]["id"] != identifier:
-                            raise ValueError("Due tool collegati usano lo stesso nome: " + name)
-                        self.catalog[name] = {
-                            "name": name,
-                            "description": tool["description"],
-                            "inputSchema": tool["input_schema"],
-                        }
-                        self.endpoints[name] = tool
-                else:
-                    if item.get("tools_selection") == "selected" and not item["allowed_tools"]:
-                        continue
-                    identifier = item["connection_id"]
-                    if identifier not in mcp_catalogs:
-                        client = MCPClient(connection(store, identifier, private=True), ledger=ledger)
-                        mcp_catalogs[identifier] = (client, client.discover())
-                    client, discovered = mcp_catalogs[identifier]
-                    for tool in discovered:
-                        try:
-                            tool_headers(tool.get("inputSchema", {}), {})
-                        except ValueError:
-                            continue
-                        if (item["allowed_tools"] or item.get("tools_selection") == "selected") and tool[
-                            "name"
-                        ] not in item["allowed_tools"]:
-                            continue
-                        if (
-                            not item["allow_writes"]
-                            and tool.get("annotations", {}).get("readOnlyHint") is not True
-                        ):
-                            continue
-                        name = "mcp_" + item["connection_id"][:8] + "_" + tool["name"]
-                        self.catalog[name] = {
-                            "name": name,
-                            "description": tool.get("description", ""),
-                            "inputSchema": tool.get("inputSchema", {"type": "object"}),
-                        }
-                        self.clients[name] = (client, tool)
+                        identifier = item["connection_id"]
+                        if identifier not in mcp_catalogs:
+                            client = MCPClient(connection(store, identifier, private=True), ledger=ledger)
+                            if hasattr(client, "__enter__"):
+                                client.__enter__()
+                            self._mcp_clients.append(client)
+                            mcp_catalogs[identifier] = (client, client.discover())
+                        client, discovered = mcp_catalogs[identifier]
+                        for tool in discovered:
+                            try:
+                                tool_headers(tool.get("inputSchema", {}), {})
+                            except ValueError:
+                                continue
+                            if (item["allowed_tools"] or item.get("tools_selection") == "selected") and tool[
+                                "name"
+                            ] not in item["allowed_tools"]:
+                                continue
+                            if (
+                                not item["allow_writes"]
+                                and tool.get("annotations", {}).get("readOnlyHint") is not True
+                            ):
+                                continue
+                            name = "mcp_" + item["connection_id"][:8] + "_" + tool["name"]
+                            self.catalog[name] = {
+                                "name": name,
+                                "description": tool.get("description", ""),
+                                "inputSchema": tool.get("inputSchema", {"type": "object"}),
+                            }
+                            self.clients[name] = (client, tool)
+        except Exception:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        for client in self._mcp_clients:
+            if hasattr(client, "close"):
+                try:
+                    client.close()
+                except Exception:
+                    pass
+        self._mcp_clients.clear()
 
     @traced("strumento", kind="tool", fields=("name", "arguments"))
     def call(self, name, arguments):
@@ -237,6 +254,48 @@ def run_agent(
         retrieval_config=retrieval_config,
         embedder=embedder,
     )
+    try:
+        return _execute_agent_steps(
+            kind,
+            inputs,
+            config,
+            retrieval_config,
+            query,
+            hits,
+            tools,
+            index,
+            store,
+            counter,
+            ledger,
+            generator,
+            context_index=context_index,
+            audit=audit,
+            memory=memory,
+            embedder=embedder,
+        )
+    finally:
+        tools.close()
+
+
+def _execute_agent_steps(
+    kind,
+    inputs,
+    config,
+    retrieval_config,
+    query,
+    hits,
+    tools,
+    index,
+    store,
+    counter,
+    ledger,
+    generator,
+    *,
+    context_index=None,
+    audit=None,
+    memory=None,
+    embedder=None,
+):
     history, steps, responses, warnings = [], [], [], []
     if audit is not None:
         audit.update(
