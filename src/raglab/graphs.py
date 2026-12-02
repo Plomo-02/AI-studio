@@ -401,6 +401,57 @@ class Graph(Contract):
         return active_order, errors
 
 
+def validate_provider_capabilities(
+    graph: Graph,
+    store,
+    *,
+    active_ids: set[str] | None = None,
+) -> tuple[list[str], bool]:
+    """Validate node AI provider capabilities against workspace profiles and suggest local alternatives."""
+    if store is None:
+        return [], True
+    from raglab.pipeline_models import RerankConfig
+    from raglab.providers import resolve_provider_profile
+
+    warnings: list[str] = []
+    ready = True
+    for node in graph.nodes:
+        if active_ids is not None and node.id not in active_ids:
+            continue
+        if node.type != "rerank":
+            continue
+        try:
+            configured = RerankConfig.model_validate(node.parameters)
+        except ValidationError:
+            continue
+        if configured.mode == "cross_encoder_local":
+            ready = False
+            warnings.append(
+                f"{node.id}: La modalità cross_encoder_local richiede l'extra opzionale .[local-ml]; "
+                "usa api_rerank, llm_rerank o il nodo mmr."
+            )
+            continue
+        try:
+            profile = resolve_provider_profile(store, role="rerank", provider_id=configured.provider_id)
+        except ValueError as err:
+            ready = False
+            warnings.append(f"{node.id}: {err}")
+            continue
+        if configured.mode == "api_rerank" and not profile.capabilities.rerank:
+            ready = False
+            warnings.append(
+                f"{node.id}: Il profilo AI «{profile.name}» non supporta l'endpoint /rerank; "
+                "usa la modalità locale llm_rerank oppure il nodo mmr."
+            )
+        elif configured.mode == "llm_rerank" and not profile.capabilities.chat:
+            ready = False
+            warnings.append(
+                f"{node.id}: Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta da "
+                "llm_rerank; seleziona un profilo chat oppure usa il nodo mmr."
+            )
+    return warnings, ready
+
+
 INGESTION = {
     "documents": ({}, {"documents": "Documents"}),
     "parse": ({"documents": "Documents"}, {"text": "CanonicalDocuments"}),

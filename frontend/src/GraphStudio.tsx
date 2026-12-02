@@ -60,7 +60,7 @@ import { ApiError, api } from './api';
 import { AgentFields, ToolFields, agentKinds } from './AgentFields';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConnectionFields } from './ConnectionFields';
-import { RouterFields } from './DecisionFields';
+import { RerankFields, RouterFields } from './DecisionFields';
 import {
   clearActiveExecution,
   findActiveExecutionId,
@@ -2357,16 +2357,13 @@ export function GraphStudio({
                   )}
 
                   {kind === 'rerank' && (
-                    <>
-                      {text('model', 'Modello reranker', 'qwen/qwen3-reranker-8b')}
-                      {numeric('top_k', 'Top-k reranking', 1, 20)}
-                      {numeric('max_documents', 'Budget documenti rerank', 1, 100)}
-                      {numeric('max_input_bytes', 'Budget input rerank (byte)', 1000, 200000, 1000)}
-                      <small>
-                        Endpoint rerank OpenRouter, senza retry o fallback automatici. Il costo effettivo viene
-                        registrato.
-                      </small>
-                    </>
+                    <RerankFields
+                      key={selected.id}
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      onChange={(k, v) => changeParam(k, v)}
+                      disabled={disabled}
+                      model={status.model}
+                    />
                   )}
 
                   {['mmr', 'rerank'].includes(kind ?? '') &&

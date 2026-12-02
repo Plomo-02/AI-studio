@@ -288,6 +288,8 @@ class ProviderClientConfig(Contract):
     provider_kind: ProviderKind
     base_url: str
     chat_path: str = "/chat/completions"
+    embeddings_path: str = "/embeddings"
+    rerank_path: str = "/rerank"
     model: str
     api_key: SecretStr = Field(default_factory=lambda: SecretStr(""), repr=False, exclude=True)
     custom_headers: dict[str, str] = Field(default_factory=dict, repr=False, exclude=True)
@@ -298,10 +300,19 @@ class ProviderClientConfig(Contract):
     reasoning_enabled: bool | None = False
     reasoning_effort: Literal["minimal", "low", "medium", "high", "xhigh", "max"] | None = None
     providers: tuple[str, ...] = ()
+    capabilities: ProviderCapabilities = Field(default_factory=ProviderCapabilities)
 
     @property
     def chat_endpoint(self) -> str:
         return provider_operation_url_parts(self.base_url, self.provider_kind, self.chat_path)
+
+    @property
+    def embeddings_endpoint(self) -> str:
+        return provider_operation_url_parts(self.base_url, self.provider_kind, self.embeddings_path)
+
+    @property
+    def rerank_endpoint(self) -> str:
+        return provider_operation_url_parts(self.base_url, self.provider_kind, self.rerank_path)
 
     def build_headers(self) -> dict[str, str]:
         headers = dict(self.custom_headers)
@@ -826,17 +837,26 @@ def resolve_provider_profile(
 
 def _pick_default_model(
     profile: AIProviderProfile,
-    role: Literal["generation", "vision"],
+    role: Literal["generation", "vision", "embedding", "rerank"],
     roles: RoleDefaults,
 ) -> str:
-    role_model = roles.vision_model if role == "vision" else roles.generation_model
+    role_model = {
+        "generation": roles.generation_model,
+        "vision": roles.vision_model,
+        "embedding": roles.embedding_model,
+        "rerank": roles.rerank_model,
+    }[role]
     if role_model:
         return role_model
     if profile.kind == "openrouter":
         if role == "vision":
             return option("vision_model", DEFAULT_VISION_MODEL).strip() or DEFAULT_VISION_MODEL
+        if role == "embedding":
+            return option("RAG_EMBEDDING_MODEL", "").strip() or "qwen/qwen3-embedding-8b"
+        if role == "rerank":
+            return "qwen/qwen3-reranker-8b"
         return option("RAG_LLM_MODEL", "").strip() or DEFAULT_GENERATION_MODEL
-    cap_key = "vision" if role == "vision" else "chat"
+    cap_key = {"vision": "vision", "embedding": "embeddings", "rerank": "rerank"}.get(role, "chat")
     for item in profile.models_cache:
         if isinstance(item, dict) and item.get("id"):
             caps = item.get("capabilities") or {}
@@ -851,13 +871,13 @@ def _pick_default_model(
 def resolve_client_config(
     store,
     *,
-    role: Literal["generation", "vision"] = "generation",
+    role: Literal["generation", "vision", "embedding", "rerank"] = "generation",
     provider_id: str | None = None,
     model: str | None = None,
     max_output_tokens: int | None = None,
     allow_private_hosts: bool | None = None,
 ) -> ProviderClientConfig:
-    """Resolve full runtime client configuration for generation or vision calls."""
+    """Resolve full runtime client configuration for generation, vision, embedding, or rerank calls."""
     from raglab.generation import ConfigurationError, LLMConfig
 
     roles = load_roles(store)
@@ -880,10 +900,18 @@ def resolve_client_config(
         effective_model = model or (
             roles.vision_model
             if role == "vision" and roles.vision_model
+            else roles.embedding_model
+            if role == "embedding" and roles.embedding_model
+            else roles.rerank_model
+            if role == "rerank" and roles.rerank_model
             else roles.generation_model
             if role == "generation" and roles.generation_model
             else option("vision_model", DEFAULT_VISION_MODEL)
             if role == "vision"
+            else option("RAG_EMBEDDING_MODEL", "qwen/qwen3-embedding-8b")
+            if role == "embedding"
+            else "qwen/qwen3-reranker-8b"
+            if role == "rerank"
             else llm.model
         )
         return ProviderClientConfig(
@@ -891,6 +919,8 @@ def resolve_client_config(
             provider_kind="openrouter",
             base_url=profile.base_url,
             chat_path=profile.chat_path,
+            embeddings_path=profile.embeddings_path,
+            rerank_path=profile.rerank_path,
             model=effective_model,
             api_key=llm.api_key,
             custom_headers=profile.custom_headers,
@@ -901,6 +931,7 @@ def resolve_client_config(
             reasoning_enabled=llm.reasoning_enabled,
             reasoning_effort=llm.reasoning_effort,
             providers=llm.providers,
+            capabilities=profile.capabilities,
         )
 
     key_val = profile.api_key.get_secret_value().strip()
@@ -929,6 +960,8 @@ def resolve_client_config(
         provider_kind=profile.kind,
         base_url=profile.base_url,
         chat_path=profile.chat_path,
+        embeddings_path=profile.embeddings_path,
+        rerank_path=profile.rerank_path,
         model=effective_model,
         api_key=SecretStr(key_val),
         custom_headers=profile.custom_headers,
@@ -938,6 +971,7 @@ def resolve_client_config(
         max_total_tokens=max_total,
         reasoning_enabled=reasoning_enabled if profile.kind == "openrouter" else None,
         providers=providers_tuple if profile.kind == "openrouter" else (),
+        capabilities=profile.capabilities,
     )
 
 

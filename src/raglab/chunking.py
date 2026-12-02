@@ -22,6 +22,18 @@ class TokenCounter:
         return len(self.tokenizer.encode(text, add_special_tokens=special).ids)
 
 
+def resolve_max_embedding_tokens(max_embedding_tokens: int | None = None, embedder=None) -> int:
+    """Resolve and validate the active embedding token limit (default 512 for E5 compatibility)."""
+    limit = max_embedding_tokens
+    if limit is None and embedder is not None:
+        limit = getattr(getattr(embedder, "config", None), "max_embedding_tokens", None)
+    if limit is None:
+        return 512
+    if type(limit) is not int or not 64 <= limit <= 32768:
+        raise ValueError("max_embedding_tokens deve essere un intero tra 64 e 32768")
+    return limit
+
+
 def chunk_document(
     document: Document,
     config: ChunkConfig,
@@ -31,12 +43,21 @@ def chunk_document(
     embedder=None,
     audit=None,
     budget=None,
+    max_embedding_tokens: int | None = None,
 ) -> list[Chunk]:
+    embed_limit = resolve_max_embedding_tokens(max_embedding_tokens, embedder)
     if config.strategy != "tokens":
         from raglab.splitters import split_document
 
         return split_document(
-            document, config, counter, store=store, embedder=embedder, audit=audit, budget=budget
+            document,
+            config,
+            counter,
+            store=store,
+            embedder=embedder,
+            audit=audit,
+            budget=budget,
+            max_embedding_tokens=embed_limit,
         )
     chunks = []
     # PDF: non attraversare pagine. Markdown: finestre a token, sezioni solo come metadati.
@@ -60,7 +81,7 @@ def chunk_document(
                 piece = text[start:end]
                 token_count = counter.count(piece)
                 embedding_count = counter.count("passage: " + piece, special=True)
-                if token_count <= config.max_tokens and embedding_count <= 512:
+                if token_count <= config.max_tokens and embedding_count <= embed_limit:
                     break
                 j -= 1
             if j <= i:

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDialectPayload,
+  checkRerankProviderCapability,
   filterModelsByCapability,
   filterProfilesByCapability,
   formatLocalCostSuffix,
@@ -127,5 +128,35 @@ describe('providerCapabilities', () => {
     expect(items[1].disabled).toBe(true);
     expect(formatLocalCostSuffix('local')).toBe(' (locale)');
     expect(formatLocalCostSuffix('openrouter_usage')).toBe('');
+  });
+
+  it('validates rerank mode compatibility against profile capabilities and suggests local alternatives', () => {
+    const apiOnOllama = checkRerankProviderCapability('api_rerank', OLLAMA);
+    expect(apiOnOllama.compatible).toBe(false);
+    expect(apiOnOllama.warning).toContain('llm_rerank');
+    expect(apiOnOllama.warning).toContain('mmr');
+    expect(apiOnOllama.alternatives).toEqual(['llm_rerank', 'mmr']);
+
+    const llmOnOllama = checkRerankProviderCapability('llm_rerank', OLLAMA);
+    expect(llmOnOllama.compatible).toBe(true);
+    expect(llmOnOllama.warning).toBeNull();
+
+    const apiOnOpenRouter = checkRerankProviderCapability('api_rerank', OPENROUTER);
+    expect(apiOnOpenRouter.compatible).toBe(true);
+    expect(apiOnOpenRouter.warning).toBeNull();
+
+    const embedOnly: AIProviderProfile = {
+      ...OLLAMA,
+      id: 'embed-only',
+      name: 'Embed Only',
+      capabilities: { chat: false, embeddings: true, vision: false, rerank: false, late_chunking: false },
+    };
+    const llmOnEmbedOnly = checkRerankProviderCapability('llm_rerank', embedOnly);
+    expect(llmOnEmbedOnly.compatible).toBe(false);
+    expect(llmOnEmbedOnly.warning).toContain('mmr');
+
+    const crossEncoder = checkRerankProviderCapability('cross_encoder_local', OLLAMA);
+    expect(crossEncoder.compatible).toBe(false);
+    expect(crossEncoder.warning).toContain('local-ml');
   });
 });

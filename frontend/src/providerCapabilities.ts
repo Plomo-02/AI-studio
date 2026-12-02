@@ -181,3 +181,44 @@ export function discoveredModelsToPickerItems(
 export function formatLocalCostSuffix(costSource?: string | null): string {
   return costSource === 'local' ? ' (locale)' : '';
 }
+
+export type RerankMode = 'api_rerank' | 'llm_rerank' | 'cross_encoder_local';
+
+export type RerankCapabilityCheck = {
+  compatible: boolean;
+  warning: string | null;
+  alternatives: string[];
+};
+
+/** Check whether a selected AI provider profile supports the requested reranking mode. */
+export function checkRerankProviderCapability(
+  mode: RerankMode,
+  profile: AIProviderProfile | undefined,
+): RerankCapabilityCheck {
+  if (mode === 'cross_encoder_local') {
+    return {
+      compatible: false,
+      warning:
+        'La modalità cross_encoder_local richiede il pacchetto opzionale .[local-ml]. In alternativa usa api_rerank, llm_rerank o il nodo mmr.',
+      alternatives: ['api_rerank', 'llm_rerank', 'mmr'],
+    };
+  }
+  if (!profile) {
+    return { compatible: true, warning: null, alternatives: [] };
+  }
+  if (mode === 'api_rerank' && !profile.capabilities?.rerank) {
+    return {
+      compatible: false,
+      warning: `Il profilo «${profile.name}» non supporta l'endpoint /rerank. Usa la modalità locale llm_rerank oppure il nodo mmr.`,
+      alternatives: ['llm_rerank', 'mmr'],
+    };
+  }
+  if (mode === 'llm_rerank' && !profile.capabilities?.chat) {
+    return {
+      compatible: false,
+      warning: `Il profilo «${profile.name}» non supporta la capacità Chat richiesta da llm_rerank. Seleziona un profilo chat oppure usa il nodo mmr.`,
+      alternatives: ['mmr'],
+    };
+  }
+  return { compatible: true, warning: null, alternatives: [] };
+}

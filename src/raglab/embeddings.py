@@ -10,11 +10,12 @@ from uuid import uuid4
 
 import httpx
 import numpy as np
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 
 from raglab.generation import OPENROUTER_BASE_URL, ConfigurationError, GenerationError, response_diagnostics
 from raglab.http_client import pooled_client
 from raglab.models import Contract, IndexSnapshot, digest
+from raglab.pipeline_models import ProviderId
 from raglab.runtime import api_key as runtime_key
 from raglab.runtime import option, settings
 from raglab.storage import Store, write_json
@@ -25,9 +26,12 @@ QUERY_TEMPLATE = (
 
 
 class EmbeddingConfig(Contract):
-    model: str = Field(default="qwen/qwen3-embedding-8b", pattern=r"^[^\s/]+/[^\s]+$")
+    model: str = Field(default="qwen/qwen3-embedding-8b", min_length=1, max_length=150, pattern=r"^\S+$")
     provider: str = "deepinfra/us"
-    dimensions: int = Field(default=4096, ge=1, le=65536)
+    provider_id: ProviderId | None = None
+    base_url: str | None = None
+    dimensions: int | None = Field(default=None, ge=1, le=65536)
+    max_embedding_tokens: int = Field(default=512, ge=64, le=32768)
     query_template: str = QUERY_TEMPLATE
     send_dimensions: bool = False
     multimodal_mode: Literal["text", "image", "joint"] = "text"
@@ -41,6 +45,17 @@ class EmbeddingConfig(Contract):
     price_per_million_snapshot: float | None = 0.01
     price_date: str = "2026-10-29"
 
+    @model_validator(mode="before")
+    @classmethod
+    def _default_legacy_dimensions(cls, value):
+        if isinstance(value, dict) and "dimensions" not in value:
+            model = value.get("model", "qwen/qwen3-embedding-8b")
+            provider_id = value.get("provider_id")
+            base_url = value.get("base_url")
+            if model == "qwen/qwen3-embedding-8b" and not provider_id and not base_url:
+                return {**value, "dimensions": 4096}
+        return value
+
     def semantic_hash(self):
         identity = {
             "model": self.model,
@@ -52,6 +67,12 @@ class EmbeddingConfig(Contract):
         }
         if self.multimodal_mode != "text" or self.send_dimensions:
             identity.update(multimodal_mode=self.multimodal_mode, send_dimensions=self.send_dimensions)
+        if self.provider_id is not None or self.base_url is not None or self.max_embedding_tokens != 512:
+            identity.update(
+                provider_id=self.provider_id,
+                base_url=self.base_url,
+                max_embedding_tokens=self.max_embedding_tokens,
+            )
         return digest(identity)
 
     @classmethod
@@ -61,12 +82,23 @@ class EmbeddingConfig(Contract):
             if current is not None and "embedding" in current:
                 return cls.model_validate(current["embedding"])
             model = option("RAG_EMBEDDING_MODEL", "qwen/qwen3-embedding-8b")
+            raw_dims = option("RAG_EMBEDDING_DIMENSIONS", "").strip()
+            dimensions: int | None = (
+                int(raw_dims)
+                if raw_dims and raw_dims.lower() != "auto"
+                else (4096 if model == "qwen/qwen3-embedding-8b" else None)
+            )
+            raw_tokens = option("RAG_EMBEDDING_MAX_TOKENS", "").strip()
+            max_tokens = int(raw_tokens) if raw_tokens else 512
             return cls(
                 model=model,
                 provider=option(
                     "RAG_EMBEDDING_PROVIDER", "deepinfra/us" if model == "qwen/qwen3-embedding-8b" else ""
                 ),
-                dimensions=int(option("RAG_EMBEDDING_DIMENSIONS", "4096")),
+                provider_id=option("RAG_EMBEDDING_PROVIDER_ID", "").strip() or None,
+                base_url=option("RAG_EMBEDDING_BASE_URL", "").strip() or None,
+                dimensions=dimensions,
+                max_embedding_tokens=max_tokens,
                 query_template=QUERY_TEMPLATE if model == "qwen/qwen3-embedding-8b" else "{}",
                 price_per_million_snapshot=0.01 if model == "qwen/qwen3-embedding-8b" else None,
                 cache_revision=option("RAG_EMBEDDING_CACHE_REVISION", "qwen3-retrieval-v1"),
@@ -95,6 +127,129 @@ def read_vectors(store: Store, artifact: str) -> np.ndarray:
     return np.load(io.BytesIO(store.read_bytes(artifact)), allow_pickle=False)
 
 
+def _dimensions_cache_key(config: EmbeddingConfig) -> str:
+    return "embedding-dims:" + digest(
+        {"provider_id": config.provider_id, "base_url": config.base_url, "model": config.model}
+    )
+
+
+def load_detected_dimensions(store: Store | None, config: EmbeddingConfig) -> int | None:
+    """Load previously auto-detected embedding vector dimensionality for (provider_id, base_url, model)."""
+    if store is None:
+        return None
+    key = _dimensions_cache_key(config)
+    try:
+        with store.connection() as db:
+            row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        if row is None:
+            return None
+        dims = int(row[0])
+        return dims if 1 <= dims <= 65536 else None
+    except (ValueError, TypeError, OSError):
+        return None
+
+
+def save_detected_dimensions(store: Store | None, config: EmbeddingConfig, dimensions: int) -> None:
+    """Persist auto-detected embedding vector dimensionality in workspace settings."""
+    if store is None or not 1 <= dimensions <= 65536:
+        return
+    key = _dimensions_cache_key(config)
+    with store.connection() as db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, str(dimensions)))
+
+
+def _profile_model_hints(profile, model: str) -> tuple[int | None, int | None]:
+    dims_hint: int | None = None
+    tokens_hint: int | None = None
+    for item in getattr(profile, "models_cache", ()) or ():
+        if not isinstance(item, dict) or item.get("id") != model:
+            continue
+        raw_dims = item.get("dimensions") or item.get("embedding_dimensions")
+        if type(raw_dims) is int and 1 <= raw_dims <= 65536:
+            dims_hint = raw_dims
+        raw_ctx = item.get("context_length")
+        if type(raw_ctx) is int and raw_ctx >= 64:
+            tokens_hint = min(32768, raw_ctx)
+        break
+    return dims_hint, tokens_hint
+
+
+def resolve_embedding_config(
+    store: Store | None = None,
+    *,
+    provider_id: str | None = None,
+    model: str | None = None,
+    dimensions: int | None = None,
+    max_embedding_tokens: int | None = None,
+) -> EmbeddingConfig:
+    """Resolve effective EmbeddingConfig from workspace provider registry or legacy env defaults."""
+    if store is None and provider_id is None and model is None:
+        cfg = EmbeddingConfig.from_env()
+        updates = {}
+        if dimensions is not None:
+            updates["dimensions"] = dimensions
+        if max_embedding_tokens is not None:
+            updates["max_embedding_tokens"] = max_embedding_tokens
+        return cfg.model_copy(update=updates) if updates else cfg
+
+    from raglab.providers import (
+        BUILTIN_OPENROUTER_ID,
+        _pick_default_model,
+        load_roles,
+        resolve_provider_profile,
+    )
+
+    roles = load_roles(store)
+    try:
+        profile = resolve_provider_profile(store, role="embedding", provider_id=provider_id)
+    except ValueError as err:
+        raise ConfigurationError(str(err)) from None
+
+    if (
+        profile.id == BUILTIN_OPENROUTER_ID
+        and provider_id is None
+        and not roles.embedding_provider_id
+        and not roles.embedding_model
+        and model is None
+    ):
+        cfg = EmbeddingConfig.from_env()
+        updates = {}
+        if dimensions is not None:
+            updates["dimensions"] = dimensions
+        if max_embedding_tokens is not None:
+            updates["max_embedding_tokens"] = max_embedding_tokens
+        return cfg.model_copy(update=updates) if updates else cfg
+
+    try:
+        effective_model = model or roles.embedding_model or _pick_default_model(profile, "embedding", roles)
+    except ValueError as err:
+        raise ConfigurationError(str(err)) from None
+
+    hint_dims, hint_tokens = _profile_model_hints(profile, effective_model)
+    effective_dims = dimensions if dimensions is not None else hint_dims
+    effective_tokens = max_embedding_tokens if max_embedding_tokens is not None else (hint_tokens or 512)
+    is_openrouter = profile.kind == "openrouter"
+    cfg = EmbeddingConfig(
+        model=effective_model,
+        provider=("deepinfra/us" if effective_model == "qwen/qwen3-embedding-8b" else "")
+        if is_openrouter
+        else "",
+        provider_id=profile.id,
+        base_url=profile.base_url,
+        dimensions=effective_dims,
+        max_embedding_tokens=effective_tokens,
+        query_template=QUERY_TEMPLATE if effective_model == "qwen/qwen3-embedding-8b" else "{}",
+        price_per_million_snapshot=(0.01 if effective_model == "qwen/qwen3-embedding-8b" else None)
+        if is_openrouter
+        else 0.0,
+    )
+    if cfg.dimensions is None and store is not None:
+        detected = load_detected_dimensions(store, cfg)
+        if detected is not None:
+            cfg = cfg.model_copy(update={"dimensions": detected})
+    return cfg
+
+
 class OpenRouterEmbedder:
     def __init__(
         self,
@@ -102,14 +257,83 @@ class OpenRouterEmbedder:
         *,
         api_key: SecretStr | None = None,
         transport: httpx.BaseTransport | None = None,
+        store: Store | None = None,
+        profile=None,
     ):
-        self.config = config or EmbeddingConfig.from_env()
+        self.store = store
+        self.profile = profile
+        self.config = config or (
+            resolve_embedding_config(store) if store is not None else EmbeddingConfig.from_env()
+        )
+        if self.config.dimensions is None and self.store is not None:
+            detected = load_detected_dimensions(self.store, self.config)
+            if detected is not None:
+                self.config = self.config.model_copy(update={"dimensions": detected})
         key = runtime_key()
         self.api_key = api_key or SecretStr(key)
         self.transport = transport
 
+    def _resolve_endpoint(self):
+        from raglab import providers as provider_registry
+
+        profile = self.profile
+        if profile is None and self.store is not None and self.config.provider_id is not None:
+            try:
+                profile = provider_registry.resolve_provider_profile(
+                    self.store, role="embedding", provider_id=self.config.provider_id
+                )
+            except ValueError as err:
+                raise ConfigurationError(str(err)) from None
+
+        if profile is not None:
+            try:
+                provider_registry.validate_provider_url(profile.base_url)
+            except ValueError as err:
+                raise ConfigurationError(str(err)) from None
+            kind = profile.kind
+            endpoint = provider_registry.provider_operation_url_parts(
+                profile.base_url, kind, profile.embeddings_path
+            )
+            headers = dict(profile.custom_headers)
+            key_val = profile.api_key.get_secret_value().strip()
+            if not key_val and kind == "openrouter":
+                key_val = self.api_key.get_secret_value().strip()
+            if key_val:
+                headers.setdefault("Authorization", "Bearer " + key_val)
+            return kind, endpoint, headers, key_val, profile.timeout_seconds, profile.id
+
+        if self.config.base_url:
+            try:
+                provider_registry.validate_provider_url(self.config.base_url)
+            except ValueError as err:
+                raise ConfigurationError(str(err)) from None
+            kind = (
+                "openrouter"
+                if self.config.base_url.rstrip("/") == OPENROUTER_BASE_URL
+                else "openai_compatible"
+            )
+            endpoint = provider_registry.provider_operation_url_parts(
+                self.config.base_url, kind, "/embeddings"
+            )
+            key_val = self.api_key.get_secret_value().strip()
+            headers = {"Authorization": "Bearer " + key_val} if key_val else {}
+            return kind, endpoint, headers, key_val, 60.0, self.config.provider_id or kind
+
+        key_val = self.api_key.get_secret_value().strip()
+        return (
+            "openrouter",
+            OPENROUTER_BASE_URL + "/embeddings",
+            {"Authorization": "Bearer " + key_val} if key_val else {},
+            key_val,
+            60.0,
+            self.config.provider_id or "openrouter",
+        )
+
     def embed(self, texts: list) -> tuple[np.ndarray, dict]:
-        if not self.api_key.get_secret_value():
+        from raglab import providers as provider_registry
+
+        provider_kind, endpoint, headers, key_val, timeout_seconds, profile_id = self._resolve_endpoint()
+        if provider_kind == "openrouter" and not key_val:
             raise ConfigurationError("OpenRouter non configurato: OPENROUTER_API_KEY")
         if not texts or any(not text or input_estimate(text) > self.config.max_input_bytes for text in texts):
             raise ValueError("Input embedding vuoto o oltre il limite conservativo; nessun troncamento")
@@ -118,80 +342,130 @@ class OpenRouterEmbedder:
             raise ValueError("Batch embedding oltre il budget conservativo")
         started = time.perf_counter()
         diagnostics = {
-            "gateway": "openrouter",
+            "gateway": provider_kind,
+            "provider_profile_id": profile_id,
+            "provider_kind": provider_kind,
             "model": self.config.model,
-            "provider_requested": self.config.provider,
+            "provider_requested": self.config.provider if provider_kind == "openrouter" else None,
             "requests_attempted": 0,
             "input_token_upper_bound_estimate": estimated,
             "usage": None,
             "cost": None,
             "cache_hit": False,
         }
-        payload = {
-            "model": self.config.model,
-            "input": [{"content": [{"type": "text", "text": t}]} if isinstance(t, str) else t for t in texts]
+        formatted_input = (
+            [{"content": [{"type": "text", "text": t}]} if isinstance(t, str) else t for t in texts]
             if any(isinstance(t, dict) for t in texts)
-            else texts,
-            "encoding_format": "float",
-            "provider": {
-                "allow_fallbacks": False,
-                **({"only": [self.config.provider]} if self.config.provider else {}),
-            },
-        }
-        if self.config.send_dimensions:
+            else texts
+        )
+        if provider_kind == "openrouter":
+            payload = {
+                "model": self.config.model,
+                "input": formatted_input,
+                "encoding_format": "float",
+                "provider": {
+                    "allow_fallbacks": False,
+                    **({"only": [self.config.provider]} if self.config.provider else {}),
+                },
+            }
+        else:
+            payload = {
+                "model": self.config.model,
+                "input": formatted_input,
+            }
+        if self.config.send_dimensions and self.config.dimensions is not None:
             payload["dimensions"] = self.config.dimensions
         if len(json.dumps(payload).encode()) > 32 * 1024 * 1024:
             raise ValueError("Batch multimodale oltre 32 MiB")
+        effective_transport = (
+            self.transport if self.transport is not None else provider_registry._DEFAULT_TRANSPORT
+        )
         try:
-            with pooled_client(transport=self.transport, timeout=60, follow_redirects=False) as client:
+            with pooled_client(
+                transport=effective_transport, timeout=timeout_seconds, follow_redirects=False
+            ) as client:
                 diagnostics["requests_attempted"] = 1
-                response = client.post(
-                    OPENROUTER_BASE_URL + "/embeddings",
-                    json=payload,
-                    headers={"Authorization": "Bearer " + self.api_key.get_secret_value()},
-                )
+                response = client.post(endpoint, json=payload, headers=headers)
                 response.raise_for_status()
                 data = response.json()
         except httpx.HTTPStatusError as error:
+            if provider_kind != "openrouter":
+                diagnostics.update(
+                    {
+                        "cost": 0.0,
+                        "cost_currency": "USD",
+                        "cost_source": "local",
+                        "cost_note": "Locale ($0.00)",
+                    }
+                )
             try:
                 message = str(error.response.json().get("error", {}).get("message", ""))[:500]
-                message = message.replace(self.api_key.get_secret_value(), "[redacted]")
+                if key_val:
+                    message = message.replace(key_val, "[redacted]")
             except (ValueError, AttributeError):
                 message = ""
+            label = "OpenRouter" if provider_kind == "openrouter" else provider_kind
             raise GenerationError(
-                f"Embedding OpenRouter HTTP {error.response.status_code}: {message}; nessun retry",
+                f"Embedding {label} HTTP {error.response.status_code}: {message}; nessun retry",
                 diagnostics,
             ) from None
         except (httpx.RequestError, ValueError):
-            raise GenerationError("Risposta embedding OpenRouter non disponibile", diagnostics) from None
+            if provider_kind != "openrouter":
+                diagnostics.update(
+                    {
+                        "cost": 0.0,
+                        "cost_currency": "USD",
+                        "cost_source": "local",
+                        "cost_note": "Locale ($0.00)",
+                    }
+                )
+            label = "OpenRouter" if provider_kind == "openrouter" else provider_kind
+            raise GenerationError(f"Risposta embedding {label} non disponibile", diagnostics) from None
         if not isinstance(data, dict):
             raise GenerationError("Risposta embedding non valida", diagnostics)
-        diagnostics.update(response_diagnostics(data))
+        diagnostics.update(response_diagnostics(data, provider_kind=provider_kind))
         diagnostics["duration_ms"] = (time.perf_counter() - started) * 1000
         try:
             items = data["data"]
             if len(items) != len(texts) or sorted(item["index"] for item in items) != list(range(len(texts))):
                 raise ValueError("Indici degli embedding mancanti o duplicati")
-            if data.get("model") is not None and str(data["model"]).casefold() not in {
-                self.config.model.casefold(),
-                self.config.model.split("/", 1)[1].casefold(),
-            }:
-                raise ValueError("Modello restituito incompatibile")
-            vectors = normalized(
-                np.array([item["embedding"] for item in sorted(items, key=lambda i: i["index"])]),
-                self.config.dimensions,
-            )
+            if data.get("model") is not None:
+                allowed_models = {self.config.model.casefold()}
+                if "/" in self.config.model:
+                    allowed_models.add(self.config.model.split("/", 1)[1].casefold())
+                returned_model = str(data["model"]).casefold()
+                if (
+                    returned_model not in allowed_models
+                    and returned_model.split(":", 1)[0] not in allowed_models
+                ):
+                    raise ValueError("Modello restituito incompatibile")
+            raw_vectors = np.array([item["embedding"] for item in sorted(items, key=lambda i: i["index"])])
+            if self.config.dimensions is None:
+                if raw_vectors.ndim != 2 or raw_vectors.shape[1] < 1:
+                    raise ValueError("Dimensioni dei vettori non valide")
+                detected = int(raw_vectors.shape[1])
+                vectors = normalized(raw_vectors, detected)
+                self.config = self.config.model_copy(update={"dimensions": detected})
+                save_detected_dimensions(self.store, self.config, detected)
+                diagnostics["dimensions"] = detected
+                diagnostics["dimensions_auto_detected"] = True
+            else:
+                vectors = normalized(raw_vectors, self.config.dimensions)
+                diagnostics["dimensions"] = self.config.dimensions
         except (KeyError, TypeError, ValueError):
             raise GenerationError(
                 "Vettori embedding non validi o dimensioni incompatibili", diagnostics
             ) from None
         usage = diagnostics.get("usage") or {}
         tokens = usage.get("prompt_tokens")
-        diagnostics["cost_estimate_usd"] = (
-            tokens * self.config.price_per_million_snapshot / 1_000_000
-            if type(tokens) is int and tokens >= 0 and self.config.price_per_million_snapshot is not None
-            else None
-        )
+        if provider_kind != "openrouter" and diagnostics.get("cost_source") == "local":
+            diagnostics["cost_estimate_usd"] = 0.0
+        else:
+            diagnostics["cost_estimate_usd"] = (
+                tokens * self.config.price_per_million_snapshot / 1_000_000
+                if type(tokens) is int and tokens >= 0 and self.config.price_per_million_snapshot is not None
+                else None
+            )
         return vectors, diagnostics
 
 
@@ -270,6 +544,11 @@ def prepare_vectors(
     from raglab.progress import ExecutionCancelledError
 
     config = embedder.config
+    if config.dimensions is None:
+        detected = load_detected_dimensions(store, config)
+        if detected is not None:
+            config = config.model_copy(update={"dimensions": detected})
+            embedder.config = config
     existing = store.load_vector_index(index.id, config.semantic_hash())
     if existing:
         return {**existing, "reused": True}
@@ -297,6 +576,10 @@ def prepare_vectors(
             if time.perf_counter() - started > 300:
                 raise ValueError("Tempo massimo di indicizzazione raggiunto; cache parziale conservata")
             vectors, diagnostics = embedder.embed([chunk_input(c, store, config) for c in batch])
+            if config.dimensions is None and embedder.config.dimensions is not None:
+                config = embedder.config
+                save_detected_dimensions(store, config, config.dimensions)
+                report["config"] = config.model_dump()
             report["calls"].append(diagnostics)
             for chunk, vector in zip(batch, vectors, strict=True):
                 store.cache_embedding(
@@ -369,8 +652,12 @@ def document_vector(text: str, store: Store, embedder: OpenRouterEmbedder) -> tu
 def cached_vector(
     text: str, kind: str, store: Store, embedder: OpenRouterEmbedder
 ) -> tuple[np.ndarray, dict]:
+    if embedder.config.dimensions is None:
+        detected = load_detected_dimensions(store, embedder.config)
+        if detected is not None:
+            embedder.config = embedder.config.model_copy(update={"dimensions": detected})
     key = cache_key(text, kind, embedder.config)
-    cached = store.get_embedding(key)
+    cached = store.get_embedding(key) if embedder.config.dimensions is not None else None
     if cached:
         return read_vectors(store, cached["vector_artifact"])[0], {
             "cache_hit": True,
@@ -382,6 +669,9 @@ def cached_vector(
             "cached_response": cached["response"],
         }
     vectors, diagnostics = embedder.embed([text])
+    if embedder.config.dimensions is not None:
+        save_detected_dimensions(store, embedder.config, embedder.config.dimensions)
+    key = cache_key(text, kind, embedder.config)
     store.cache_embedding(
         key, {"vector_artifact": store.put_bytes(vector_bytes(vectors)), "response": diagnostics}
     )

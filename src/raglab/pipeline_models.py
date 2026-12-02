@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from raglab.models import Contract
 
@@ -51,11 +51,24 @@ class MMRConfig(Contract):
 
 
 class RerankConfig(Contract):
+    mode: Literal["api_rerank", "llm_rerank", "cross_encoder_local"] = "api_rerank"
     top_k: int = Field(default=5, ge=1, le=20)
-    model: ModelName = "qwen/qwen3-reranker-8b"
+    model: ModelName | None = "qwen/qwen3-reranker-8b"
     provider_id: ProviderId | None = None
+    score_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    instruction: str | None = Field(default=None, max_length=1500)
+    text_field: Literal["canonical", "retrieval"] = "canonical"
+    blend_alpha: float = Field(default=1.0, ge=0.0, le=1.0)
     max_documents: int = Field(default=50, ge=1, le=100)
     max_input_bytes: int = Field(default=60000, ge=1000, le=200000)
+
+    @field_validator("instruction")
+    @classmethod
+    def _clean_instruction(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class GenerateConfig(Contract):

@@ -40,7 +40,7 @@ def sentences(text, span):
     return divide(text, span, r'[.!?。！？]+["\u201d\u2019\')\]]*(?:[ \t]+|\n+|$)|\n[ \t]*\n+')
 
 
-def bounded(text, span, counter, limit, overlap=0, embedding=True):
+def bounded(text, span, counter, limit, overlap=0, embedding=True, max_embedding_tokens=512):
     """Fallback a token che conserva offset Unicode e copertura dei caratteri."""
     a, b = trim(text, span)
     if a >= b:
@@ -54,7 +54,7 @@ def bounded(text, span, counter, limit, overlap=0, embedding=True):
             end = a + offsets[j - 1][1]
             piece = text[start:end]
             if counter.count(piece) <= limit and (
-                not embedding or counter.count("passage: " + piece, special=True) <= 512
+                not embedding or counter.count("passage: " + piece, special=True) <= max_embedding_tokens
             ):
                 break
             j -= 1
@@ -71,18 +71,31 @@ def bounded(text, span, counter, limit, overlap=0, embedding=True):
     return result
 
 
-def fits(text, span, counter, limit, embedding=True):
+def fits(text, span, counter, limit, embedding=True, max_embedding_tokens=512):
     value = text[span[0] : span[1]]
     return counter.count(value) <= limit and (
-        not embedding or counter.count("passage: " + value, special=True) <= 512
+        not embedding or counter.count("passage: " + value, special=True) <= max_embedding_tokens
     )
 
 
-def pack(text, units, counter, limit, overlap=0, embedding=True):
-    atoms = [s for unit in units for s in bounded(text, unit, counter, limit, embedding=embedding)]
+def pack(text, units, counter, limit, overlap=0, embedding=True, max_embedding_tokens=512):
+    atoms = [
+        s
+        for unit in units
+        for s in bounded(
+            text, unit, counter, limit, embedding=embedding, max_embedding_tokens=max_embedding_tokens
+        )
+    ]
     result, current = [], []
     for unit in atoms:
-        if current and not fits(text, (current[0][0], unit[1]), counter, limit, embedding):
+        if current and not fits(
+            text,
+            (current[0][0], unit[1]),
+            counter,
+            limit,
+            embedding,
+            max_embedding_tokens=max_embedding_tokens,
+        ):
             result.append((current[0][0], current[-1][1]))
             tail = []
             for previous in reversed(current):
@@ -90,7 +103,14 @@ def pack(text, units, counter, limit, overlap=0, embedding=True):
                     break
                 tail.insert(0, previous)
             current = tail
-            while current and not fits(text, (current[0][0], unit[1]), counter, limit, embedding):
+            while current and not fits(
+                text,
+                (current[0][0], unit[1]),
+                counter,
+                limit,
+                embedding,
+                max_embedding_tokens=max_embedding_tokens,
+            ):
                 current.pop(0)
         current.append(unit)
     if current:
@@ -98,18 +118,33 @@ def pack(text, units, counter, limit, overlap=0, embedding=True):
     return result
 
 
-def recursive(text, span, counter, limit, overlap=0, embedding=True, depth=0):
+def recursive(text, span, counter, limit, overlap=0, embedding=True, depth=0, max_embedding_tokens=512):
     span = trim(text, span)
     if span[0] >= span[1]:
         return []
-    if fits(text, span, counter, limit, embedding):
+    if fits(text, span, counter, limit, embedding, max_embedding_tokens=max_embedding_tokens):
         return [span]
     separators = [r"\n[ \t]*\n+", r"\n", r"[.!?。！？]+\s+", r"\s+"]
     if depth == len(separators):
-        return bounded(text, span, counter, limit, overlap, embedding)
+        return bounded(
+            text, span, counter, limit, overlap, embedding, max_embedding_tokens=max_embedding_tokens
+        )
     parts = divide(text, span, separators[depth])
-    atoms = [s for part in parts for s in recursive(text, part, counter, limit, 0, embedding, depth + 1)]
-    return pack(text, atoms, counter, limit, overlap, embedding)
+    atoms = [
+        s
+        for part in parts
+        for s in recursive(
+            text,
+            part,
+            counter,
+            limit,
+            0,
+            embedding,
+            depth + 1,
+            max_embedding_tokens=max_embedding_tokens,
+        )
+    ]
+    return pack(text, atoms, counter, limit, overlap, embedding, max_embedding_tokens=max_embedding_tokens)
 
 
 def markdown_blocks(text, span, code=False):
@@ -171,19 +206,27 @@ def markdown_blocks(text, span, code=False):
     return blocks
 
 
-def semantic_units(document, config, counter):
+def semantic_units(document, config, counter, max_embedding_tokens=512):
     result = []
     for region in regions(document):
         atomic = [
             s
             for sentence in sentences(document.text, region)
-            for s in bounded(document.text, sentence, counter, config.max_tokens)
+            for s in bounded(
+                document.text, sentence, counter, config.max_tokens, max_embedding_tokens=max_embedding_tokens
+            )
         ]
         groups, current = [], None
         for unit in atomic:
             if current and (
                 counter.count(document.text[current[0] : current[1]]) >= config.semantic_min_tokens
-                or not fits(document.text, (current[0], unit[1]), counter, config.max_tokens)
+                or not fits(
+                    document.text,
+                    (current[0], unit[1]),
+                    counter,
+                    config.max_tokens,
+                    max_embedding_tokens=max_embedding_tokens,
+                )
             ):
                 groups.append(current)
                 current = None
@@ -200,8 +243,19 @@ def semantic_units(document, config, counter):
 
 
 def split_document(
-    document: Document, config: ChunkConfig, counter, *, store=None, embedder=None, audit=None, budget=None
+    document: Document,
+    config: ChunkConfig,
+    counter,
+    *,
+    store=None,
+    embedder=None,
+    audit=None,
+    budget=None,
+    max_embedding_tokens: int | None = None,
 ):
+    from raglab.chunking import resolve_max_embedding_tokens
+
+    embed_limit = resolve_max_embedding_tokens(max_embedding_tokens, embedder)
     text, entries = document.text, []
     strategy = config.strategy
     for region in regions(document):
@@ -214,7 +268,16 @@ def split_document(
             spans = []
             while a < end:
                 b = min(a + config.character_size, end)
-                spans.extend(bounded(text, (a, b), counter, config.max_tokens, config.overlap))
+                spans.extend(
+                    bounded(
+                        text,
+                        (a, b),
+                        counter,
+                        config.max_tokens,
+                        config.overlap,
+                        max_embedding_tokens=embed_limit,
+                    )
+                )
                 if b == end:
                     break
                 offsets = counter.tokenizer.encode(text[a:b], add_special_tokens=False).offsets
@@ -226,9 +289,13 @@ def split_document(
             units = (
                 sentences(text, region) if strategy == "sentences" else divide(text, region, r"\n[ \t]*\n+")
             )
-            spans = pack(text, units, counter, config.max_tokens, config.overlap)
+            spans = pack(
+                text, units, counter, config.max_tokens, config.overlap, max_embedding_tokens=embed_limit
+            )
         elif strategy == "recursive":
-            spans = recursive(text, region, counter, config.max_tokens, config.overlap)
+            spans = recursive(
+                text, region, counter, config.max_tokens, config.overlap, max_embedding_tokens=embed_limit
+            )
         elif strategy in {"structure", "code", "parent_child"}:
             sections = (
                 [
@@ -243,20 +310,50 @@ def split_document(
             for section in sections:
                 blocks = markdown_blocks(text, section, code=strategy == "code")
                 if strategy == "parent_child":
-                    parents = pack(text, blocks, counter, config.parent_tokens, embedding=False)
+                    parents = pack(
+                        text,
+                        blocks,
+                        counter,
+                        config.parent_tokens,
+                        embedding=False,
+                        max_embedding_tokens=embed_limit,
+                    )
                     for parent in parents:
                         parent_id = digest({"document": document.id, "span": parent, "version": VERSION})
-                        for child in recursive(text, parent, counter, config.max_tokens, config.overlap):
+                        for child in recursive(
+                            text,
+                            parent,
+                            counter,
+                            config.max_tokens,
+                            config.overlap,
+                            max_embedding_tokens=embed_limit,
+                        ):
                             entries.append((child, parent, parent_id, "parent"))
                 elif strategy == "code":
                     # Non riunire funzioni/blocchi distinti dopo la separazione AST.
                     spans.extend(
                         s
                         for block in blocks
-                        for s in recursive(text, block, counter, config.max_tokens, config.overlap)
+                        for s in recursive(
+                            text,
+                            block,
+                            counter,
+                            config.max_tokens,
+                            config.overlap,
+                            max_embedding_tokens=embed_limit,
+                        )
                     )
                 else:
-                    spans.extend(pack(text, blocks, counter, config.max_tokens, config.overlap))
+                    spans.extend(
+                        pack(
+                            text,
+                            blocks,
+                            counter,
+                            config.max_tokens,
+                            config.overlap,
+                            max_embedding_tokens=embed_limit,
+                        )
+                    )
         elif strategy == "sentence_window":
             units = sentences(text, region)
             for i, unit in enumerate(units):
@@ -271,7 +368,9 @@ def split_document(
                         left += 1
                     elif right > i:
                         right -= 1
-                for child in bounded(text, unit, counter, config.max_tokens):
+                for child in bounded(
+                    text, unit, counter, config.max_tokens, max_embedding_tokens=embed_limit
+                ):
                     window = (units[left][0], units[right][1])
                     if counter.count(text[window[0] : window[1]]) > config.parent_tokens:
                         window = child
@@ -287,7 +386,9 @@ def split_document(
             raise ValueError("Chunking semantico: servono Store ed embedding OpenRouter")
         prepare_semantics([document], config, counter, store, embedder, audit=audit, budget=budget)
         boundaries = []
-        for units, buffered in semantic_units(document, config, counter):
+        for units, buffered in semantic_units(
+            document, config, counter, max_embedding_tokens=embed_limit
+        ):
             if not units:
                 continue
             vectors, hashes = cached_vectors(buffered, store, embedder.config)
@@ -295,7 +396,13 @@ def split_document(
             current = units[0]
             for i, unit in enumerate(units[1:]):
                 discontinuity = float(distances[i]) >= config.semantic_threshold
-                full = not fits(text, (current[0], unit[1]), counter, config.max_tokens)
+                full = not fits(
+                    text,
+                    (current[0], unit[1]),
+                    counter,
+                    config.max_tokens,
+                    max_embedding_tokens=embed_limit,
+                )
                 split = full or (
                     discontinuity
                     and counter.count(text[current[0] : current[1]]) >= config.semantic_min_tokens

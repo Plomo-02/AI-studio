@@ -190,7 +190,7 @@ def ingest(
 
     def chunk_handler(inputs, params):
         nonlocal actual_embedder
-        from raglab.embeddings import OpenRouterEmbedder
+        from raglab.embeddings import OpenRouterEmbedder, resolve_embedding_config
         from raglab.semantic_chunking import prepare_semantics
 
         config = ChunkConfig.model_validate(params)
@@ -199,8 +199,14 @@ def ingest(
         started = time.perf_counter()
         chunk_audit["config"] = config.effective_parameters()
         try:
+            embed_limit = (
+                embedder.config.max_embedding_tokens
+                if embedder is not None
+                else resolve_embedding_config(store).max_embedding_tokens
+            )
             if config.strategy == "semantic":
-                actual_embedder = embedder or OpenRouterEmbedder()
+                actual_embedder = embedder or OpenRouterEmbedder(store=store)
+                embed_limit = actual_embedder.config.max_embedding_tokens
                 prepare_semantics(
                     inputs["text"], config, counter, store, actual_embedder, audit=chunk_audit, budget=budget
                 )
@@ -215,6 +221,7 @@ def ingest(
                     embedder=actual_embedder,
                     audit=chunk_audit,
                     budget=budget,
+                    max_embedding_tokens=embed_limit,
                 )
             ]
             chunk_audit["status"] = "completed"
@@ -574,12 +581,12 @@ def query(
         diagnostics = {"requests_attempted": 0, "cost": 0.0}
         if hits:
             ranking_question = inputs["query"].effective
-            estimate = rerank_estimate(ranking_question, hits)
+            estimate = rerank_estimate(ranking_question, hits, text_field=configured.text_field)
             if len(hits) > configured.max_documents or estimate > configured.max_input_bytes:
                 raise ConfigurationError(
                     "Reranking oltre il budget del nodo; riduci i candidati o modifica il limite"
                 )
-            actual = reranker or OpenRouterReranker()
+            actual = reranker or OpenRouterReranker(store=store)
             hits, diagnostics = ledger.call(
                 "rerank", estimate, lambda: actual.rank(ranking_question, hits, configured)
             )
@@ -670,12 +677,16 @@ def query(
 
     status = "completed" if generate else "retrieval_only"
     try:
-        actual_embedder = tracked_embedder(embedder, ledger) if requires_dense else None
+        from raglab.embeddings import OpenRouterEmbedder, resolve_embedding_config
+
+        actual_embedder = (
+            tracked_embedder(embedder or OpenRouterEmbedder(store=store), ledger) if requires_dense else None
+        )
         plan = execution_plan(
             graph,
             index,
             store,
-            actual_embedder.config if actual_embedder else None,
+            actual_embedder.config if actual_embedder else resolve_embedding_config(store),
             generate=generate,
             max_api_calls=max_api_calls,
             conversation_id=conversation_id,

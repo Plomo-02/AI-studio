@@ -130,7 +130,10 @@ class Ledger:
 class TrackedEmbedder:
     def __init__(self, embedder, ledger):
         self.embedder, self.ledger = embedder, ledger
-        self.config = embedder.config
+
+    @property
+    def config(self):
+        return self.embedder.config
 
     def embed(self, texts):
         from raglab.embeddings import input_estimate

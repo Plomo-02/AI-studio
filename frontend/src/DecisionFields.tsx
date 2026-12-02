@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { api } from './api';
+import {
+  checkRerankProviderCapability,
+  resolveEffectiveProvider,
+  type AIProviderProfile,
+  type RerankMode,
+  type RoleDefaults,
+} from './providerCapabilities';
 import { ProviderOverrideField } from './ProviderOverrideField';
 import { StringListInput } from './StringListInput';
 
@@ -63,4 +70,204 @@ export function RouterFields({ kind, value, onChange, disabled, model, onRegistr
     {kind === 'complexity_router' && <>{field('easy_model', 'Modello per richieste facili', 'vendor/model')}{field('hard_model', 'Modello per richieste difficili', 'vendor/model')}<small>Collega domanda e modello alle porte corrispondenti di un agente o di Risposta. Oppure collega le uscite facile/difficile a due rami separati: viene eseguito solo quello scelto.</small></>}
     {kind === 'router' && <small>Collega A e B a due rami e riunisci le risposte con Seleziona risposta. Solo il ramo attivo viene eseguito.</small>}{error && <p role="alert">{error}</p>}
   </>;
+}
+
+type RerankFieldsProps = {
+  value: Record<string, unknown>;
+  onChange: (key: string, value: unknown) => void;
+  disabled: boolean;
+  model: string;
+};
+
+export function RerankFields({ value, onChange, disabled, model }: RerankFieldsProps) {
+  const [profiles, setProfiles] = useState<AIProviderProfile[]>([]);
+  const [roles, setRoles] = useState<RoleDefaults | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      api.get<AIProviderProfile[]>('/api/providers').catch(() => []),
+      api.get<RoleDefaults>('/api/providers/roles').catch(() => null),
+    ]).then(([loadedProfiles, loadedRoles]) => {
+      if (!alive) return;
+      setProfiles(loadedProfiles);
+      setRoles(loadedRoles);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const mode = (String(value.mode ?? 'api_rerank') as RerankMode);
+  const providerId = (value.provider_id as string | null | undefined) ?? null;
+  const activeProfile = resolveEffectiveProvider(providerId, roles?.rerank_provider_id, profiles);
+  const capabilityCheck = checkRerankProviderCapability(mode, activeProfile);
+  const scoreThreshold = value.score_threshold;
+  const blendAlpha = typeof value.blend_alpha === 'number' ? value.blend_alpha : 1;
+
+  return (
+    <>
+      <label>
+        Modalità reranking
+        <select
+          aria-label="Modalità reranking"
+          disabled={disabled}
+          value={mode}
+          onChange={e => {
+            const nextMode = e.target.value as RerankMode;
+            onChange('mode', nextMode);
+            if (nextMode === 'llm_rerank' && value.model === 'qwen/qwen3-reranker-8b') {
+              onChange('model', null);
+            } else if (nextMode === 'api_rerank' && !value.model) {
+              onChange('model', 'qwen/qwen3-reranker-8b');
+            }
+          }}
+        >
+          <option value="api_rerank">Endpoint /rerank (HTTP)</option>
+          <option value="llm_rerank">LLM-as-a-Reranker (locale o cloud)</option>
+          <option value="cross_encoder_local">Cross-encoder locale (.[local-ml])</option>
+        </select>
+      </label>
+
+      {mode !== 'cross_encoder_local' && (
+        <ProviderOverrideField
+          providerId={providerId}
+          modelValue={value.model as string | null | undefined}
+          onProviderChange={v => onChange('provider_id', v)}
+          onModelChange={v => onChange('model', v)}
+          disabled={disabled}
+          capability={mode === 'llm_rerank' ? 'chat' : 'rerank'}
+          label="Profilo AI reranking"
+          providers={profiles.length > 0 ? profiles : undefined}
+        />
+      )}
+
+      <label>
+        {mode === 'llm_rerank' ? 'Modello LLM reranker' : 'Modello reranker'}
+        <input
+          aria-label={mode === 'llm_rerank' ? 'Modello LLM reranker' : 'Modello reranker'}
+          disabled={disabled}
+          placeholder={mode === 'llm_rerank' ? model : 'qwen/qwen3-reranker-8b'}
+          value={String(value.model ?? '')}
+          onChange={e => onChange('model', e.target.value || null)}
+        />
+      </label>
+
+      <label>
+        Top-k reranking
+        <input
+          type="number"
+          aria-label="Top-k reranking"
+          disabled={disabled}
+          min={1}
+          max={20}
+          step={1}
+          value={Number(value.top_k ?? 5)}
+          onChange={e => onChange('top_k', Number(e.target.value))}
+        />
+      </label>
+
+      {!capabilityCheck.compatible && capabilityCheck.warning && (
+        <p className="studio-warning" role="alert">
+          {capabilityCheck.warning}
+        </p>
+      )}
+
+      <details className="advanced-drawer">
+        <summary>Opzioni avanzate</summary>
+        <div className="advanced-drawer-body">
+          <label>
+            Soglia minima score (0–1)
+            <input
+              type="number"
+              aria-label="Soglia minima score (0–1)"
+              disabled={disabled}
+              min={0}
+              max={1}
+              step={0.05}
+              placeholder="Nessuna"
+              value={scoreThreshold === null || scoreThreshold === undefined ? '' : String(scoreThreshold)}
+              onChange={e => onChange('score_threshold', e.target.value === '' ? null : Number(e.target.value))}
+            />
+          </label>
+
+          <label>
+            Istruzione / criterio personalizzato
+            <textarea
+              aria-label="Istruzione / criterio personalizzato"
+              rows={3}
+              disabled={disabled}
+              maxLength={1500}
+              placeholder="Es. Dai priorità ai passaggi con formule, definizioni o fonti normative."
+              value={String(value.instruction ?? '')}
+              onChange={e => onChange('instruction', e.target.value.trim() ? e.target.value : null)}
+            />
+          </label>
+
+          <label>
+            Campo valutato
+            <select
+              aria-label="Campo valutato"
+              disabled={disabled}
+              value={String(value.text_field ?? 'canonical')}
+              onChange={e => onChange('text_field', e.target.value)}
+            >
+              <option value="canonical">Testo canonico (citabile)</option>
+              <option value="retrieval">Testo contestualizzato (retrieval)</option>
+            </select>
+          </label>
+
+          <label>
+            Blend α (1 = solo rerank, 0 = score retrieval)
+            <input
+              type="number"
+              aria-label="Blend α"
+              disabled={disabled}
+              min={0}
+              max={1}
+              step={0.05}
+              value={blendAlpha}
+              onChange={e => onChange('blend_alpha', Number(e.target.value))}
+            />
+          </label>
+
+          <label>
+            Budget documenti rerank
+            <input
+              type="number"
+              aria-label="Budget documenti rerank"
+              disabled={disabled}
+              min={1}
+              max={100}
+              step={1}
+              value={Number(value.max_documents ?? 50)}
+              onChange={e => onChange('max_documents', Number(e.target.value))}
+            />
+          </label>
+
+          <label>
+            Budget input rerank (byte)
+            <input
+              type="number"
+              aria-label="Budget input rerank (byte)"
+              disabled={disabled}
+              min={1000}
+              max={200000}
+              step={1000}
+              value={Number(value.max_input_bytes ?? 60000)}
+              onChange={e => onChange('max_input_bytes', Number(e.target.value))}
+            />
+          </label>
+        </div>
+      </details>
+
+      <small>
+        {mode === 'llm_rerank'
+          ? 'Riordina i candidati tramite JSON validato su qualsiasi profilo chat (incluso Ollama locale a $0.00).'
+          : mode === 'cross_encoder_local'
+            ? 'Cross-encoder locale opzionale (richiede extra .[local-ml]).'
+            : 'Chiama l’endpoint /rerank del profilo AI selezionato; i profili locali registrano costo $0.00 (locale).'}
+      </small>
+    </>
+  );
 }
