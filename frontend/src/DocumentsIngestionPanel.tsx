@@ -6,12 +6,18 @@ import {
   Database,
   FileText,
   FileUp,
+  Globe,
   LoaderCircle,
   Search,
   Square,
   Zap,
 } from 'lucide-react';
 import { api } from './api';
+import {
+  documentFormatBadge,
+  matchesDocumentFilter,
+  type DocumentFormatFilter,
+} from './documentFormats';
 import { shortName } from './formatters';
 import type { Account } from './AccountGate';
 import { ChunkingPanel, chunkingLabel, type ChunkConfig } from './ChunkingPanel';
@@ -78,6 +84,12 @@ const parseDefaults: Config = {
   max_image_side: 1600,
   on_error: 'stop',
   cache_revision: 'pdf-elements-v1',
+  max_rows_per_sheet: 5000,
+  include_speaker_notes: true,
+  html_exclude_tags: ['script', 'style', 'nav', 'footer', 'aside', 'noscript'],
+  html_main_selector: '',
+  vision_prompt: '',
+  office_extract_images: false,
 };
 
 const chunkDefaults: Config = {
@@ -158,7 +170,8 @@ export function DocumentsIngestionPanel({
   const [unitIndex, setUnitIndex] = useState(0);
   const [dirtyParse, setDirtyParse] = useState(false);
   const [docSearch, setDocSearch] = useState('');
-  const [docFormat, setDocFormat] = useState<'all' | 'pdf' | 'md'>('all');
+  const [docFormat, setDocFormat] = useState<DocumentFormatFilter>('all');
+  const [importUrl, setImportUrl] = useState('');
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 'all'>(() => (chunkingTarget ? 3 : 1));
   const importSectionRef = useRef<HTMLElement>(null);
 
@@ -400,12 +413,9 @@ export function DocumentsIngestionPanel({
   const doc = job?.documents?.find(d => d.id === docId) ?? job?.documents?.[0];
   const unit = doc?.units[unitIndex];
   const chunkingIndex = chunkingTarget?.source ?? index;
-  const filteredIndexNames = (index?.names ?? []).filter(name => {
-    const lower = name.toLowerCase();
-    if (docFormat === 'pdf' && !lower.endsWith('.pdf')) return false;
-    if (docFormat === 'md' && !lower.endsWith('.md')) return false;
-    return !docSearch.trim() || lower.includes(docSearch.trim().toLowerCase());
-  });
+  const filteredIndexNames = (index?.names ?? []).filter(name =>
+    matchesDocumentFilter(name, docFormat, docSearch),
+  );
 
   const stepMeta: { id: 1 | 2 | 3 | 4; label: string; done: boolean }[] = [
     { id: 1, label: 'Sorgenti File/URL', done: Boolean(job || index) },
@@ -552,8 +562,9 @@ export function DocumentsIngestionPanel({
         </div>
         <div style={{ padding: '16px 22px' }}>
           <p className="chunk-note" style={{ marginTop: 0 }}>
-            PDF e Markdown con immagini PNG/JPEG/WebP allegate · 20 MiB per file · fino a 30 file.
-            Il caricamento conserva gli originali e non chiama modelli.
+            PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML e immagini PNG/JPEG/WebP allegate ·
+            20 MiB per file · fino a 30 file. Il caricamento conserva gli originali e non chiama
+            modelli.
           </p>
           <div className="setup-actions" style={{ marginTop: '12px' }}>
             <label className="secondary-button setup-upload">
@@ -562,7 +573,7 @@ export function DocumentsIngestionPanel({
               <input
                 aria-label="Carica documenti"
                 type="file"
-                accept=".pdf,.md,.png,.jpg,.jpeg,.webp"
+                accept=".pdf,.md,.docx,.xlsx,.csv,.pptx,.html,.htm,.png,.jpg,.jpeg,.webp"
                 multiple
                 disabled={disabled}
                 onChange={e => {
@@ -612,6 +623,50 @@ export function DocumentsIngestionPanel({
               </select>
             </label>
           </div>
+          <div className="setup-actions" style={{ marginTop: '10px' }}>
+            <label style={{ flex: '1 1 260px' }}>
+              Importa da URL pubblico (snapshot HTML anti-SSRF)
+              <input
+                aria-label="URL pagina da importare"
+                type="url"
+                placeholder="https://docs.example.com/guida.html"
+                value={importUrl}
+                disabled={disabled}
+                onChange={e => setImportUrl(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={disabled || !importUrl.trim()}
+              onClick={() => {
+                const targetUrl = importUrl.trim();
+                if (!targetUrl) return;
+                action('Import URL', async () => {
+                  const next = await api<ImportJob>('/api/imports/from-url', { url: targetUrl });
+                  setJob(next);
+                  setDocId('');
+                  setUnitIndex(0);
+                  if ('parsing_config' in next) setParse(next.parsing_config as Config);
+                  if ('parsing_budget' in next) {
+                    const budget = next.parsing_budget as { max_calls: number; max_tokens: number };
+                    setMaxCalls(budget.max_calls);
+                    setMaxTokens(budget.max_tokens);
+                  }
+                  setJobs(await api<ImportJob[]>('/api/imports'));
+                  setPlan(null);
+                  setDirtyParse(true);
+                  setImportUrl('');
+                  onClearInitialImport();
+                  setStep(prev => (prev === 'all' ? 'all' : 2));
+                  setMessage('Snapshot HTML salvato. Configura il parser e controlla il piano prima di eseguirlo.');
+                });
+              }}
+            >
+              <Globe size={15} />
+              Importa da URL
+            </button>
+          </div>
           {index ? (
             <>
               <div className="compact-filter-bar" style={{ marginTop: '18px' }}>
@@ -625,17 +680,21 @@ export function DocumentsIngestionPanel({
                   />
                 </label>
                 <div className="searchable-picker-chips" role="group" aria-label="Filtro formato documenti">
-                  {[
-                    ['all', 'Tutti'],
-                    ['pdf', 'PDF'],
-                    ['md', 'Markdown'],
-                  ].map(([id, label]) => (
+                  {(
+                    [
+                      ['all', 'Tutti'],
+                      ['pdf', 'PDF'],
+                      ['md', 'Markdown'],
+                      ['office', 'Office'],
+                      ['html', 'HTML'],
+                    ] as const
+                  ).map(([id, label]) => (
                     <button
                       key={id}
                       type="button"
                       className={`picker-chip ${docFormat === id ? 'active' : ''}`}
                       aria-pressed={docFormat === id}
-                      onClick={() => setDocFormat(id as typeof docFormat)}
+                      onClick={() => setDocFormat(id)}
                     >
                       {label}
                     </button>
@@ -650,8 +709,7 @@ export function DocumentsIngestionPanel({
                       <div>
                         <strong>{shortName(name)}</strong>
                         <small>
-                          {name.toLowerCase().endsWith('.pdf') ? 'PDF' : 'Markdown'} · versione{' '}
-                          {index.id.slice(0, 8)}
+                          {documentFormatBadge(name)} · versione {index.id.slice(0, 8)}
                         </small>
                       </div>
                       <ArrowUpRight size={16} />

@@ -40,6 +40,14 @@ class ParseConfig(Contract):
     max_image_side: int = Field(default=1600, ge=512, le=3000)
     on_error: Literal["stop", "skip"] = "stop"
     cache_revision: str = Field(default="pdf-elements-v1", min_length=1, max_length=100)
+    max_rows_per_sheet: int = Field(default=5000, ge=10, le=100000)
+    include_speaker_notes: bool = True
+    html_exclude_tags: list[str] = Field(
+        default_factory=lambda: ["script", "style", "nav", "footer", "aside", "noscript"]
+    )
+    html_main_selector: str = ""
+    vision_prompt: str = ""
+    office_extract_images: bool = False
 
 
 class ParsingDefaults(Contract):

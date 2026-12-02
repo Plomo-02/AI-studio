@@ -166,10 +166,12 @@ def ingest(
     elif root.is_file():
         paths = [(root, root.name, {})]
     elif root.is_dir():
+        from raglab.parsing import DOCUMENT_SUFFIXES
+
         paths = [
             (p, p.relative_to(root).as_posix(), {})
             for p in sorted(root.rglob("*"))
-            if p.is_file() and p.suffix.lower() in {".md", ".pdf"}
+            if p.is_file() and p.suffix.lower() in DOCUMENT_SUFFIXES
         ]
     else:
         raise ValueError("Percorso documenti inesistente")
