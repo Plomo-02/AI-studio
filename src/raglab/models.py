@@ -49,7 +49,7 @@ class Document(Contract):
     raw_hash: str
     canonical_hash: str
     parser: str
-    format: Literal["markdown", "pdf"]
+    format: Literal["markdown", "pdf", "docx", "xlsx", "csv", "pptx", "html"]
     text: str
     units: tuple[TextUnit, ...]
     metadata: dict[str, str] = Field(default_factory=dict)

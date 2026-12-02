@@ -29,7 +29,16 @@ def export_html(store: Store, index: IndexSnapshot, report: dict) -> Path:
         document = documents[source["document_id"]]
         label = citation["label"]
         # Dati e risposte non vengono mai interpolati come HTML attivo.
-        raw_path = root / f"{label}{'.pdf' if document.format == 'pdf' else '.md'}"
+        suffix_map = {
+            "pdf": ".pdf",
+            "markdown": ".md",
+            "docx": ".docx",
+            "xlsx": ".xlsx",
+            "csv": ".csv",
+            "pptx": ".pptx",
+            "html": ".html",
+        }
+        raw_path = root / f"{label}{suffix_map.get(document.format, '.md')}"
         raw_path.write_bytes(store.read_bytes(document.raw_hash))
         before = escape(document.text[: source["start"]])
         selected = escape(document.text[source["start"] : source["end"]])

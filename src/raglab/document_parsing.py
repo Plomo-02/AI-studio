@@ -74,6 +74,10 @@ def parsing_plan(name, raw, config, store, attachments=None):
     if len(raw) > MAX_FILE_BYTES:
         raise ValueError("File oltre 20 MiB")
     if not name.lower().endswith(".pdf"):
+        from raglab.office_web_parsing import is_office_web, office_web_plan
+
+        if is_office_web(name):
+            return office_web_plan(name, raw, config, store)
         from raglab.markdown_parsing import markdown_plan
 
         return markdown_plan(name, raw, config, store, attachments)
@@ -135,16 +139,38 @@ def inside(obj, box):
 
 
 def parse_document(
-    name, raw, config: ParseConfig, store, ledger, parser=None, *, attachments=None, check_cancelled=None
+    name,
+    raw,
+    config: ParseConfig,
+    store,
+    ledger,
+    parser=None,
+    *,
+    attachments=None,
+    check_cancelled=None,
+    metadata=None,
 ):
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError("File oltre 20 MiB")
     if not name.lower().endswith(".pdf"):
+        from raglab.office_web_parsing import is_office_web, parse_office_web
+
+        if is_office_web(name):
+            return parse_office_web(
+                name,
+                raw,
+                config,
+                store,
+                ledger,
+                parser,
+                check_cancelled=check_cancelled,
+                metadata=metadata,
+            )
         from raglab.markdown_parsing import parse_markdown
 
         return parse_markdown(
             name, raw, config, store, ledger, parser, attachments, check_cancelled=check_cancelled
         )
-    if len(raw) > MAX_FILE_BYTES:
-        raise ValueError("File oltre 20 MiB")
     reader = inspect_pdf(raw, config)
     from raglab.providers import resolve_provider_profile
 

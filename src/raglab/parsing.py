@@ -10,6 +10,8 @@ from raglab.models import Document, TextUnit, digest
 
 PARSER_VERSION = "canonical-v2"
 MAX_FILE_BYTES = 20 * 1024 * 1024
+OFFICE_WEB_SUFFIXES = (".docx", ".xlsx", ".csv", ".pptx", ".html", ".htm")
+DOCUMENT_SUFFIXES = (".md", ".pdf", *OFFICE_WEB_SUFFIXES)
 
 
 def canonicalize(text: str) -> str:
@@ -56,8 +58,22 @@ def parse_bytes(name: str, raw: bytes, metadata: dict[str, str] | None = None) -
             start = len(text)
             text += extracted + "\n\n"
             units.append(TextUnit(start=start, end=len(text), page=number))
+    elif suffix in OFFICE_WEB_SUFFIXES:
+        from raglab.office_web_parsing import parse_office_web
+        from raglab.pdf_models import ParseConfig
+
+        return parse_office_web(
+            name,
+            raw,
+            ParseConfig(ocr="off", image_strategy="skip", office_extract_images=False),
+            store=None,
+            ledger=None,
+            metadata=metadata,
+        )
     else:
-        raise ValueError(f"Formato non supportato: {suffix}; usare .md o .pdf")
+        raise ValueError(
+            f"Formato non supportato: {suffix}; usare .md, .pdf, .docx, .xlsx, .csv, .pptx o .html"
+        )
     if not text.strip():
         raise ValueError(f"Nessun testo estraibile: {name}; OCR non implementato")
     raw_hash = digest(raw)
