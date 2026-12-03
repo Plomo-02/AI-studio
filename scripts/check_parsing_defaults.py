@@ -71,7 +71,7 @@ def main():
             assert pending.value.json()["max_api_calls"] == 0
             with page.expect_response(lambda r: r.url.endswith("/parse")) as pending:
                 page.get_by_role(
-                    "button", name="Esegui parsing · fino a 0 chiamate OpenRouter", exact=True
+                    "button", name="Esegui parsing · fino a 0 chiamate Provider AI", exact=True
                 ).click()
             assert pending.value.status == 200, pending.value.text()
             assert (

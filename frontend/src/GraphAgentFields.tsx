@@ -1,12 +1,14 @@
 import type { KnowledgeConfig } from './knowledgeTypes';
+import { useUIPreferences } from './uiPreferences';
 
 export function GraphAgentFields({ value, onChange, disabled, model, compact = false }: {
   value: KnowledgeConfig; onChange: (key: string, value: unknown) => void; disabled: boolean; model: string; compact?: boolean;
 }) {
+  const { tr } = useUIPreferences();
   const n = (key: string, label: string, fallback: number, min: number, max: number, step = 1) => <label>{label}<input type="number" aria-label={label} min={min} max={max} step={step} disabled={disabled} value={Number(value[key] ?? fallback)} onChange={e => onChange(key, Number(e.target.value))}/></label>;
   const choices = (key: string, label: string, options: [string, string][]) => <fieldset className="agent-choices"><legend>{label}</legend>{options.map(([id, text]) => <label className="studio-checkbox" key={id}><input type="checkbox" disabled={disabled} aria-label={`${label}: ${text}`} checked={((value[key] ?? options.map(o => o[0])) as string[]).includes(id)} onChange={e => { const current = (value[key] ?? options.map(o => o[0])) as string[]; onChange(key, e.target.checked ? [...current, id] : current.filter(v => v !== id)); }}/>{text}</label>)}</fieldset>;
   return <div className={`agent-fields ${compact ? 'compact' : ''}`}>
-    <p>Una decisione OpenRouter per domanda, basata su statistiche e un campione del grafo. Il backend applica solo scelte consentite e disponibili; filtri delle fonti e versione restano quelli del nodo GraphRAG.</p>
+    <p>{tr('Una decisione del Provider AI per domanda, basata su statistiche e un campione del grafo. Il backend applica solo scelte consentite e disponibili; filtri delle fonti e versione restano quelli del nodo GraphRAG.', 'One AI Provider decision per query based on graph statistics and sample topology. The backend enforces allowed choices and GraphRAG node filters.')}</p>
     <div className="knowledge-field-group"><strong>Politica di scelta</strong>
       {choices('allowed_search_modes', 'Ricerche consentite', [['local', 'Locale'], ['community', 'Comunità'], ['hybrid', 'Locale + comunità'], ['paths', 'Percorsi']])}
       {choices('allowed_seed_modes', 'Seed consentiti', [['lexical', 'Lessicali'], ['dense', 'Densi'], ['hybrid', 'Ibridi']])}

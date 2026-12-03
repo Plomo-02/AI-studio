@@ -1,6 +1,7 @@
 "Portable technical handoff: executable graph, settings and contracts, without credentials."
 
 import json
+from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import HTTPException
@@ -31,6 +32,11 @@ class ExportRequest(Contract):
     max_estimated_tokens: int = Field(default=100000, ge=1000, le=500000)
     include_last_run: bool = False
     run_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    locale: Literal["it", "en"] = "it"
+
+
+def _tr(locale: str, it_text: str, en_text: str) -> str:
+    return en_text if locale == "en" else it_text
 
 
 def public_url(url):
@@ -180,7 +186,15 @@ def _collect_agent_tool_nodes(graph, agent_id: str):
     return [by_id[node_id] for node_id in seen if by_id[node_id].type in {"tools", "mcp_tools"}]
 
 
-def _agent_effective_inventory(graph, node, values: dict, store, active_node: bool, rows: list[str]) -> dict:
+def _agent_effective_inventory(
+    graph,
+    node,
+    values: dict,
+    store,
+    active_node: bool,
+    rows: list[str],
+    locale: str = "it",
+) -> dict:
     skills_inventory = []
     seen_skills: set[str] = set()
     has_on_demand = False
@@ -205,7 +219,13 @@ def _agent_effective_inventory(graph, node, values: dict, store, active_node: bo
         except Exception as error:
             if active_node:
                 raise
-            rows.append(f"Avviso (nodo escluso): skill `{skill_id}` non disponibile ({error}).")
+            rows.append(
+                _tr(
+                    locale,
+                    f"Avviso (nodo escluso): skill `{skill_id}` non disponibile ({error}).",
+                    f"Warning (excluded node): skill `{skill_id}` unavailable ({error}).",
+                )
+            )
 
     builtin_tools: list[str] = []
     endpoint_ids: list[str] = []
@@ -230,9 +250,10 @@ def _agent_effective_inventory(graph, node, values: dict, store, active_node: bo
             lambda s, cid: _sanitized_mcp_record(s, cid),
             store,
             conn_id,
-            "servizio MCP",
+            _tr(locale, "servizio MCP", "MCP service"),
             active_node,
             rows,
+            locale=locale,
         )
         mcp_entries[key] = {
             **(remote or {"id": conn_id}),
@@ -264,7 +285,15 @@ def _agent_effective_inventory(graph, node, values: dict, store, active_node: bo
 
     http_endpoints = []
     for eid in endpoint_ids:
-        ep = _load_for_node(endpoint, store, eid, "tool HTTP personalizzato", active_node, rows)
+        ep = _load_for_node(
+            endpoint,
+            store,
+            eid,
+            _tr(locale, "tool HTTP personalizzato", "custom HTTP tool"),
+            active_node,
+            rows,
+            locale=locale,
+        )
         if ep is not None:
             http_endpoints.append(
                 {
@@ -279,7 +308,15 @@ def _agent_effective_inventory(graph, node, values: dict, store, active_node: bo
 
     python_tools = []
     for pid in python_ids:
-        py = _load_for_node(get_python_tool, store, pid, "script Python", active_node, rows)
+        py = _load_for_node(
+            get_python_tool,
+            store,
+            pid,
+            _tr(locale, "script Python", "Python script"),
+            active_node,
+            rows,
+            locale=locale,
+        )
         if py is not None:
             python_tools.append(
                 {
@@ -317,7 +354,7 @@ def _kg_vector_summary(store, kg_id, embedding_config):
     }
 
 
-def _collect_knowledge_graphs(graph, order, base, store):
+def _collect_knowledge_graphs(graph, order, base, store, locale: str = "it"):
     by_id = {n.id: n for n in graph.nodes}
     kgs = {}
     warnings = []
@@ -339,8 +376,13 @@ def _collect_knowledge_graphs(graph, order, base, store):
             except ValueError as error:
                 if node.id not in order:
                     warnings.append(
-                        f"Nota (nodo escluso `{node.id}`): "
-                        f"grafo GraphRAG `{kg_id}` non disponibile ({error})."
+                        _tr(
+                            locale,
+                            f"Nota (nodo escluso `{node.id}`): grafo GraphRAG `{kg_id}` "
+                            f"non disponibile ({error}).",
+                            f"Note (excluded node `{node.id}`): GraphRAG graph `{kg_id}` "
+                            f"unavailable ({error}).",
+                        )
                     )
                 else:
                     raise
@@ -373,11 +415,17 @@ def _resolve_last_run(store, run_id: str | None):
     return None
 
 
-def _last_run_rows(store, run_id: str | None):
-    rows = ["", "## Riepilogo ultima run", ""]
+def _last_run_rows(store, run_id: str | None, locale: str = "it"):
+    rows = ["", _tr(locale, "## Riepilogo ultima run", "## Last run summary"), ""]
     report = _resolve_last_run(store, run_id)
     if report is None:
-        rows.append("Nessuna run completata disponibile nel workspace.")
+        rows.append(
+            _tr(
+                locale,
+                "Nessuna run completata disponibile nel workspace.",
+                "No completed runs available in the workspace.",
+            )
+        )
         return rows
     metadata = store.load_web_metadata(report["run_id"])
     metrics = metadata.get("metrics")
@@ -445,27 +493,38 @@ def _last_run_rows(store, run_id: str | None):
             "cost": judgment.get("cost"),
         }
     rows.append(
-        f"Run `{summary['run_id']}` · stato `{summary['status']}` · "
-        f"latenza `{summary['latency_ms']}` ms · "
-        f"costo `{summary['cost_usd']['query_cost_usd']}` USD."
+        _tr(
+            locale,
+            f"Run `{summary['run_id']}` · stato `{summary['status']}` · "
+            f"latenza `{summary['latency_ms']}` ms · "
+            f"costo `{summary['cost_usd']['query_cost_usd']}` USD.",
+            f"Run `{summary['run_id']}` · status `{summary['status']}` · "
+            f"latency `{summary['latency_ms']}` ms · "
+            f"cost `{summary['cost_usd']['query_cost_usd']}` USD.",
+        )
     )
     rows.append(block(summary))
     return rows
 
 
-def _load_for_node(fn, store, identifier, label, active_node, rows):
+def _load_for_node(fn, store, identifier, label, active_node, rows, locale: str = "it"):
     try:
         return fn(store, identifier)
     except ValueError as error:
         if active_node:
             raise
         rows.append(
-            f"Avviso (nodo escluso dal risultato): {label} `{identifier}` non disponibile ({error})."
+            _tr(
+                locale,
+                f"Avviso (nodo escluso dal risultato): {label} `{identifier}` non disponibile ({error}).",
+                f"Warning (excluded from result): {label} `{identifier}` unavailable ({error}).",
+            )
         )
         return None
 
 
 def technical_document(body, store):
+    locale = getattr(body, "locale", "it")
     graph = body.graph.normalized()
     order = graph.validate_graph()
     if body.index_id:
@@ -479,56 +538,126 @@ def technical_document(body, store):
     try:
         llm = LLMConfig.from_env().model_dump(mode="json")
     except ConfigurationError:
-        llm = {"model": option("RAG_LLM_MODEL", DEFAULT_MODEL), "configuration": "Credenziali da configurare"}
+        llm = {
+            "model": option("RAG_LLM_MODEL", DEFAULT_MODEL),
+            "configuration": _tr(locale, "Credenziali da configurare", "Credentials to be configured"),
+        }
     rows = [
-        f"# Scheda tecnica — {body.name}",
+        _tr(locale, f"# Scheda tecnica — {body.name}", f"# Technical Sheet — {body.name}"),
         "",
-        "## Obiettivo del documento",
+        _tr(locale, "## Obiettivo del documento", "## Document goal"),
         "",
-        "Ricostruire questa pipeline conservando il comportamento e tutte le configurazioni. "
-        "Il grafo JSON in fondo è la fonte dei collegamenti. I riferimenti agli indici e "
-        "alle connessioni "
-        "sono locali all’account: ricreare i servizi nel progetto di destinazione e rimapparne gli ID.",
+        _tr(
+            locale,
+            "Ricostruire questa pipeline conservando il comportamento e tutte le configurazioni. "
+            "Il grafo JSON in fondo è la fonte dei collegamenti. I riferimenti agli indici e "
+            "alle connessioni "
+            "sono locali all’account: ricreare i servizi nel progetto di destinazione e rimapparne gli ID.",
+            "Rebuild this pipeline while preserving its exact behavior and full configuration. "
+            "The JSON graph at the bottom is the source of truth for connections. Index and connection "
+            "references are account-local: recreate services in the target project and remap their IDs.",
+        ),
         "",
-        "## Contratto di esecuzione",
+        _tr(locale, "## Contratto di esecuzione", "## Execution contract"),
         "",
-        f"- Hash del grafo: `{graph.semantic_hash()}`.",
-        f"- Nodo risultato: `{graph.result_node or order[-1]}`.",
-        "- Ordine dei predecessori del risultato: " + " → ".join(order) + ".",
-        "- DAG esterno, massimo 64 nodi e 192 frecce; un solo collegamento per porta di ingresso.",
-        "- I nodi scollegati dal risultato non vengono eseguiti. Una porta collegata che riceve null "
-        "disattiva il ramo; una lista vuota di chunk resta invece un dato valido.",
-        "- Seleziona risposta usa A se disponibile, poi B. Le unioni di evidenze deduplicano i chunk.",
-        (
+        _tr(
+            locale,
+            f"- Hash del grafo: `{graph.semantic_hash()}`.",
+            f"- Graph hash: `{graph.semantic_hash()}`.",
+        ),
+        _tr(
+            locale,
+            f"- Nodo risultato: `{graph.result_node or order[-1]}`.",
+            f"- Result node: `{graph.result_node or order[-1]}`.",
+        ),
+        _tr(
+            locale,
+            "- Ordine dei predecessori del risultato: " + " → ".join(order) + ".",
+            "- Result predecessors topological order: " + " → ".join(order) + ".",
+        ),
+        _tr(
+            locale,
+            "- DAG esterno, massimo 64 nodi e 192 frecce; un solo collegamento per porta di ingresso.",
+            "- Outer DAG, up to 64 nodes and 192 edges; at most one connection per input port.",
+        ),
+        _tr(
+            locale,
+            "- I nodi scollegati dal risultato non vengono eseguiti. Una porta collegata che riceve null "
+            "disattiva il ramo; una lista vuota di chunk resta invece un dato valido.",
+            "- Nodes disconnected from the result are skipped. A connected port receiving null "
+            "disables that branch; an empty chunk list remains valid data.",
+        ),
+        _tr(
+            locale,
+            "- Seleziona risposta usa A se disponibile, poi B. Le unioni di evidenze deduplicano i chunk.",
+            "- Answer selector picks A when available, otherwise B. Evidence unions deduplicate chunks.",
+        ),
+        _tr(
+            locale,
             "- La porta modello prevale sul modello locale. Gli agenti non ereditano tool "
-            "attraverso domanda o risposta."
+            "attraverso domanda o risposta.",
+            "- The model input port overrides the local node model. Agents do not inherit tools "
+            "across query or answer ports.",
         ),
-        (
+        _tr(
+            locale,
             "- ReAct alterna azioni e osservazioni. Self-RAG richiede l’indice, recupera "
-            "prima della bozza e applica la critica."
+            "prima della bozza e applica la critica.",
+            "- ReAct alternates actions and observations. Self-RAG requires an index, retrieves "
+            "before drafting, and applies self-critique.",
         ),
-        "- Loop agentico ripete agente e revisore internamente: passa risposta, evidenze e feedback, "
-        "si ferma all’accettazione o al limite configurato.",
-        (
+        _tr(
+            locale,
+            "- Loop agentico ripete agente e revisore internamente: passa risposta, evidenze e feedback, "
+            "si ferma all’accettazione o al limite configurato.",
+            "- Agentic Loop repeats agent and reviewer internally: passes answer, evidence, and feedback, "
+            "stopping on acceptance or configured iteration cap.",
+        ),
+        _tr(
+            locale,
             "- L’arresto è cooperativo prima della prossima azione; le richieste già inviate "
-            "terminano normalmente."
+            "terminano normalmente.",
+            "- Cancellation is cooperative before the next action; in-flight requests finish normally.",
         ),
         "",
-        "## Documenti e versioni di indice",
+        _tr(locale, "## Documenti e versioni di indice", "## Documents and index versions"),
         "",
     ]
     references = [n for n in graph.nodes if n.type == "index_ref"]
     if not references:
         if base is not None:
-            rows.append("Indice di base del workspace: `" + base.id + "`.")
+            rows.append(
+                _tr(
+                    locale,
+                    "Indice di base del workspace: `" + base.id + "`.",
+                    "Default workspace index: `" + base.id + "`.",
+                )
+            )
             rows += [
-                "Configurazione del chunking (indice di base):",
+                _tr(
+                    locale,
+                    "Configurazione del chunking (indice di base):",
+                    "Chunking configuration (default index):",
+                ),
                 block(base.chunk_config.model_dump(mode="json")),
             ]
             if parsed := _document_parse_reports(base):
-                rows += ["Configurazione e stato del parsing dei documenti:", block(parsed)]
+                rows += [
+                    _tr(
+                        locale,
+                        "Configurazione e stato del parsing dei documenti:",
+                        "Document parsing configuration and status:",
+                    ),
+                    block(parsed),
+                ]
         else:
-            rows.append("Modalità bozza: nessun indice creato nel workspace.")
+            rows.append(
+                _tr(
+                    locale,
+                    "Modalità bozza: nessun indice creato nel workspace.",
+                    "Draft mode: no index created in this workspace yet.",
+                )
+            )
     for node in references:
         target_id = node.parameters.get("index_id")
         try:
@@ -537,25 +666,46 @@ def technical_document(body, store):
             if node.id not in order:
                 rows += [
                     f"### {node.id}",
-                    f"Avviso (nodo escluso dal risultato): indice `{target_id}` non disponibile ({error}).",
+                    _tr(
+                        locale,
+                        f"Avviso (nodo escluso dal risultato): indice `{target_id}` "
+                        f"non disponibile ({error}).",
+                        f"Warning (excluded from result): index `{target_id}` unavailable ({error}).",
+                    ),
                 ]
                 continue
             raise
         if index is None:
             rows += [
                 f"### {node.id}",
-                "Modalità bozza: nessun indice associato (verrà usato l’indice attivo quando disponibile).",
+                _tr(
+                    locale,
+                    "Modalità bozza: nessun indice associato "
+                    "(verrà usato l’indice attivo quando disponibile).",
+                    "Draft mode: no index attached (the active index will be used once available).",
+                ),
             ]
             continue
         rows += [
             f"### {node.id}",
-            f"Indice `{index.id}`; {len(index.documents)} documenti, {len(index.chunks)} chunk.",
-            "Documenti: " + ", ".join(d.name for d in index.documents) + ".",
-            "Configurazione del chunking:",
+            _tr(
+                locale,
+                f"Indice `{index.id}`; {len(index.documents)} documenti, {len(index.chunks)} chunk.",
+                f"Index `{index.id}`; {len(index.documents)} documents, {len(index.chunks)} chunks.",
+            ),
+            _tr(locale, "Documenti: ", "Documents: ") + ", ".join(d.name for d in index.documents) + ".",
+            _tr(locale, "Configurazione del chunking:", "Chunking configuration:"),
             block(index.chunk_config.model_dump(mode="json")),
         ]
         if parsed := _document_parse_reports(index):
-            rows += ["Configurazione e stato del parsing dei documenti:", block(parsed)]
+            rows += [
+                _tr(
+                    locale,
+                    "Configurazione e stato del parsing dei documenti:",
+                    "Document parsing configuration and status:",
+                ),
+                block(parsed),
+            ]
     current_settings = settings.get()
     if isinstance(current_settings, dict) and "parsing_defaults" in current_settings:
         from raglab.pdf_models import ParsingDefaults
@@ -563,7 +713,14 @@ def technical_document(body, store):
         parsing_defaults = ParsingDefaults.model_validate(
             current_settings["parsing_defaults"]
         ).model_dump(mode="json")
-        rows += ["Configurazione predefinita di parsing (account/workspace):", block(parsing_defaults)]
+        rows += [
+            _tr(
+                locale,
+                "Configurazione predefinita di parsing (account/workspace):",
+                "Default parsing configuration (account/workspace):",
+            ),
+            block(parsing_defaults),
+        ]
 
     try:
         embedding_config = resolve_embedding_config(store)
@@ -571,31 +728,42 @@ def technical_document(body, store):
         embedding_config = EmbeddingConfig.from_env()
     vision_model = option("vision_model", "").strip() or None
     providers_summary = _sanitized_providers_section(store)
-    kgs, kg_warnings = _collect_knowledge_graphs(graph, order, base, store)
+    kgs, kg_warnings = _collect_knowledge_graphs(graph, order, base, store, locale=locale)
     has_graphrag_nodes = any(n.type in {"graph_retrieve", "graph_agent"} for n in graph.nodes)
     if kgs or has_graphrag_nodes:
-        rows += ["", "## Configurazione GraphRAG", ""]
+        rows += ["", _tr(locale, "## Configurazione GraphRAG", "## GraphRAG Configuration"), ""]
         rows.extend(kg_warnings)
         if not kgs:
-            rows.append("Modalità bozza: nessun grafo GraphRAG costruito nel workspace.")
+            rows.append(
+                _tr(
+                    locale,
+                    "Modalità bozza: nessun grafo GraphRAG costruito nel workspace.",
+                    "Draft mode: no GraphRAG knowledge graph built in this workspace yet.",
+                )
+            )
         for kg in kgs:
             rows += [
                 f"### GraphRAG `{kg.id}`",
-                f"Indice `{kg.index_id}` · implementazione `{kg.implementation}` · "
-                f"{len(kg.nodes)} nodi, {len(kg.edges)} archi, {len(kg.communities)} comunità.",
-                "Configurazione build GraphRAG:",
+                _tr(
+                    locale,
+                    f"Indice `{kg.index_id}` · implementazione `{kg.implementation}` · "
+                    f"{len(kg.nodes)} nodi, {len(kg.edges)} archi, {len(kg.communities)} comunità.",
+                    f"Index `{kg.index_id}` · implementation `{kg.implementation}` · "
+                    f"{len(kg.nodes)} nodes, {len(kg.edges)} edges, {len(kg.communities)} communities.",
+                ),
+                _tr(locale, "Configurazione build GraphRAG:", "GraphRAG build configuration:"),
                 block(kg.config.model_dump(mode="json")),
-                "Configurazione vettori GraphRAG:",
+                _tr(locale, "Configurazione vettori GraphRAG:", "GraphRAG vector configuration:"),
                 block(_kg_vector_summary(store, kg.id, embedding_config)),
             ]
 
     rows += [
         "",
-        "## Profili AI e ruoli predefiniti",
+        _tr(locale, "## Profili AI e ruoli predefiniti", "## AI Profiles and default roles"),
         "",
         block(providers_summary),
         "",
-        "## Modelli globali e limiti della run",
+        _tr(locale, "## Modelli globali e limiti della run", "## Global models and run limits"),
         "",
         block(
             {
@@ -607,9 +775,13 @@ def technical_document(body, store):
                 "max_estimated_tokens": body.max_estimated_tokens,
             }
         ),
-        "Un modello nullo nel nodo usa il modello globale; una porta modello collegata ha precedenza.",
+        _tr(
+            locale,
+            "Un modello nullo nel nodo usa il modello globale; una porta modello collegata ha precedenza.",
+            "A null node model falls back to the global model; a connected model port takes precedence.",
+        ),
         "",
-        "## Nodi e configurazioni effettive",
+        _tr(locale, "## Nodi e configurazioni effettive", "## Nodes and effective configurations"),
         "",
     ]
     active_nodes = set(order)
@@ -629,20 +801,36 @@ def technical_document(body, store):
         rows += [
             f"### {node.id} — {definition['label']}",
             definition["description"],
-            "Stato nel piano: "
-            + ("raggiunge il risultato." if active_node else "escluso dal risultato."),
-            "Ingressi: "
+            _tr(locale, "Stato nel piano: ", "Plan status: ")
+            + (
+                _tr(locale, "raggiunge il risultato.", "reaches result.")
+                if active_node
+                else _tr(locale, "escluso dal risultato.", "excluded from result.")
+            ),
+            _tr(locale, "Ingressi: ", "Inputs: ")
             + "; ".join(
-                f"{p}: {t}" + (" (opzionale)" if p in definition["optional_inputs"] else " (obbligatorio)")
+                f"{p}: {t}"
+                + (
+                    _tr(locale, " (opzionale)", " (optional)")
+                    if p in definition["optional_inputs"]
+                    else _tr(locale, " (obbligatorio)", " (required)")
+                )
                 for p, t in definition["inputs"].items()
             ),
-            "Uscite: " + "; ".join(f"{p}: {t}" for p, t in definition["outputs"].items()),
+            _tr(locale, "Uscite: ", "Outputs: ")
+            + "; ".join(f"{p}: {t}" for p, t in definition["outputs"].items()),
             block(values),
         ]
         if node.type in AGENTS:
-            inventory = _agent_effective_inventory(graph, node, values, store, active_node, rows)
+            inventory = _agent_effective_inventory(
+                graph, node, values, store, active_node, rows, locale=locale
+            )
             rows += [
-                "Inventario effettivo agente (inline + nodi esterni):",
+                _tr(
+                    locale,
+                    "Inventario effettivo agente (inline + nodi esterni):",
+                    "Effective agent inventory (inline + external nodes):",
+                ),
                 block(inventory),
             ]
         if node.type == "tools":
@@ -651,15 +839,16 @@ def technical_document(body, store):
                     endpoint,
                     store,
                     identifier,
-                    "tool HTTP personalizzato",
+                    _tr(locale, "tool HTTP personalizzato", "custom HTTP tool"),
                     active_node,
                     rows,
+                    locale=locale,
                 )
                 if tool is None:
                     continue
                 tool["url"] = public_url(tool["url"])
                 rows += [
-                    "Tool HTTP personalizzato:",
+                    _tr(locale, "Tool HTTP personalizzato:", "Custom HTTP tool:"),
                     block(
                         {
                             k: tool[k]
@@ -673,13 +862,18 @@ def technical_document(body, store):
                 lambda s, cid: _sanitized_mcp_record(s, cid),
                 store,
                 conn_id,
-                "servizio MCP",
+                _tr(locale, "servizio MCP", "MCP service"),
                 active_node,
                 rows,
+                locale=locale,
             )
             if remote is not None:
                 rows += [
-                    "Servizio MCP da riconnettere nel progetto di destinazione:",
+                    _tr(
+                        locale,
+                        "Servizio MCP da riconnettere nel progetto di destinazione:",
+                        "MCP service to reconnect in target project:",
+                    ),
                     block(remote),
                 ]
         if (
@@ -691,64 +885,112 @@ def technical_document(body, store):
 
             conn_id = values["connection_id"]
             remote = _load_for_node(
-                decision_connection, store, conn_id, "decision model", active_node, rows
+                decision_connection, store, conn_id, "decision model", active_node, rows, locale=locale
             )
             if remote is not None:
                 remote["url"] = public_url(remote["url"])
                 rows += [
-                    "Decision model da riconnettere:",
+                    _tr(locale, "Decision model da riconnettere:", "Decision model to reconnect:"),
                     block(remote),
                 ]
-    rows += ["", "## Collegamenti espliciti", ""]
+    rows += ["", _tr(locale, "## Collegamenti espliciti", "## Explicit connections"), ""]
     rows.extend(f"- `{e.source}.{e.source_port}` → `{e.target}.{e.target_port}`." for e in graph.edges)
-    rows += ["", "## Memoria e servizi esterni", ""]
+    rows += ["", _tr(locale, "## Memoria e servizi esterni", "## Memory and external services"), ""]
     if body.conversation_id:
         session = store.load_conversation(body.conversation_id)
         if base is not None and session["index_id"] != base.id:
-            raise ValueError("La conversazione non appartiene all’indice di base")
+            raise ValueError(
+                _tr(
+                    locale,
+                    "La conversazione non appartiene all’indice di base",
+                    "Conversation does not belong to the default index",
+                )
+            )
         rows += [
-            "Politica della chat selezionata; gli override dei singoli nodi hanno precedenza:",
+            _tr(
+                locale,
+                "Politica della chat selezionata; gli override dei singoli nodi hanno precedenza:",
+                "Selected chat policy; node-level overrides take precedence:",
+            ),
             block(session["config"]),
         ]
     else:
-        rows.append("Nessuna chat selezionata: non viene inclusa cronologia conversazionale.")
+        rows.append(
+            _tr(
+                locale,
+                "Nessuna chat selezionata: non viene inclusa cronologia conversazionale.",
+                "No chat selected: conversation history is excluded.",
+            )
+        )
     rows += [
-        (
+        _tr(
+            locale,
             "I prompt completi sono nei parametri dei nodi. La memoria serve da contesto e "
-            "non è una fonte citabile."
+            "non è una fonte citabile.",
+            "Full prompts live in node parameters. Memory serves as context and is not a citable source.",
         ),
-        "Configurare le credenziali esternamente: OpenRouter per generazione/embedding, "
-        "TypeSafe per Jev, "
-        "server locale per Laya, autorizzazioni OAuth/Bearer per MCP e token dei tool HTTP. "
-        "Il documento non include token, chiavi API, client secret o contenuti della chat.",
+        _tr(
+            locale,
+            "Configurare le credenziali esternamente: Provider AI configurati (es. Ollama, vLLM, OpenRouter) "
+            "per generazione/embedding, TypeSafe per Jev, "
+            "server locale per Laya, autorizzazioni OAuth/Bearer per MCP e token dei tool HTTP. "
+            "Il documento non include token, chiavi API, client secret o contenuti della chat.",
+            "Configure credentials externally: configured AI Providers (e.g., Ollama, vLLM, OpenRouter) "
+            "for generation/embedding, TypeSafe for Jev, "
+            "local server for Laya, OAuth/Bearer permissions for MCP, and HTTP tool tokens. "
+            "This document never includes tokens, API keys, client secrets, or chat contents.",
+        ),
         "",
-        "## Verifiche da preservare nel codice di destinazione",
+        _tr(
+            locale,
+            "## Verifiche da preservare nel codice di destinazione",
+            "## Verification checks to preserve in target code",
+        ),
         "",
-        "1. Validare porte, configurazioni e nodi obbligatori prima dell’esecuzione.",
-        ("2. Verificare entrambi i rami dei router e l’esclusione degli agenti e tool sui rami inattivi."),
-        (
+        _tr(
+            locale,
+            "1. Validare porte, configurazioni e nodi obbligatori prima dell’esecuzione.",
+            "1. Validate ports, configurations, and required nodes before execution.",
+        ),
+        _tr(
+            locale,
+            "2. Verificare entrambi i rami dei router e l’esclusione degli agenti e tool sui rami inattivi.",
+            "2. Verify both router branches and ensure agents/tools on inactive branches are skipped.",
+        ),
+        _tr(
+            locale,
             "3. Verificare limiti di passi, iterazioni, chiamate e token; non sostituire "
-            "errori con risposte simulate."
+            "errori con risposte simulate.",
+            "3. Enforce step, iteration, call, and token limits; never replace errors with mock answers.",
         ),
-        (
+        _tr(
+            locale,
             "4. Conservare provenienza dei chunk e citazioni sul testo canonico, anche con "
-            "parent/child e sentence window."
+            "parent/child e sentence window.",
+            "4. Preserve chunk provenance and canonical-text citations, including with "
+            "parent/child and sentence window.",
         ),
-        (
+        _tr(
+            locale,
             "5. Registrare input/output, modello effettivo, tool chiamati, consumi "
-            "disponibili e motivo di arresto."
+            "disponibili e motivo di arresto.",
+            "5. Log input/output, effective model, invoked tools, usage/cost when available, "
+            "and stop reason.",
         ),
-        (
+        _tr(
+            locale,
             "6. Valutare su un dataset di domande: scegliere parametri sul dev e verificare "
-            "il vincitore sul test separato."
+            "il vincitore sul test separato.",
+            "6. Evaluate on a question dataset: tune parameters on dev and verify the winner on "
+            "held-out test.",
         ),
         "",
-        "## Grafo da ricostruire",
+        _tr(locale, "## Grafo da ricostruire", "## Graph to rebuild"),
         "",
         block(graph.model_dump(mode="json")),
     ]
     if body.include_last_run:
-        rows += _last_run_rows(store, body.run_id)
+        rows += _last_run_rows(store, body.run_id, locale=locale)
     return "\n\n".join(rows) + "\n"
 
 
@@ -756,6 +998,11 @@ def install(app, store):
     @app.post("/api/graphs/technical-export")
     def export(body: ExportRequest):
         try:
-            return {"filename": "pipeline-scheda-tecnica.md", "markdown": technical_document(body, store)}
+            filename = (
+                "pipeline-technical-sheet.md"
+                if body.locale == "en"
+                else "pipeline-scheda-tecnica.md"
+            )
+            return {"filename": filename, "markdown": technical_document(body, store)}
         except ValueError as error:
             raise HTTPException(422, str(error)) from None

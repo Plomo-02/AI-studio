@@ -112,6 +112,7 @@ import { ProviderOverrideField } from './ProviderOverrideField';
 import { RewriteResult } from './RewriteResult';
 import { collectConnectedToolNodes, summarizeAgentBadges } from './toolHelpers';
 import type { Example, Run, Status } from './types';
+import { useUIPreferences } from './uiPreferences';
 import { userStorage } from './userStorage';
 
 const ExperimentPanel = lazy(() => import('./ExperimentPanel').then(m => ({ default: m.ExperimentPanel })));
@@ -187,6 +188,7 @@ export function GraphStudio({
   onPrepareDense: () => void;
   onKnowledge: () => void;
 }) {
+  const { tr } = useUIPreferences();
   const [definitions, setDefinitions] = useState<NodeDefinition[]>([]);
   const [templates, setTemplates] = useState<{ id: string; label: string }[]>([]);
   const [editorLoaded, setEditorLoaded] = useState(false);
@@ -1604,9 +1606,9 @@ export function GraphStudio({
             <span
               className="studio-dirty-badge"
               role="status"
-              title="La bozza ha modifiche non ancora salvate in una versione"
+              title={tr('La bozza ha modifiche non ancora salvate in una versione', 'Draft has unsaved changes')}
             >
-              Modifiche non salvate
+              {tr('Modifiche non salvate', 'Unsaved changes')}
             </span>
           )}
         </div>
@@ -1619,7 +1621,7 @@ export function GraphStudio({
             onClick={() => setPaletteOpen(!paletteOpen)}
           >
             <PanelLeft size={14} />
-            Libreria nodi
+            {tr('Libreria nodi', 'Node library')}
           </button>
 
           <select
@@ -1628,7 +1630,7 @@ export function GraphStudio({
             value=""
             onChange={e => chooseTemplate(e.target.value)}
           >
-            <option value="">Template pipeline…</option>
+            <option value="">{tr('Template pipeline…', 'Pipeline templates…')}</option>
             {templates.map(t => (
               <option value={t.id} key={t.id}>
                 {t.label}
@@ -1642,7 +1644,7 @@ export function GraphStudio({
             disabled={disabled}
             onChange={e => chooseVersion(e.target.value)}
           >
-            <option value="">Versioni salvate ({versions.length})</option>
+            <option value="">{tr('Versioni salvate', 'Saved versions')} ({versions.length})</option>
             {versions.map(v => (
               <option key={v.id} value={v.id}>
                 {v.name} · {fmtVersionDate(v.created_at)} · {v.id.slice(0, 8)}
@@ -1820,11 +1822,11 @@ export function GraphStudio({
             type="button"
             className={`secondary-button studio-save-btn ${isDirty ? 'is-dirty' : ''}`}
             disabled={disabled || !nodes.length}
-            title="Salva versione (Cmd/Ctrl+S)"
+            title={tr('Salva versione (Cmd/Ctrl+S)', 'Save version (Cmd/Ctrl+S)')}
             onClick={() => void save()}
           >
             {saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
-            Salva versione
+            {tr('Salva versione', 'Save version')}
           </button>
 
           <button
@@ -1873,7 +1875,10 @@ export function GraphStudio({
           <div className="canvas-caption">
             <span className="eyebrow">CANVAS</span>
             <span>
-              Trascina i nodi o clicca per inserire · collega porte dello stesso colore · Canc rimuove
+              {tr(
+                'Trascina i nodi o clicca per inserire · collega porte dello stesso colore · Canc rimuove',
+                'Drag nodes or click to insert · connect same-color ports · Backspace deletes',
+              )}
             </span>
             {displayedRun && (
               <div className="studio-overlay-bar">
@@ -2575,7 +2580,7 @@ export function GraphStudio({
         )}
 
         <div className="studio-dock-bar">
-          <div className="studio-dock-tabs" role="tablist" aria-label="Sezioni operative Flowgraph">
+          <div className="studio-dock-tabs" role="tablist" aria-label={tr('Sezioni operative Flowgraph', 'Flowgraph dock sections')}>
             <button
               type="button"
               role="tab"
@@ -2587,7 +2592,7 @@ export function GraphStudio({
               }}
             >
               <Play size={13} />
-              Esegui &amp; Risultato
+              {tr('Esegui & Risultato', 'Run & Result')}
               {running && <LoaderCircle size={12} className="spin" />}
             </button>
             <button
@@ -2617,7 +2622,7 @@ export function GraphStudio({
               }}
             >
               <ShieldCheck size={13} />
-              Validazione
+              {tr('Validazione', 'Validation')}
               {hasValidationErrors ? (
                 <span className="count-pill error">{validationErrors.length || '!'}</span>
               ) : activePlan ? (
@@ -2635,26 +2640,26 @@ export function GraphStudio({
               }}
             >
               <FlaskConical size={13} />
-              Esperimenti
+              {tr('Esperimenti', 'Experiments')}
             </button>
           </div>
 
           <div className="studio-dock-meta">
             <span className={`dock-status-pill ${hasValidationErrors ? 'invalid' : activePlan ? 'valid' : 'draft'}`}>
               {hasValidationErrors
-                ? `Da correggere (${validationErrors.length || 1})`
+                ? tr(`Da correggere (${validationErrors.length || 1})`, `Fix errors (${validationErrors.length || 1})`)
                 : activePlan?.draft
-                  ? 'Bozza valida'
+                  ? tr('Bozza valida', 'Valid draft')
                   : activePlan
-                    ? `Valido · ${activePlan.max_api_calls_estimate} API max`
-                    : 'Bozza'}
+                    ? tr(`Valido · ${activePlan.max_api_calls_estimate} API max`, `Valid · ${activePlan.max_api_calls_estimate} max API`)
+                    : tr('Bozza', 'Draft')}
             </span>
             <button
               type="button"
               className="studio-icon-button"
               aria-expanded={dockOpen}
-              aria-label={dockOpen ? 'Comprimi pannello inferiore' : 'Espandi pannello inferiore'}
-              title={dockOpen ? 'Comprimi pannello inferiore' : 'Espandi pannello inferiore'}
+              aria-label={dockOpen ? tr('Comprimi pannello inferiore', 'Collapse bottom dock') : tr('Espandi pannello inferiore', 'Expand bottom dock')}
+              title={dockOpen ? tr('Comprimi pannello inferiore', 'Collapse bottom dock') : tr('Espandi pannello inferiore', 'Expand bottom dock')}
               onClick={() => setDockOpen(!dockOpen)}
             >
               {dockOpen ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
@@ -2671,8 +2676,8 @@ export function GraphStudio({
                   <fieldset disabled={!index} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                     <div className="studio-execution-heading">
                       <div>
-                        <span className="eyebrow">ESEGUI LA PIPELINE</span>
-                        <h2>Metti alla prova il tuo Flowgraph</h2>
+                        <span className="eyebrow">{tr('ESEGUI LA PIPELINE', 'RUN PIPELINE')}</span>
+                        <h2>{tr('Metti alla prova il tuo Flowgraph', 'Test your Flowgraph')}</h2>
                       </div>
                       <select
                         aria-label="Domanda Flowgraph di esempio"
@@ -2683,7 +2688,7 @@ export function GraphStudio({
                           setQuestion(examples.find(q => q.id === e.target.value)?.question ?? question);
                         }}
                       >
-                        <option value="">Scegli una domanda annotata</option>
+                        <option value="">{tr('Scegli una domanda annotata', 'Choose a sample question')}</option>
                         {examples.map(q => (
                           <option value={q.id} key={q.id}>
                             {q.id} · {q.question}
@@ -2693,7 +2698,7 @@ export function GraphStudio({
                     </div>
                     <textarea
                       aria-label="Domanda del Flowgraph"
-                      placeholder="Fai una domanda ai tuoi documenti…"
+                      placeholder={tr('Fai una domanda ai tuoi documenti…', 'Ask a question about your documents…')}
                       value={question}
                       disabled={disabled}
                       maxLength={4000}
@@ -2711,10 +2716,10 @@ export function GraphStudio({
                           disabled={disabled}
                           onChange={e => setGenerate(e.target.checked)}
                         />
-                        Esegui nodi Risposta
+                        {tr('Esegui nodi Risposta', 'Run Answer nodes')}
                       </label>
                       <label>
-                        Massimo richieste API
+                        {tr('Massimo richieste API', 'Max API requests')}
                         <input
                           aria-label="Massimo richieste API Flowgraph"
                           type="number"
@@ -2726,7 +2731,7 @@ export function GraphStudio({
                         />
                       </label>
                       <label>
-                        Budget token stimati
+                        {tr('Budget token stimati', 'Estimated token budget')}
                         <input
                           aria-label="Budget token stimati Flowgraph"
                           type="number"
@@ -2745,22 +2750,24 @@ export function GraphStudio({
                           onClick={cancelActiveExecution}
                         >
                           <Square size={13} />
-                          Interrompi
+                          {tr('Interrompi', 'Stop')}
                         </button>
                       )}
                       <button
                         className="primary-button"
                         type="submit"
                         disabled={!canRunNow}
-                        title="Esegui Flowgraph (Cmd/Ctrl+Enter)"
+                        title={tr('Esegui Flowgraph (Cmd/Ctrl+Enter)', 'Run Flowgraph (Cmd/Ctrl+Enter)')}
                       >
                         {running ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
-                        {running ? 'Esecuzione del Flowgraph…' : 'Esegui Flowgraph'}
+                        {running ? tr('Esecuzione del Flowgraph…', 'Running Flowgraph…') : tr('Esegui Flowgraph', 'Run Flowgraph')}
                       </button>
                     </div>
                     <p className="studio-budget-note">
-                      Nessuna chiamata quando modifichi il Flowgraph. Disattivare la risposta finale mantiene
-                      attivi gli altri nodi. Il limite token è una stima conservativa.
+                      {tr(
+                        'Nessuna chiamata quando modifichi il Flowgraph. Disattivare la risposta finale mantiene attivi gli altri nodi. Il limite token è una stima conservativa.',
+                        'Editing the Flowgraph makes zero AI calls. Disabling final generation still runs retrieval/post-processing nodes.',
+                      )}
                     </p>
                   </fieldset>
                 </form>
@@ -2773,19 +2780,19 @@ export function GraphStudio({
                           className={`tag ${['completed', 'retrieval_only'].includes(displayedRun.status) ? 'green' : 'orange'}`}
                         >
                           {displayedRun.status === 'completed'
-                            ? 'Risposta completata'
+                            ? tr('Risposta completata', 'Completed')
                             : displayedRun.status === 'retrieval_only'
-                              ? 'Solo retrieval'
+                              ? tr('Solo retrieval', 'Retrieval only')
                               : displayedRun.status === 'cancelled'
-                                ? 'Interrotta'
-                                : 'Esecuzione non completata'}
+                                ? tr('Interrotta', 'Cancelled')
+                                : tr('Esecuzione non completata', 'Incomplete')}
                         </span>
-                        <h2>Risultato della pipeline</h2>
+                        <h2>{tr('Risultato della pipeline', 'Pipeline result')}</h2>
                       </div>
                       <div className="integration-actions">
                         {runOverlayModified && (
                           <span className="studio-overlay-stale-badge">
-                            Bozza modificata rispetto alla run
+                            {tr('Bozza modificata rispetto alla run', 'Draft modified since run')}
                           </span>
                         )}
                         <button
@@ -2793,10 +2800,10 @@ export function GraphStudio({
                           className="secondary-button"
                           onClick={() => setDismissedRunId(displayedRun.run_id)}
                         >
-                          Chiudi overlay
+                          {tr('Chiudi overlay', 'Close overlay')}
                         </button>
                         <button type="button" className="secondary-button" onClick={onOpenResult}>
-                          Apri risposta, chunk e metriche
+                          {tr('Apri risposta, chunk e metriche', 'Open answer, chunks & metrics')}
                           <ArrowRight size={14} />
                         </button>
                       </div>
@@ -2875,12 +2882,12 @@ export function GraphStudio({
                     )}
                     <strong>
                       {hasValidationErrors
-                        ? `Flowgraph da correggere (${validationErrors.length || 1})`
+                        ? tr(`Flowgraph da correggere (${validationErrors.length || 1})`, `Flowgraph needs fixes (${validationErrors.length || 1})`)
                         : activePlan?.draft
-                          ? 'Bozza Flowgraph valida'
+                          ? tr('Bozza Flowgraph valida', 'Valid Flowgraph draft')
                           : activePlan
-                            ? 'Collegamenti validi'
-                            : 'Validazione in corso…'}
+                            ? tr('Collegamenti validi', 'Valid connections')
+                            : tr('Validazione in corso…', 'Validating…')}
                     </strong>
                     <span>
                       {hasValidationErrors
@@ -3024,7 +3031,7 @@ export function GraphStudio({
                 ) : (
                   <div className="studio-dock-empty">
                     <FlaskConical size={20} />
-                    <p>Indicizza almeno un documento per configurare ed eseguire esperimenti grid-search.</p>
+                    <p>{tr('Indicizza almeno un documento per configurare ed eseguire esperimenti grid-search.', 'Index at least one document to configure and run grid-search experiments.')}</p>
                   </div>
                 )}
               </div>

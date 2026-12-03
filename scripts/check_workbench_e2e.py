@@ -384,6 +384,8 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
     graph_json_path.write_text(json.dumps(agent_rerank_graph), encoding="utf-8")
     page.locator('.graph-studio input[type="file"]').set_input_files(graph_json_path)
     expect(page.locator(".studio-node")).to_have_count(5, timeout=15000)
+    # Wait for GraphStudio's fitCanvasView animation (60ms + 220ms) to settle before measuring rects.
+    page.wait_for_timeout(350)
 
     # Inspect rerank node -> switch to llm_rerank & open Opzioni avanzate
     page.locator('[data-node-kind="rerank"]').click()
@@ -430,14 +432,37 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
     expect(pre).to_contain_text("Docs MCP E2E")
     assert "t-e2e" not in pre.inner_text()
     dialog.get_by_role("button", name="Chiudi scheda tecnica", exact=True).click()
-    # D. Dark Mode & EN/IT language toggles
+    # D. Dark Mode (--studio-* tokens + body bg) & EN/IT language toggles (+ Technical Sheet EN)
     page.get_by_role("button", name="Attiva tema scuro", exact=True).click()
     assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    dark_vars = page.evaluate(
+        """() => {
+            const root = getComputedStyle(document.documentElement);
+            const body = getComputedStyle(document.body);
+            return {
+                surface: root.getPropertyValue('--studio-surface').trim().toLowerCase(),
+                ink: root.getPropertyValue('--studio-ink').trim().toLowerCase(),
+                bodyBg: body.backgroundColor,
+            };
+        }"""
+    )
+    assert dark_vars["surface"] == "#111b2e", f"Unexpected dark --studio-surface: {dark_vars}"
+    assert dark_vars["ink"] == "#e2e8f0", f"Unexpected dark --studio-ink: {dark_vars}"
+    assert dark_vars["bodyBg"] == "rgb(11, 18, 32)", f"Unexpected dark body bg: {dark_vars}"
     page.get_by_role("button", name="Attiva tema chiaro", exact=True).click()
     assert page.evaluate("document.documentElement.dataset.theme") == "light"
 
     page.get_by_role("button", name="Cambia lingua (IT/EN)", exact=True).click()
     assert page.evaluate("document.documentElement.lang") == "en"
+    expect(page.get_by_role("button", name="Open documents and ingestion", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Open settings", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Technical Sheet", exact=True).click()
+    en_dialog = page.locator("dialog.technical-dialog")
+    expect(en_dialog).to_be_visible(timeout=15000)
+    expect(en_dialog.locator("pre")).to_contain_text("# Technical Sheet — ")
+    en_dialog.get_by_role("button", name="Close technical sheet", exact=True).click()
+    expect(en_dialog).to_be_hidden()
+
     page.get_by_role("button", name="Switch language (IT/EN)", exact=True).click()
     assert page.evaluate("document.documentElement.lang") == "it"
 

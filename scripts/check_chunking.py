@@ -43,7 +43,7 @@ def main():
                 page.get_by_role("radio", name=re.compile("^" + re.escape(strategy))).click()
                 button = page.get_by_role(
                     "button",
-                    name="Anteprima · usa OpenRouter" if strategy == "Semantico" else "Genera anteprima",
+                    name="Anteprima · usa Provider AI" if strategy == "Semantico" else "Genera anteprima",
                     exact=True,
                 )
                 expect(button).to_be_enabled(timeout=30000)

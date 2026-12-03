@@ -8,6 +8,7 @@ import { ProviderProfilesPanel } from './ProviderProfilesPanel';
 import { PythonToolsPanel } from './PythonToolsPanel';
 import { SearchablePicker, type PickerItem } from './SearchablePicker';
 import { SkillsPanel } from './SkillsPanel';
+import { useUIPreferences } from './uiPreferences';
 
 type Config = Record<string, unknown>;
 type Model = {
@@ -36,6 +37,7 @@ export function SetupPanel({
   advisorBetaEnabled: boolean;
   onToggleAdvisorBeta: (enabled: boolean) => void;
 }) {
+  const { tr } = useUIPreferences();
   const [user, setUser] = useState(account);
   const [config, setConfig] = useState<Config>(account?.settings ?? {});
   const [secret, setSecret] = useState('');
@@ -247,7 +249,7 @@ export function SetupPanel({
         </p>
       )}
 
-      <div className="setup-tabs" role="tablist" aria-label="Categorie impostazioni">
+      <div className="setup-tabs" role="tablist" aria-label={tr('Categorie impostazioni', 'Settings categories')}>
         <button
           type="button"
           role="tab"
@@ -256,7 +258,7 @@ export function SetupPanel({
           onClick={() => setActiveTab('providers')}
         >
           <Cpu size={14} />
-          Provider AI &amp; Modelli
+          {tr('Provider AI & Modelli', 'AI Providers & Models')}
         </button>
         <button
           type="button"
@@ -266,7 +268,7 @@ export function SetupPanel({
           onClick={() => setActiveTab('tools')}
         >
           <Wrench size={14} />
-          Strumenti &amp; Skill
+          {tr('Strumenti & Skill', 'Tools & Skills')}
         </button>
         <button
           type="button"
@@ -276,7 +278,7 @@ export function SetupPanel({
           onClick={() => setActiveTab('account')}
         >
           <UserCheck size={14} />
-          Account &amp; Beta
+          {tr('Account & Beta', 'Account & Beta')}
         </button>
       </div>
 
@@ -292,19 +294,19 @@ export function SetupPanel({
       <form className="panel setup-card" onSubmit={save}>
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">01 / PROVIDER AI E MODELLI</span>
-            <h2>I tuoi modelli e credenziali.</h2>
+            <span className="eyebrow">{tr('01 / PROVIDER AI E MODELLI', '01 / AI PROVIDERS & MODELS')}</span>
+            <h2>{tr('I tuoi modelli e credenziali.', 'Your models & credentials.')}</h2>
             <p>
               {user
-                ? `Account: ${user.username}. Dati e chiave separati dagli altri utenti.`
-                : 'Avvia con raglab serve per abilitare gli account personali.'}
+                ? `${tr('Account', 'Account')}: ${user.username}. ${tr('Dati e chiave separati dagli altri utenti.', 'Data and keys isolated per account.')}`
+                : tr('Avvia con raglab serve per abilitare gli account personali.', 'Run with raglab serve to enable personal accounts.')}
             </p>
           </div>
         </div>
         <fieldset disabled={disabled || !account}>
           <div className="setup-grid">
             <label>
-              Chiave API OpenRouter
+              {tr('Chiave API OpenRouter', 'OpenRouter API Key')}
               <input
                 aria-label="Chiave API OpenRouter"
                 type="password"
@@ -312,7 +314,7 @@ export function SetupPanel({
                 value={secret}
                 placeholder={
                   user?.key_configured
-                    ? 'Chiave configurata · inserisci solo per sostituirla'
+                    ? tr('Chiave configurata · inserisci solo per sostituirla', 'Key configured · enter only to replace')
                     : 'sk-or-…'
                 }
                 onChange={e => setSecret(e.target.value)}
@@ -320,9 +322,9 @@ export function SetupPanel({
               <small>
                 {user?.key_configured
                   ? user.key_persisted
-                    ? 'Salvata cifrata sul server'
-                    : 'Disponibile fino al riavvio del server'
-                  : 'Nessuna chiave personale configurata'}
+                    ? tr('Salvata cifrata sul server', 'Stored encrypted on server')
+                    : tr('Disponibile fino al riavvio del server', 'Active until server restart')
+                  : tr('Nessuna chiave personale configurata', 'No personal key configured')}
               </small>
             </label>
             <label className="setup-check">
@@ -331,7 +333,7 @@ export function SetupPanel({
                 checked={persist}
                 onChange={e => setPersist(e.target.checked)}
               />
-              Conserva cifrata sul server la nuova chiave
+              {tr('Conserva cifrata sul server la nuova chiave', 'Keep new key encrypted on server')}
             </label>
             {user?.key_configured && (
               <label className="setup-check">
@@ -340,14 +342,14 @@ export function SetupPanel({
                   checked={keyAction === 'remove'}
                   onChange={e => setKeyAction(e.target.checked ? 'remove' : 'keep')}
                 />
-                Rimuovi la chiave al salvataggio
+                {tr('Rimuovi la chiave al salvataggio', 'Remove key on save')}
               </label>
             )}
-            {modelField('model', 'Modello generativo predefinito')}
-            {modelField('vision_model', 'Modello immagini e OCR predefinito', true)}
+            {modelField('model', tr('Modello generativo predefinito', 'Default generation model'))}
+            {modelField('vision_model', tr('Modello immagini e OCR predefinito', 'Default vision & OCR model'), true)}
           </div>
           <details className="advanced-drawer">
-            <summary>Opzioni avanzate modelli ed embedding</summary>
+            <summary>{tr('Opzioni avanzate modelli ed embedding', 'Advanced model & embedding options')}</summary>
             <div className="setup-grid">
               <label>
                 Provider generativi ammessi
@@ -480,7 +482,7 @@ export function SetupPanel({
           <div className="setup-actions">
             <button className="primary-button" disabled={disabled || !account}>
               <Save size={15} />
-              Salva configurazione
+              {tr('Salva configurazione', 'Save configuration')}
             </button>
             {user?.local_key_available && (
               <button
@@ -488,15 +490,15 @@ export function SetupPanel({
                 type="button"
                 disabled={disabled}
                 onClick={() =>
-                  action('Importazione chiave', async () => {
+                  action(tr('Importazione chiave', 'Import key'), async () => {
                     const next = await api<Account>('/api/account/import-local-key', {});
                     setUser(next);
-                    setMessage('Chiave locale associata al tuo account e salvata cifrata.');
+                    setMessage(tr('Chiave locale associata al tuo account e salvata cifrata.', 'Local key attached and encrypted for your account.'));
                     await onChanged();
                   })
                 }
               >
-                Usa la chiave locale già configurata
+                {tr('Usa la chiave locale già configurata', 'Use existing local key')}
               </button>
             )}
             <button
@@ -504,16 +506,19 @@ export function SetupPanel({
               className="secondary-button"
               disabled={disabled}
               onClick={() =>
-                action('Catalogo', async () => {
+                action(tr('Catalogo', 'Catalog'), async () => {
                   const result = await api<{ models: Model[] }>('/api/models/catalog');
                   setModels(result.models);
                   setCatalogStatus(
-                    `${result.models.length} modelli nel catalogo OpenRouter. Nessuna inferenza.`,
+                    tr(
+                      `${result.models.length} modelli nel catalogo OpenRouter. Nessuna inferenza.`,
+                      `${result.models.length} models in OpenRouter catalog. Zero inference calls.`,
+                    ),
                   );
                 })
               }
             >
-              Carica catalogo OpenRouter
+              {tr('Carica catalogo OpenRouter', 'Load OpenRouter catalog')}
             </button>
           </div>
           {catalogStatus && <p>{catalogStatus}</p>}
@@ -596,11 +601,13 @@ export function SetupPanel({
       <section className="panel setup-card">
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">02 / STRUMENTI E SKILL</span>
-            <h2>MCP, Script Python, Skill e Decision Model.</h2>
+            <span className="eyebrow">{tr('02 / STRUMENTI E SKILL', '02 / TOOLS & SKILLS')}</span>
+            <h2>{tr('MCP, Script Python, Skill e Decision Model.', 'MCP, Python Scripts, Skills & Decision Models.')}</h2>
             <p>
-              Configura qui i server MCP (HTTP o locale stdio), gli script Python custom, la
-              libreria Skill SKILL.md e i Decision Model Jev/Laya usati dai nodi del Flowgraph.
+              {tr(
+                'Configura qui i server MCP (HTTP o locale stdio), gli script Python custom, la libreria Skill SKILL.md e i Decision Model Jev/Laya usati dai nodi del Flowgraph.',
+                'Configure MCP servers (HTTP or local stdio), custom Python tools, SKILL.md library, and Jev/Laya decision models used by Flowgraph nodes.',
+              )}
             </p>
           </div>
         </div>
@@ -774,12 +781,15 @@ export function SetupPanel({
       <section className="panel setup-card">
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">01 / ACCOUNT PERSONALE</span>
-            <h2>Profilo e sessione.</h2>
+            <span className="eyebrow">{tr('01 / ACCOUNT PERSONALE', '01 / PERSONAL ACCOUNT')}</span>
+            <h2>{tr('Profilo e sessione.', 'Profile & session.')}</h2>
             <p>
               {user
-                ? `Accesso attivo come ${user.username}. Dati, cronologia e chiavi restano isolati per account.`
-                : 'Avvia con raglab serve per abilitare gli account personali.'}
+                ? tr(
+                    `Accesso attivo come ${user.username}. Dati, cronologia e chiavi restano isolati per account.`,
+                    `Signed in as ${user.username}. Data, history, and keys remain isolated per account.`,
+                  )
+                : tr('Avvia con raglab serve per abilitare gli account personali.', 'Run with raglab serve to enable personal accounts.')}
             </p>
           </div>
           {account && (
@@ -790,7 +800,7 @@ export function SetupPanel({
               onClick={onLogout}
             >
               <LogOut size={14} />
-              Esci
+              {tr('Esci', 'Sign out')}
             </button>
           )}
         </div>
@@ -799,14 +809,16 @@ export function SetupPanel({
       <section className="panel setup-card">
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">02 / FUNZIONALITÀ SPERIMENTALI</span>
-            <h2>Consulente di progetto.</h2>
+            <span className="eyebrow">{tr('02 / FUNZIONALITÀ SPERIMENTALI', '02 / EXPERIMENTAL FEATURES')}</span>
+            <h2>{tr('Consulente di progetto.', 'Project Advisor.')}</h2>
             <p>
-              Lo sviluppo del Consulente multi-agente è temporaneamente in pausa. Puoi riattivarlo
-              nella barra laterale quando vuoi consultare gli esperti teorici.
+              {tr(
+                'Lo sviluppo del Consulente multi-agente è temporaneamente in pausa. Puoi riattivarlo nella barra laterale quando vuoi consultare gli esperti teorici.',
+                'Multi-agent Advisor development is currently paused. Toggle it on to show it in the left sidebar.',
+              )}
             </p>
           </div>
-          <span className="tag purple">Beta / In pausa</span>
+          <span className="tag purple">{tr('Beta / In pausa', 'Beta / Paused')}</span>
         </div>
         <label className="setup-check beta-toggle-row">
           <input
@@ -818,7 +830,7 @@ export function SetupPanel({
           />
           <span>
             <Bot size={15} style={{ verticalAlign: 'text-bottom', marginRight: '6px' }} />
-            Mostra <strong>Consulente (Beta / In pausa)</strong> nella barra laterale
+            {tr('Mostra ', 'Show ')}<strong>{tr('Consulente (Beta / In pausa)', 'Advisor (Beta / Paused)')}</strong>{tr(' nella barra laterale', ' in sidebar')}
           </span>
         </label>
       </section>

@@ -591,5 +591,24 @@ def test_detect_ollama_one_click_creates_profile_and_assigns_roles(tmp_path, mon
     assert body["roles"]["embedding_model"] == "nomic-embed-text"
     assert body["roles"]["vision_provider_id"] == pid
     assert body["roles"]["vision_model"] == "llava:7b"
+    assert body["roles"]["rerank_provider_id"] is None
+    assert body["roles"]["rerank_model"] is None
+
+
+def test_detect_ollama_returns_bilingual_503_when_unreachable(tmp_path, monkeypatch):
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    monkeypatch.setattr("raglab.providers._DEFAULT_TRANSPORT", httpx.MockTransport(fail), raising=False)
+    app = create_app(workspace=tmp_path / "ws")
+    client = TestClient(app)
+
+    res_it = client.post("/api/providers/detect-ollama")
+    assert res_it.status_code == 503
+    assert "Ollama non rilevato su http://127.0.0.1:11434/v1" in res_it.json()["detail"]
+
+    res_en = client.post("/api/providers/detect-ollama", json={"locale": "en"})
+    assert res_en.status_code == 503
+    assert "Ollama was not detected at http://127.0.0.1:11434/v1" in res_en.json()["detail"]
 
 

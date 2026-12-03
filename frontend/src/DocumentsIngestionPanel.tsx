@@ -34,6 +34,7 @@ import {
 } from './providerCapabilities';
 import { ProviderOverrideField } from './ProviderOverrideField';
 import type { Status } from './types';
+import { useUIPreferences } from './uiPreferences';
 
 type Config = Record<string, unknown>;
 type Unit = {
@@ -126,7 +127,7 @@ const strategies: Record<string, string> = {
   recursive: 'Ricorsivo',
   structure: 'Structure-aware',
   code: 'Code-aware',
-  semantic: 'Semantico · OpenRouter',
+  semantic: 'Semantico · Provider AI',
   parent_child: 'Parent–child',
   sentence_window: 'Sentence window',
 };
@@ -166,6 +167,7 @@ export function DocumentsIngestionPanel({
   onClearChunkingTarget: () => void;
   onReturnToFlowgraph: () => void;
 }) {
+  const { tr } = useUIPreferences();
   const [jobs, setJobs] = useState<ImportJob[]>([]);
   const [job, setJob] = useState<ImportJob | null>(null);
   const [parse, setParse] = useState<Config>(parseDefaults);
@@ -453,10 +455,10 @@ export function DocumentsIngestionPanel({
   );
 
   const stepMeta: { id: 1 | 2 | 3 | 4; label: string; done: boolean }[] = [
-    { id: 1, label: 'Sorgenti File/URL', done: Boolean(job || index) },
-    { id: 2, label: 'Parsing & Anteprima', done: Boolean(doc || index) },
-    { id: 3, label: 'Chunking & Contesto', done: Boolean(index) },
-    { id: 4, label: 'Indice & Embedding', done: Boolean(status?.semantic?.ready) },
+    { id: 1, label: tr('Sorgenti File/URL', 'Sources File/URL'), done: Boolean(job || index) },
+    { id: 2, label: tr('Parsing & Anteprima', 'Parsing & Preview'), done: Boolean(doc || index) },
+    { id: 3, label: tr('Chunking & Contesto', 'Chunking & Context'), done: Boolean(index) },
+    { id: 4, label: tr('Indice & Embedding', 'Index & Embeddings'), done: Boolean(status?.semantic?.ready) },
   ];
 
   return (
@@ -515,7 +517,7 @@ export function DocumentsIngestionPanel({
           aria-pressed={step === 'all'}
           onClick={() => setStep(step === 'all' ? 1 : 'all')}
         >
-          {step === 'all' ? 'Vista a step' : 'Mostra tutte le fasi'}
+          {step === 'all' ? tr('Vista a step', 'Stepper view') : tr('Mostra tutte le fasi', 'Show all steps')}
         </button>
       </nav>
 
@@ -524,9 +526,9 @@ export function DocumentsIngestionPanel({
         <div className="panel-title">
           <div>
             <Database size={17} />
-            <h2>Indice attivo &amp; Embedding</h2>
+            <h2>{tr('Indice attivo & Embedding', 'Active Index & Embeddings')}</h2>
             <span className="tag">
-              {index?.documents ?? 0} documenti · {index?.chunks ?? 0} chunk
+              {index?.documents ?? 0} {tr('documenti', 'documents')} · {index?.chunks ?? 0} {tr('chunk', 'chunks')}
             </span>
           </div>
           {index && (
@@ -545,13 +547,13 @@ export function DocumentsIngestionPanel({
                 <span>
                   <strong>
                     {status?.semantic?.ready
-                      ? 'Indice semantico pronto'
-                      : 'Indice semantico da preparare'}
+                      ? tr('Indice semantico pronto', 'Semantic index ready')
+                      : tr('Indice semantico da preparare', 'Semantic index pending')}
                   </strong>
                   <small>
                     {status?.semantic?.ready
-                      ? `${status.semantic.model} · ${status.semantic.dimensions ?? 'auto'} dimensioni · ${effectiveEmbedProfile?.name ?? 'OpenRouter'}${status.semantic.late_chunking_mode && status.semantic.late_chunking_mode !== 'off' ? ` · Late Chunking (${status.semantic.late_chunking_mode})` : ''}`
-                      : `${status?.semantic?.cached_chunks ?? 0}/${index.chunks} chunk in cache · fino a ${status?.semantic?.calls ?? '—'} chiamate · stima ${money(status?.semantic?.cost_upper_bound_estimate_usd)} USD · ${effectiveEmbedProfile?.capabilities?.late_chunking ? 'profilo compatibile late_chunking' : 'late_chunking non dichiarato dal profilo'}`}
+                      ? `${status.semantic.model} · ${status.semantic.dimensions ?? 'auto'} ${tr('dimensioni', 'dims')} · ${effectiveEmbedProfile?.name ?? 'Provider AI'}${status.semantic.late_chunking_mode && status.semantic.late_chunking_mode !== 'off' ? ` · Late Chunking (${status.semantic.late_chunking_mode})` : ''}`
+                      : `${status?.semantic?.cached_chunks ?? 0}/${index.chunks} ${tr('chunk in cache · fino a', 'cached chunks · up to')} ${status?.semantic?.calls ?? '—'} ${tr('chiamate · stima', 'calls · est.')} ${money(status?.semantic?.cost_upper_bound_estimate_usd)} USD · ${effectiveEmbedProfile?.capabilities?.late_chunking ? tr('profilo compatibile late_chunking', 'late_chunking supported') : tr('late_chunking non dichiarato dal profilo', 'late_chunking not advertised')}`}
                   </small>
                 </span>
               </div>
@@ -570,7 +572,7 @@ export function DocumentsIngestionPanel({
                   onClick={runSemanticIndexJob}
                 >
                   <Zap size={14} />
-                  Prepara embedding
+                  {tr('Prepara embedding', 'Prepare embeddings')}
                 </button>
               )}
             </div>
@@ -584,18 +586,18 @@ export function DocumentsIngestionPanel({
                 value={lateChunkingMode}
                 onChange={e => setLateChunkingMode(e.target.value as LateChunkingMode)}
               >
-                <option value="off">Disattivato (embedding standard per chunk)</option>
-                <option value="http">HTTP compatibile (late_chunking=true · Jina/TEI)</option>
-                <option value="local">Locale opzionale (.[local-ml] MPS/CPU)</option>
+                <option value="off">{tr('Disattivato (embedding standard per chunk)', 'Disabled (standard chunk embeddings)')}</option>
+                <option value="http">{tr('HTTP compatibile (late_chunking=true · Jina/TEI)', 'HTTP compatible (late_chunking=true · Jina/TEI)')}</option>
+                <option value="local">{tr('Locale opzionale (.[local-ml] MPS/CPU)', 'Local optional (.[local-ml] MPS/CPU)')}</option>
               </select>
             </label>
             <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '4px' }}>
-              <span className="tiny-label">DIAGNOSTICA PROFILO EMBEDDING</span>
-              <small style={{ color: '#526277' }}>
+              <span className="tiny-label">{tr('DIAGNOSTICA PROFILO EMBEDDING', 'EMBEDDING PROFILE DIAGNOSTICS')}</span>
+              <small>
                 {effectiveEmbedProfile
-                  ? `${effectiveEmbedProfile.name} · late_chunking=${effectiveEmbedProfile.capabilities?.late_chunking ? 'sì' : 'no'}`
-                  : 'Profilo OpenRouter predefinito'}{' '}
-                · locale ML: {status?.semantic?.local_ml_available ? 'installato' : '.[local-ml] non installato'}
+                  ? `${effectiveEmbedProfile.name} · late_chunking=${effectiveEmbedProfile.capabilities?.late_chunking ? tr('sì', 'yes') : 'no'}`
+                  : tr('Profilo Provider AI predefinito', 'Default AI Provider profile')}{' '}
+                · {tr('locale ML', 'local ML')}: {status?.semantic?.local_ml_available ? tr('installato', 'installed') : tr('.[local-ml] non installato', '.[local-ml] not installed')}
               </small>
             </div>
           </div>
@@ -608,15 +610,17 @@ export function DocumentsIngestionPanel({
         ) : (
           <div className="documents-empty-banner">
             <p>
-              Nessun indice attivo nel workspace. Carica le tue fonti nello Step 1 per eseguire
-              parsing, chunking e creare il primo indice, oppure configura i provider nelle Impostazioni.
+              {tr(
+                'Nessun indice attivo nel workspace. Carica le tue fonti nello Step 1 per eseguire parsing, chunking e creare il primo indice, oppure configura i provider nelle Impostazioni.',
+                'No active index in this workspace. Upload your sources in Step 1 to parse, chunk, and build your first index, or configure AI Providers in Settings.',
+              )}
             </p>
             <div className="setup-actions">
               <button type="button" className="primary-button" onClick={() => setStep(1)}>
-                Vai allo Step 1 · Sorgenti
+                {tr('Vai allo Step 1 · Sorgenti', 'Go to Step 1 · Sources')}
               </button>
               <button type="button" className="secondary-button" onClick={onGoToSettings}>
-                Apri Impostazioni
+                {tr('Apri Impostazioni', 'Open Settings')}
               </button>
             </div>
           </div>
@@ -629,20 +633,21 @@ export function DocumentsIngestionPanel({
         <div className="panel-title">
           <div>
             <FileUp size={17} />
-            <h2>1 / Sorgenti File/URL &amp; Corpus</h2>
-            <span className="tag">{index?.documents ?? 0} indicizzati</span>
+            <h2>{tr('1 / Sorgenti File/URL & Corpus', '1 / File/URL Sources & Corpus')}</h2>
+            <span className="tag">{index?.documents ?? 0} {tr('indicizzati', 'indexed')}</span>
           </div>
         </div>
         <div style={{ padding: '16px 22px' }}>
           <p className="chunk-note" style={{ marginTop: 0 }}>
-            PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML e immagini PNG/JPEG/WebP allegate ·
-            20 MiB per file · fino a 30 file. Il caricamento conserva gli originali e non chiama
-            modelli.
+            {tr(
+              'PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML e immagini PNG/JPEG/WebP allegate · 20 MiB per file · fino a 30 file. Il caricamento conserva gli originali e non chiama modelli.',
+              'PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML, and attached PNG/JPEG/WebP images · 20 MiB/file · up to 30 files. Uploads preserve originals without LLM calls.',
+            )}
           </p>
           <div className="setup-actions" style={{ marginTop: '12px' }}>
             <label className="secondary-button setup-upload">
               <FileUp size={15} />
-              Carica documenti
+              {tr('Carica documenti', 'Upload documents')}
               <input
                 aria-label="Carica documenti"
                 type="file"
@@ -737,7 +742,7 @@ export function DocumentsIngestionPanel({
               }}
             >
               <Globe size={15} />
-              Importa da URL
+              {tr('Importa da URL', 'Import from URL')}
             </button>
           </div>
           {index ? (
@@ -747,15 +752,15 @@ export function DocumentsIngestionPanel({
                   <Search size={15} />
                   <input
                     aria-label="Cerca nel corpus"
-                    placeholder="Cerca un documento…"
+                    placeholder={tr('Cerca un documento…', 'Search documents…')}
                     value={docSearch}
                     onChange={e => setDocSearch(e.target.value)}
                   />
                 </label>
-                <div className="searchable-picker-chips" role="group" aria-label="Filtro formato documenti">
+                <div className="searchable-picker-chips" role="group" aria-label={tr('Filtro formato documenti', 'Document format filter')}>
                   {(
                     [
-                      ['all', 'Tutti'],
+                      ['all', tr('Tutti', 'All')],
                       ['pdf', 'PDF'],
                       ['md', 'Markdown'],
                       ['office', 'Office'],
@@ -782,7 +787,7 @@ export function DocumentsIngestionPanel({
                       <div>
                         <strong>{shortName(name)}</strong>
                         <small>
-                          {documentFormatBadge(name)} · versione {index.id.slice(0, 8)}
+                          {documentFormatBadge(name)} · {tr('versione', 'version')} {index.id.slice(0, 8)}
                         </small>
                       </div>
                       <ArrowUpRight size={16} />
@@ -794,7 +799,7 @@ export function DocumentsIngestionPanel({
                       aria-label={`Modifica parsing ${name}`}
                       onClick={() => editParsing(name)}
                     >
-                      Modifica parsing · OCR, tabelle e immagini
+                      {tr('Modifica parsing · OCR, tabelle e immagini', 'Edit parsing · OCR, tables & images')}
                     </button>
                   </div>
                 ))}
@@ -803,18 +808,20 @@ export function DocumentsIngestionPanel({
           ) : (
             <div className="documents-empty-banner" style={{ marginTop: '14px' }}>
               <p>
-                Nessun indice attivo nel workspace. Carica i file qui sopra oppure apri le
-                Impostazioni per configurare credenziali e modelli.
+                {tr(
+                  'Nessun indice attivo nel workspace. Carica i file qui sopra oppure apri le Impostazioni per configurare credenziali e modelli.',
+                  'No active index yet. Upload files above or open Settings to configure credentials and models.',
+                )}
               </p>
               <button type="button" className="secondary-button" onClick={onGoToSettings}>
-                Apri Impostazioni Provider AI
+                {tr('Apri Impostazioni Provider AI', 'Open AI Provider Settings')}
               </button>
             </div>
           )}
           {step !== 'all' && (
             <div className="ingestion-step-footer">
               <button type="button" className="primary-button" onClick={() => setStep(2)}>
-                Continua a Parsing &amp; Anteprima →
+                {tr('Continua a Parsing & Anteprima →', 'Continue to Parsing & Preview →')}
               </button>
             </div>
           )}
@@ -840,22 +847,27 @@ export function DocumentsIngestionPanel({
       <section className="panel setup-card" ref={importSectionRef}>
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">02 / PARSING E ANTEPRIMA</span>
-            <h2>Estrazione e struttura dei documenti.</h2>
+            <span className="eyebrow">{tr('02 / PARSING E ANTEPRIMA', '02 / PARSING & PREVIEW')}</span>
+            <h2>{tr('Estrazione e struttura dei documenti.', 'Document extraction & structure.')}</h2>
             <p>
-              Scegli i file caricati nello Step 1 o seleziona un&apos;importazione precedente per
-              ispezionare le unità estratte.
+              {tr(
+                'Scegli i file caricati nello Step 1 o seleziona un\'importazione precedente per ispezionare le unità estratte.',
+                'Select uploaded files from Step 1 or a previous import to inspect extracted units.',
+              )}
             </p>
           </div>
           {!job && (
             <button type="button" className="secondary-button" onClick={() => setStep(1)}>
-              ← Vai a Sorgenti
+              {tr('← Vai a Sorgenti', '← Go to Sources')}
             </button>
           )}
         </div>
         {!job ? (
           <p className="chunk-note">
-            Nessun caricamento selezionato. Carica dei file nello Step 1 oppure scegli un&apos;importazione esistente.
+            {tr(
+              'Nessun caricamento selezionato. Carica dei file nello Step 1 oppure scegli un\'importazione esistente.',
+              'No import selected. Upload files in Step 1 or pick an existing import.',
+            )}
           </p>
         ) : (
           <>
@@ -959,7 +971,7 @@ export function DocumentsIngestionPanel({
                   )
                 }
               >
-                Calcola piano · nessuna inferenza
+                {tr('Calcola piano · nessuna inferenza', 'Compute plan · no inference')}
               </button>
               <button
                 type="button"
@@ -976,8 +988,8 @@ export function DocumentsIngestionPanel({
                 ) : (
                   <FileUp size={15} />
                 )}
-                Esegui parsing
-                {plan ? ` · fino a ${plan.max_api_calls} chiamate OpenRouter` : ''}
+                {tr('Esegui parsing', 'Run parsing')}
+                {plan ? ` · ${tr(`fino a ${plan.max_api_calls} chiamate Provider AI`, `up to ${plan.max_api_calls} AI Provider calls`)}` : ''}
               </button>
             </div>
             {plan && (
@@ -1081,7 +1093,7 @@ export function DocumentsIngestionPanel({
             {step !== 'all' && doc && (
               <div className="ingestion-step-footer">
                 <button type="button" className="primary-button" onClick={() => setStep(3)}>
-                  Continua a Chunking &amp; Indice →
+                  {tr('Continua a Chunking & Indice →', 'Continue to Chunking & Index →')}
                 </button>
               </div>
             )}
@@ -1317,8 +1329,10 @@ export function DocumentsIngestionPanel({
               ) : (
                 <Database size={15} />
               )}
-              Crea e attiva indice
-              {chunks.strategy === 'semantic' ? ' · embedding OpenRouter' : ' · locale'}
+              {tr('Crea e attiva indice', 'Create & activate index')}
+              {chunks.strategy === 'semantic'
+                ? tr(' · embedding Provider AI', ' · AI Provider embeddings')
+                : tr(' · locale', ' · local')}
             </button>
           </div>
         </section>
@@ -1339,10 +1353,16 @@ export function DocumentsIngestionPanel({
               >
                 <div>
                   <strong>
-                    Modifica chunking per il nodo Flowgraph «{chunkingTarget.nodeId}»
+                    {tr(
+                      `Modifica chunking per il nodo Flowgraph «${chunkingTarget.nodeId}»`,
+                      `Edit chunking for Flowgraph node «${chunkingTarget.nodeId}»`,
+                    )}
                   </strong>
                   <p style={{ marginTop: '4px' }}>
-                    La nuova versione verrà collegata soltanto a questo nodo indice.
+                    {tr(
+                      'La nuova versione verrà collegata soltanto a questo nodo indice.',
+                      'The new version will only be attached to this index node.',
+                    )}
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -1351,7 +1371,7 @@ export function DocumentsIngestionPanel({
                     className="secondary-button"
                     onClick={onClearChunkingTarget}
                   >
-                    Passa all’indice attivo
+                    {tr('Passa all’indice attivo', 'Switch to active index')}
                   </button>
                   <button
                     type="button"
@@ -1359,7 +1379,7 @@ export function DocumentsIngestionPanel({
                     onClick={onReturnToFlowgraph}
                   >
                     <ArrowLeft size={14} />
-                    Torna al Flowgraph
+                    {tr('Torna al Flowgraph', 'Back to Flowgraph')}
                   </button>
                 </div>
               </div>

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Cpu, Plus, RefreshCw, Save, Trash2, Zap } from 'lucide-react';
 import { api } from './api';
+import { detectLocalOllama } from './ollamaDetect';
 import { SearchablePicker } from './SearchablePicker';
+import { useUIPreferences } from './uiPreferences';
 import {
   CAPABILITY_LABELS,
   discoveredModelsToPickerItems,
@@ -56,6 +58,7 @@ export function ProviderProfilesPanel({
   disabled?: boolean;
   onChanged?: () => void | Promise<void>;
 }) {
+  const { locale, tr } = useUIPreferences();
   const [profiles, setProfiles] = useState<AIProviderProfile[]>([]);
   const [roles, setRoles] = useState<RoleDefaults>(EMPTY_ROLES);
   const [selectedId, setSelectedId] = useState<string>('openrouter');
@@ -311,11 +314,13 @@ export function ProviderProfilesPanel({
     <section className="panel setup-card" aria-label="Registro Profili AI">
       <div className="setup-heading">
         <div>
-          <span className="eyebrow">00 / PROFILI AI MULTI-DIALETTO</span>
-          <h2>Provider locali, OpenAI-compatible e OpenRouter.</h2>
+          <span className="eyebrow">{tr('00 / PROFILI AI MULTI-DIALETTO', '00 / MULTI-DIALECT AI PROFILES')}</span>
+          <h2>{tr('Provider locali, OpenAI-compatible e OpenRouter.', 'Local providers, OpenAI-compatible & OpenRouter.')}</h2>
           <p>
-            Registra Ollama, vLLM, LM Studio o gateway compatibili con segreti cifrati per workspace,
-            scopri i modelli disponibili e assegna un profilo diverso per ogni ruolo.
+            {tr(
+              'Registra Ollama, vLLM, LM Studio o gateway compatibili con segreti cifrati per workspace, scopri i modelli disponibili e assegna un profilo diverso per ogni ruolo.',
+              'Register Ollama, vLLM, LM Studio or compatible gateways with workspace-encrypted secrets, discover available models, and assign a profile per role.',
+            )}
           </p>
         </div>
         <div className="integration-actions">
@@ -324,38 +329,36 @@ export function ProviderProfilesPanel({
             className="primary-button"
             disabled={effectiveDisabled}
             onClick={() =>
-              runAction('Rilevamento Ollama locale', async () => {
-                const res = await api<{
-                  detected: boolean;
-                  models_count: number;
-                  profile: AIProviderProfile;
-                  roles: RoleDefaults;
-                }>('/api/providers/detect-ollama', {});
+              runAction(tr('Rilevamento Ollama locale', 'Detect local Ollama'), async () => {
+                const res = await detectLocalOllama(locale);
                 await loadAll(true);
                 setSelectedId(res.profile.id);
                 setIsCreating(false);
                 await onChanged?.();
                 setMessage(
-                  `Ollama locale collegato (${res.models_count} modelli rilevati) e assegnato ai ruoli predefiniti.`,
+                  tr(
+                    `Ollama locale collegato su 127.0.0.1:11434 (${res.models_count} modelli rilevati) e assegnato ai ruoli predefiniti.`,
+                    `Local Ollama connected at 127.0.0.1:11434 (${res.models_count} models detected) and assigned to default roles.`,
+                  ),
                 );
               })
             }
           >
             <Zap size={14} />
-            Rileva Ollama locale (1-click)
+            {tr('Rileva Ollama locale (1-click)', 'Detect local Ollama (1-click)')}
           </button>
           <button
             type="button"
             className="secondary-button"
             disabled={effectiveDisabled}
             onClick={() =>
-              runAction('Aggiornamento profili', async () => {
+              runAction(tr('Aggiornamento profili', 'Refresh profiles'), async () => {
                 await loadAll(true);
               })
             }
           >
             <RefreshCw size={14} />
-            Aggiorna
+            {tr('Aggiorna', 'Refresh')}
           </button>
           <button
             type="button"
@@ -364,7 +367,7 @@ export function ProviderProfilesPanel({
             onClick={startCreate}
           >
             <Plus size={14} />
-            Nuovo profilo
+            {tr('Nuovo profilo', 'New profile')}
           </button>
         </div>
       </div>
@@ -382,14 +385,14 @@ export function ProviderProfilesPanel({
       )}
 
       <div className="setup-subpanel" style={{ marginBottom: '18px' }}>
-        <h3 style={{ marginBottom: '10px' }}>Profili salvati ({profiles.length})</h3>
+        <h3 style={{ marginBottom: '10px' }}>{tr('Profili salvati', 'Saved profiles')} ({profiles.length})</h3>
         <SearchablePicker
           compact
           items={profilePickerItems}
           selectedIds={isCreating ? [] : selectedProfile ? [selectedProfile.id] : []}
           disabled={effectiveDisabled}
           ariaLabel="Profili AI salvati"
-          searchPlaceholder="Cerca profilo (es. Ollama, vLLM, OpenRouter)…"
+          searchPlaceholder={tr('Cerca profilo (es. Ollama, vLLM, OpenRouter)…', 'Search profile (e.g. Ollama, vLLM, OpenRouter)…')}
           categoryOrder={['openrouter', 'ollama', 'openai_compatible']}
           onSelect={id => {
             const found = profiles.find(p => p.id === id);
@@ -408,8 +411,8 @@ export function ProviderProfilesPanel({
           <h3>
             <Cpu size={14} style={{ marginRight: '6px', verticalAlign: 'text-bottom' }} />
             {isCreating
-              ? 'Nuovo profilo AI'
-              : `Configura: ${selectedProfile?.name ?? 'Profilo'}`}
+              ? tr('Nuovo profilo AI', 'New AI profile')
+              : `${tr('Configura', 'Configure')}: ${selectedProfile?.name ?? tr('Profilo', 'Profile')}`}
           </h3>
           {!isCreating && selectedProfile && !selectedProfile.builtin && (
             confirmDeleteId === selectedProfile.id ? (
@@ -421,7 +424,7 @@ export function ProviderProfilesPanel({
                   onClick={() => handleDeleteProfile(selectedProfile)}
                 >
                   <Trash2 size={14} />
-                  Conferma eliminazione
+                  {tr('Conferma eliminazione', 'Confirm delete')}
                 </button>
                 <button
                   type="button"
@@ -429,7 +432,7 @@ export function ProviderProfilesPanel({
                   disabled={effectiveDisabled}
                   onClick={() => setConfirmDeleteId(null)}
                 >
-                  Annulla
+                  {tr('Annulla', 'Cancel')}
                 </button>
               </div>
             ) : (
@@ -441,7 +444,7 @@ export function ProviderProfilesPanel({
                 onClick={() => setConfirmDeleteId(selectedProfile.id)}
               >
                 <Trash2 size={14} />
-                Elimina profilo
+                {tr('Elimina profilo', 'Delete profile')}
               </button>
             )
           )}
@@ -450,17 +453,17 @@ export function ProviderProfilesPanel({
         <fieldset disabled={effectiveDisabled}>
           <div className="setup-grid">
             <label>
-              Nome profilo
+              {tr('Nome profilo', 'Profile name')}
               <input
                 aria-label="Nome profilo AI"
                 required
                 value={name}
-                placeholder="Es. Ollama Locale"
+                placeholder={tr('Es. Ollama Locale', 'e.g. Local Ollama')}
                 onChange={e => setName(e.target.value)}
               />
             </label>
             <label>
-              Tipo / Dialetto HTTP
+              {tr('Tipo / Dialetto HTTP', 'Type / HTTP Dialect')}
               <select
                 aria-label="Tipo profilo AI"
                 disabled={effectiveDisabled || Boolean(selectedProfile?.builtin && !isCreating)}
@@ -491,7 +494,10 @@ export function ProviderProfilesPanel({
                 onChange={e => setBaseUrl(e.target.value)}
               />
               <small>
-                localhost / 127.0.0.1 / ::1 ammessi di default; LAN privata solo con opt-in piattaforma.
+                {tr(
+                  'localhost / 127.0.0.1 / ::1 ammessi di default; LAN privata solo con opt-in piattaforma.',
+                  'localhost / 127.0.0.1 / ::1 allowed by default; private LAN requires platform opt-in.',
+                )}
               </small>
             </label>
           </div>
@@ -499,7 +505,7 @@ export function ProviderProfilesPanel({
           <div className="setup-actions">
             <button type="submit" className="primary-button" disabled={effectiveDisabled}>
               <Save size={15} />
-              {isCreating ? 'Crea profilo' : 'Salva profilo'}
+              {isCreating ? tr('Crea profilo', 'Create profile') : tr('Salva profilo', 'Save profile')}
             </button>
             <button
               type="button"
@@ -508,15 +514,15 @@ export function ProviderProfilesPanel({
               onClick={handleTestConnection}
             >
               <Zap size={15} />
-              Testa connessione &amp; carica modelli
+              {tr('Testa connessione & carica modelli', 'Test connection & discover models')}
             </button>
           </div>
 
           <details className="advanced-drawer">
-            <summary>Opzioni avanzate (API key, header custom, path, capacità)</summary>
+            <summary>{tr('Opzioni avanzate (API key, header custom, path, capacità)', 'Advanced options (API key, custom headers, paths, capabilities)')}</summary>
             <div className="setup-grid">
               <label>
-                Chiave API (opzionale)
+                {tr('Chiave API (opzionale)', 'API Key (optional)')}
                 <input
                   aria-label="API Key profilo AI"
                   type="password"
@@ -524,8 +530,8 @@ export function ProviderProfilesPanel({
                   value={apiKey}
                   placeholder={
                     selectedProfile?.has_api_key && !isCreating
-                      ? 'Salvata cifrata · inserisci solo per sostituire'
-                      : 'Opzionale per Ollama / server locali'
+                      ? tr('Salvata cifrata · inserisci solo per sostituire', 'Stored encrypted · enter only to replace')
+                      : tr('Opzionale per Ollama / server locali', 'Optional for Ollama / local servers')
                   }
                   onChange={e => setApiKey(e.target.value)}
                 />
@@ -536,12 +542,12 @@ export function ProviderProfilesPanel({
                       checked={clearApiKey}
                       onChange={e => setClearApiKey(e.target.checked)}
                     />
-                    Rimuovi chiave salvata
+                    {tr('Rimuovi chiave salvata', 'Remove saved key')}
                   </label>
                 )}
               </label>
               <label>
-                Timeout (secondi)
+                {tr('Timeout (secondi)', 'Timeout (seconds)')}
                 <input
                   aria-label="Timeout profilo AI"
                   type="number"
@@ -552,7 +558,7 @@ export function ProviderProfilesPanel({
                 />
               </label>
               <label>
-                Temperatura predefinita
+                {tr('Temperatura predefinita', 'Default temperature')}
                 <input
                   aria-label="Temperatura predefinita profilo AI"
                   type="number"
@@ -564,7 +570,7 @@ export function ProviderProfilesPanel({
                 />
               </label>
               <label>
-                Token massimi predefiniti
+                {tr('Token massimi predefiniti', 'Default max tokens')}
                 <input
                   aria-label="Max token profilo AI"
                   type="number"
@@ -575,7 +581,7 @@ export function ProviderProfilesPanel({
                 />
               </label>
               <label>
-                Path chat
+                {tr('Path chat', 'Chat path')}
                 <input
                   aria-label="Path chat profilo AI"
                   value={chatPath}
@@ -583,7 +589,7 @@ export function ProviderProfilesPanel({
                 />
               </label>
               <label>
-                Path embeddings
+                {tr('Path embeddings', 'Embeddings path')}
                 <input
                   aria-label="Path embeddings profilo AI"
                   value={embeddingsPath}
@@ -591,7 +597,7 @@ export function ProviderProfilesPanel({
                 />
               </label>
               <label>
-                Path rerank
+                {tr('Path rerank', 'Rerank path')}
                 <input
                   aria-label="Path rerank profilo AI"
                   value={rerankPath}
@@ -601,7 +607,7 @@ export function ProviderProfilesPanel({
             </div>
 
             <label style={{ marginBottom: '12px' }}>
-              Header HTTP custom (JSON cifrato per workspace)
+              {tr('Header HTTP custom (JSON cifrato per workspace)', 'Custom HTTP headers (workspace-encrypted JSON)')}
               <textarea
                 aria-label="Header custom profilo AI"
                 rows={3}
@@ -630,10 +636,10 @@ export function ProviderProfilesPanel({
 
         {modelsCache.length > 0 && (
           <details className="advanced-drawer" open style={{ marginTop: '14px' }}>
-            <summary>Modelli scoperti sul profilo ({modelsCache.length})</summary>
+            <summary>{tr('Modelli scoperti sul profilo', 'Discovered profile models')} ({modelsCache.length})</summary>
             <div className="compact-filter-bar" style={{ marginBottom: '10px' }}>
               <label>
-                Assegna modello cliccato al ruolo
+                {tr('Assegna modello cliccato al ruolo', 'Assign clicked model to role')}
                 <select
                   aria-label="Ruolo assegnazione modello scoperto"
                   value={modelAssignRole}
@@ -655,7 +661,7 @@ export function ProviderProfilesPanel({
               }
               disabled={effectiveDisabled}
               ariaLabel="Modelli scoperti"
-              searchPlaceholder="Filtra modelli scoperti (es. llama, llava, embed, rerank)…"
+              searchPlaceholder={tr('Filtra modelli scoperti (es. llama, llava, embed, rerank)…', 'Filter discovered models (e.g. llama, llava, embed, rerank)…')}
               categoryOrder={['chat', 'vision', 'embeddings', 'rerank', 'late_chunking']}
               onSelect={assignDiscoveredModel}
             />
@@ -665,7 +671,7 @@ export function ProviderProfilesPanel({
 
       <div className="setup-subpanel">
         <div className="setup-subpanel-header" style={{ marginBottom: '12px' }}>
-          <h3>Assegnazione predefinita per ruolo</h3>
+          <h3>{tr('Assegnazione predefinita per ruolo', 'Default assignment per role')}</h3>
           <button
             type="button"
             className="primary-button"
@@ -673,7 +679,7 @@ export function ProviderProfilesPanel({
             onClick={handleSaveRoles}
           >
             <Save size={14} />
-            Salva ruoli predefiniti
+            {tr('Salva ruoli predefiniti', 'Save default roles')}
           </button>
         </div>
         <div className="setup-grid">
@@ -688,7 +694,7 @@ export function ProviderProfilesPanel({
               <div key={key} className="decision-connection-item" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
                 <strong>{label}</strong>
                 <label>
-                  Profilo predefinito
+                  {tr('Profilo predefinito', 'Default profile')}
                   <select
                     aria-label={`Profilo predefinito ${label}`}
                     disabled={effectiveDisabled}
@@ -697,7 +703,7 @@ export function ProviderProfilesPanel({
                       setRoles(prev => ({ ...prev, [pidKey]: e.target.value || null }))
                     }
                   >
-                    <option value="">OpenRouter (predefinito)</option>
+                    <option value="">OpenRouter ({tr('predefinito', 'default')})</option>
                     {profiles.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({PROVIDER_KIND_LABELS[p.kind]})
@@ -706,13 +712,13 @@ export function ProviderProfilesPanel({
                   </select>
                 </label>
                 <label>
-                  Modello predefinito
+                  {tr('Modello predefinito', 'Default model')}
                   <input
                     aria-label={`Modello predefinito ${label}`}
                     disabled={effectiveDisabled}
                     list={listId}
                     value={roles[modelKey] ?? ''}
-                    placeholder="Default profilo / ambiente"
+                    placeholder={tr('Default profilo / ambiente', 'Profile / env default')}
                     onChange={e =>
                       setRoles(prev => ({ ...prev, [modelKey]: e.target.value || null }))
                     }
@@ -724,8 +730,11 @@ export function ProviderProfilesPanel({
                   </datalist>
                 </label>
                 {capWarning && (
-                  <small style={{ color: '#a06137' }}>
-                    Attenzione: il profilo «{chosenProfile.name}» non dichiara la capacità {CAPABILITY_LABELS[cap]}.
+                  <small style={{ color: 'var(--warning-ink)' }}>
+                    {tr(
+                      `Attenzione: il profilo «${chosenProfile.name}» non dichiara la capacità ${CAPABILITY_LABELS[cap]}.`,
+                      `Warning: profile «${chosenProfile.name}» does not advertise capability ${CAPABILITY_LABELS[cap]}.`,
+                    )}
                   </small>
                 )}
               </div>

@@ -37,10 +37,11 @@ describe('buildTechnicalExportRequest', () => {
       max_estimated_tokens: 100000,
       include_last_run: false,
       run_id: null,
+      locale: 'it',
     });
   });
 
-  it('forwards run_id when includeLastRun is true', () => {
+  it('forwards run_id when includeLastRun is true and respects explicit locale', () => {
     const runId = 'b'.repeat(32);
     expect(
       buildTechnicalExportRequest({
@@ -53,12 +54,14 @@ describe('buildTechnicalExportRequest', () => {
         maxCalls: 8,
         maxTokens: 50000,
         includeLastRun: true,
+        locale: 'en',
       }),
     ).toMatchObject({
       index_id: 'c'.repeat(64),
       conversation_id: 'd'.repeat(32),
       include_last_run: true,
       run_id: runId,
+      locale: 'en',
     });
   });
 });

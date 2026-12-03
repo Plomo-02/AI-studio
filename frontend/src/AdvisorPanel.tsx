@@ -7,6 +7,7 @@ import { arranged, type Graph } from './graphTypes';
 import { userStorage } from './userStorage';
 import { datasetKey } from './datasetSelection';
 import type { Status } from './types';
+import { useUIPreferences } from './uiPreferences';
 import './advisor.css';
 import { DesignReport, type PipelineDesign, type DesignReview, type DesignCompilation } from './DesignReport';
 
@@ -40,6 +41,7 @@ function changes(before: Graph | null, after: Graph) {
 }
 
 export function AdvisorPanel({ index, graph, configured, model, locked, onUse, onSetup }: { index: Status['index']; graph: Graph | null; configured: boolean; model: string; locked: boolean; onUse: (graph: Graph, name: string) => void; onSetup: () => void }) {
+  const { tr } = useUIPreferences();
   const [roles, setRoles] = useState<Role[]>([]), [history, setHistory] = useState<History[]>([]), [datasets, setDatasets] = useState<{ id: string; name: string }[]>([]);
   const [name, setName] = useState('Il mio progetto'), [goal, setGoal] = useState(''), [constraints, setConstraints] = useState(''), [mode, setMode] = useState('design');
   const [datasetId, setDatasetId] = useState(() => userStorage.getItem(datasetKey(index?.id ?? '')) ?? '');
@@ -71,9 +73,9 @@ export function AdvisorPanel({ index, graph, configured, model, locked, onUse, o
     setJobId(value.id); setRefresh(v => v + 1);
   }
   const report = job?.report;
-  return <section className="panel advisor-panel" aria-label="Consulente di progetto"><header className="advisor-heading"><div><span className="eyebrow">PROGETTA CON GLI ESPERTI</span><h2>Dal tuo obiettivo a una pipeline verificabile.</h2><p>Prima definisci e valuta il progetto teorico della pipeline. La costruzione del Flowgraph e le prove di qualità sono passaggi separati.</p></div><Bot size={32}/></header>
-    {!index ? <div className="advisor-note"><p>Prepara il corpus per analizzare documenti e progettare la pipeline.</p><button className="primary-button" onClick={onSetup}>Prepara il corpus</button></div> : <>
-      <div className="advisor-form"><label>Nome progetto<input aria-label="Nome progetto consulente" value={name} onChange={e => setName(e.target.value)} disabled={blocked} maxLength={100}/></label><label>Come vuoi lavorare<select aria-label="Modalità consulente" value={mode} onChange={e => setMode(e.target.value)} disabled={blocked}><option value="design">Progetta la pipeline · solo schema teorico</option><option value="improve">Migliora il Flowgraph attuale</option><option value="create">Crea una pipeline da zero</option><option value="explain">Analizza e spiega il progetto</option></select></label>
+  return <section className="panel advisor-panel" aria-label={tr('Consulente di progetto', 'Project Advisor')}><header className="advisor-heading"><div><span className="eyebrow">{tr('PROGETTA CON GLI ESPERTI', 'DESIGN WITH EXPERTS')}</span><h2>{tr('Dal tuo obiettivo a una pipeline verificabile.', 'From your goal to a verifiable pipeline.')}</h2><p>{tr('Prima definisci e valuta il progetto teorico della pipeline. La costruzione del Flowgraph e le prove di qualità sono passaggi separati.', 'First define and evaluate the theoretical pipeline design. Flowgraph building and quality benchmarks are separate stages.')}</p></div><Bot size={32}/></header>
+    {!index ? <div className="advisor-note"><p>{tr('Prepara il corpus per analizzare documenti e progettare la pipeline.', 'Prepare your corpus to analyze documents and design your pipeline.')}</p><button className="primary-button" onClick={onSetup}>{tr('Prepara il corpus', 'Prepare corpus')}</button></div> : <>
+      <div className="advisor-form"><label>{tr('Nome progetto', 'Project name')}<input aria-label="Nome progetto consulente" value={name} onChange={e => setName(e.target.value)} disabled={blocked} maxLength={100}/></label><label>{tr('Come vuoi lavorare', 'Work mode')}<select aria-label="Modalità consulente" value={mode} onChange={e => setMode(e.target.value)} disabled={blocked}><option value="design">{tr('Progetta la pipeline · solo schema teorico', 'Design pipeline · conceptual only')}</option><option value="improve">{tr('Migliora il Flowgraph attuale', 'Improve current Flowgraph')}</option><option value="create">{tr('Crea una pipeline da zero', 'Create pipeline from scratch')}</option><option value="explain">{tr('Analizza e spiega il progetto', 'Analyze & explain project')}</option></select></label>
       <label className="advisor-wide">Cosa deve fare il tuo progetto?<textarea aria-label="Obiettivo del progetto" rows={4} value={goal} onChange={e => setGoal(e.target.value)} disabled={blocked} placeholder="Per esempio: aiutare i tecnici a consultare i manuali, rispondere in italiano con fonti e ricordare i riferimenti della conversazione." maxLength={10000}/></label>
       <label className="advisor-wide">Requisiti e vincoli<textarea aria-label="Vincoli del progetto" rows={2} value={constraints} onChange={e => setConstraints(e.target.value)} disabled={blocked} placeholder="Funzioni da mantenere, tempi, budget, citazioni, operazioni consentite…" maxLength={5000}/></label></div>
       <div className="advisor-note"><strong>{index.documents} documenti · {index.chunks} chunk</strong><span>{mode === 'design' ? 'L’analista consulta gli specialisti e consolida il brief; progettista e revisore valutano il JSON. La compilazione separata non esegue pipeline o benchmark.' : mode === 'create' ? 'La proposta parte dal corpus selezionato.' : `${graph?.nodes.length ?? 0} nodi nel Flowgraph attuale.`}</span></div>

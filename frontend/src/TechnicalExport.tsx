@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Check, Copy, FileText, LoaderCircle, Printer, X } from 'lucide-react';
 import { api } from './api';
 import type { Graph } from './graphTypes';
+import { useUIPreferences, type Locale } from './uiPreferences';
 
 export function buildTechnicalExportRequest(params: {
   graph: Graph;
@@ -13,6 +14,7 @@ export function buildTechnicalExportRequest(params: {
   maxCalls: number;
   maxTokens: number;
   includeLastRun: boolean;
+  locale?: Locale;
 }) {
   return {
     graph: params.graph,
@@ -24,6 +26,7 @@ export function buildTechnicalExportRequest(params: {
     max_estimated_tokens: params.maxTokens,
     include_last_run: params.includeLastRun,
     run_id: params.includeLastRun ? (params.runId || null) : null,
+    locale: params.locale ?? 'it',
   };
 }
 
@@ -48,6 +51,7 @@ export function TechnicalExport({
   maxTokens: number;
   disabled: boolean;
 }) {
+  const { locale, tr } = useUIPreferences();
   const [value, setValue] = useState<{ markdown: string; filename: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -99,6 +103,7 @@ export function TechnicalExport({
           maxCalls,
           maxTokens,
           includeLastRun: nextIncludeLastRun,
+          locale,
         }),
       );
       setValue(result);
@@ -130,7 +135,7 @@ export function TechnicalExport({
     if (!value) return;
     try {
       if (!navigator.clipboard?.writeText) {
-        throw new Error('Appunti non disponibili');
+        throw new Error(tr('Appunti non disponibili', 'Clipboard unavailable'));
       }
       await navigator.clipboard.writeText(value.markdown);
       setCopied(true);
@@ -139,7 +144,12 @@ export function TechnicalExport({
       copyTimer.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
-      setError('Impossibile copiare negli appunti. Usa Scarica file o seleziona il testo manualmente.');
+      setError(
+        tr(
+          'Impossibile copiare negli appunti. Usa Scarica file o seleziona il testo manualmente.',
+          'Unable to copy to clipboard. Use Download file or select the text manually.',
+        ),
+      );
     }
   }
 
@@ -147,11 +157,16 @@ export function TechnicalExport({
     if (!value) return;
     const popup = window.open('', '_blank');
     if (!popup) {
-      setError('Il browser ha bloccato la finestra di stampa. Consenti le finestre di AI Studio e riprova.');
+      setError(
+        tr(
+          'Il browser ha bloccato la finestra di stampa. Consenti le finestre di AI Studio e riprova.',
+          'Your browser blocked the print popup. Allow popups for AI Studio and try again.',
+        ),
+      );
       return;
     }
     popup.opener = null;
-    popup.document.title = 'Scheda tecnica · ' + name;
+    popup.document.title = `${tr('Scheda tecnica', 'Technical Sheet')} · ${name}`;
     const style = popup.document.createElement('style');
     style.textContent =
       '@page{margin:18mm}body{font:11pt/1.5 system-ui;color:#152642}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:10pt/1.55 ui-monospace,monospace}';
@@ -166,21 +181,23 @@ export function TechnicalExport({
     <>
       <button type="button" className="secondary-button" disabled={disabled || busy} onClick={() => prepare()}>
         {busy ? <LoaderCircle size={14} className="spin" /> : <FileText size={14} />}
-        Scheda tecnica
+        {tr('Scheda tecnica', 'Technical Sheet')}
       </button>
       <dialog className="technical-dialog" ref={dialog} onCancel={resetState}>
         <header>
           <div>
-            <span className="eyebrow">PASSAGGIO AL CODING AGENT</span>
-            <h2>Scheda tecnica della pipeline</h2>
+            <span className="eyebrow">{tr('PASSAGGIO AL CODING AGENT', 'CODING AGENT HANDOFF')}</span>
+            <h2>{tr('Scheda tecnica della pipeline', 'Pipeline Technical Sheet')}</h2>
           </div>
-          <button type="button" aria-label="Chiudi scheda tecnica" onClick={close}>
+          <button type="button" aria-label={tr('Chiudi scheda tecnica', 'Close technical sheet')} onClick={close}>
             <X size={19} />
           </button>
         </header>
         <p>
-          Include nodi, prompt, parametri, collegamenti, indici, tool e contratti di esecuzione. Le credenziali dei
-          servizi restano nell’account.
+          {tr(
+            'Include nodi, prompt, parametri, collegamenti, indici, tool e contratti di esecuzione. Le credenziali dei servizi restano nell’account.',
+            'Includes nodes, prompts, parameters, connections, indexes, tools, and execution contracts. Service credentials stay inside your account.',
+          )}
         </p>
         <label className="studio-checkbox">
           <input
@@ -189,7 +206,7 @@ export function TechnicalExport({
             disabled={busy}
             onChange={e => toggleLastRun(e.target.checked)}
           />
-          Includi riepilogo ultima run
+          {tr('Includi riepilogo ultima run', 'Include last run summary')}
         </label>
         {error && <p role="alert">{error}</p>}
         {value && (
@@ -197,15 +214,15 @@ export function TechnicalExport({
             <div className="integration-actions">
               <button type="button" className="primary-button" onClick={download}>
                 <ArrowDownToLine size={14} />
-                Scarica file per coding agent
+                {tr('Scarica file per coding agent', 'Download file for coding agent')}
               </button>
               <button type="button" className="secondary-button" onClick={copyMarkdown}>
                 {copied ? <Check size={14} /> : <Copy size={14} />}
-                {copied ? 'Copiato' : 'Copia Markdown'}
+                {copied ? tr('Copiato', 'Copied') : tr('Copia Markdown', 'Copy Markdown')}
               </button>
               <button type="button" className="secondary-button" onClick={print}>
                 <Printer size={14} />
-                Stampa / Salva PDF
+                {tr('Stampa / Salva PDF', 'Print / Save PDF')}
               </button>
             </div>
             <pre>{value.markdown}</pre>

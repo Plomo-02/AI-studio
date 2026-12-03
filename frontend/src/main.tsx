@@ -48,16 +48,17 @@ import type { Graph } from './graphTypes';
 import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
 import type { Conversation } from './memoryTypes';
 import {
+  getSectionMetadata,
   isAdvisorBetaEnabled,
   parseSectionFromHash,
   sanitizeSection,
-  SECTION_METADATA,
   sectionToHash,
   setAdvisorBetaEnabled,
   type WorkspaceSection,
 } from './navigation';
 import { RewriteResult } from './RewriteResult';
 import { UIPreferencesBar, UIPreferencesProvider, useUIPreferences } from './uiPreferences';
+import { WorkspaceOnboardingBanner } from './WorkspaceOnboardingBanner';
 import type { Citation, Example, Judgment, Recent, Run, SearchMode, SourceView, Status } from './types';
 
 const AdvisorPanel = lazy(() => import('./AdvisorPanel').then(m => ({ default: m.AdvisorPanel })));
@@ -93,9 +94,8 @@ const errorText = (error: unknown) =>
   error instanceof Error ? error.message : 'Si è verificato un errore.';
 
 function App({ account, onLogout }: { account: Account | null; onLogout: () => void }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   const [advisorBetaEnabled, setAdvisorBetaState] = useState<boolean>(() => isAdvisorBetaEnabled());
-  const [detectingOllama, setDetectingOllama] = useState(false);
   const [section, setSection] = useState<WorkspaceSection>(() =>
     parseSectionFromHash(window.location.hash, { advisorEnabled: isAdvisorBetaEnabled() }),
   );
@@ -408,7 +408,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
           : scoreType === 'mmr'
             ? 'MMR: rilevanza in ingresso normalizzata min–max, meno ridondanza coseno. I risultati seguono l’ordine di selezione, non lo score decrescente.'
             : scoreType === 'rerank'
-              ? 'Score del modello reranker OpenRouter; non è una probabilità di correttezza.'
+              ? 'Score del modello reranker Provider AI; non è una probabilità di correttezza.'
               : scoreType === 'query_rrf'
                 ? 'RRF tra i ranking delle diverse query. Non è una probabilità.'
                 : runMode === 'bm25'
@@ -426,36 +426,36 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
   }[] = [
     {
       id: 'graphs',
-      title: 'Workspace Flowgraph',
-      ariaLabel: 'Apri Flowgraph',
-      label: 'Flowgraph',
+      title: tr('Workspace Flowgraph', 'Flowgraph Workspace'),
+      ariaLabel: tr('Apri Flowgraph', 'Open Flowgraph'),
+      label: tr('Flowgraph', 'Flowgraph'),
       icon: <Workflow size={20} />,
     },
     {
       id: 'documents',
-      title: 'Documenti & Ingestion',
-      ariaLabel: 'Apri documenti e ingestion',
-      label: 'Documenti',
+      title: tr('Documenti & Ingestion', 'Documents & Ingestion'),
+      ariaLabel: tr('Apri documenti e ingestion', 'Open documents and ingestion'),
+      label: tr('Documenti', 'Documents'),
       icon: <Database size={20} />,
     },
     {
       id: 'playground',
-      title: 'Risultati e test',
-      ariaLabel: 'Apri risultati e test',
-      label: 'Risultati',
+      title: tr('Risultati e test', 'Results and Playground'),
+      ariaLabel: tr('Apri risultati e test', 'Open results and playground'),
+      label: tr('Risultati', 'Results'),
       icon: <MessageSquare size={20} />,
     },
     {
       id: 'knowledge',
-      title: 'Conoscenza GraphRAG',
-      ariaLabel: 'Apri conoscenza GraphRAG',
-      label: 'Conoscenza',
+      title: tr('Conoscenza GraphRAG', 'GraphRAG Knowledge'),
+      ariaLabel: tr('Apri conoscenza GraphRAG', 'Open GraphRAG knowledge'),
+      label: tr('Conoscenza', 'Knowledge'),
       icon: <Network size={20} />,
     },
     {
       id: 'golden',
-      title: 'Golden dataset',
-      ariaLabel: 'Apri golden dataset',
+      title: tr('Golden dataset', 'Golden dataset'),
+      ariaLabel: tr('Apri golden dataset', 'Open golden dataset'),
       label: 'Golden',
       icon: <ClipboardCheck size={20} />,
     },
@@ -463,31 +463,31 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
       ? [
           {
             id: 'advisor' as const,
-            title: 'Consulente (Beta / In pausa)',
-            ariaLabel: 'Apri consulente di progetto',
-            label: 'Consulente',
+            title: tr('Consulente (Beta / In pausa)', 'Advisor (Beta / Paused)'),
+            ariaLabel: tr('Apri consulente di progetto', 'Open project advisor'),
+            label: tr('Consulente', 'Advisor'),
             icon: <Bot size={20} />,
           },
         ]
       : []),
     {
       id: 'settings',
-      title: 'Impostazioni',
-      ariaLabel: 'Apri impostazioni',
-      label: 'Impostazioni',
+      title: tr('Impostazioni', 'Settings'),
+      ariaLabel: tr('Apri impostazioni', 'Open settings'),
+      label: tr('Impostazioni', 'Settings'),
       icon: <Settings2 size={20} />,
     },
   ];
 
-  const meta = SECTION_METADATA[section];
+  const meta = getSectionMetadata(section, locale);
 
   return (
     <div className="app-shell">
-      <aside className="workspace-rail" aria-label="Strumenti del workspace">
+      <aside className="workspace-rail" aria-label={tr('Strumenti del workspace', 'Workspace navigation')}>
         <button
           type="button"
           className="rail-brand"
-          aria-label="Torna al Flowgraph"
+          aria-label={tr('Torna al Flowgraph', 'Back to Flowgraph')}
           onClick={() => navigate('graphs')}
         >
           A
@@ -511,25 +511,25 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
           <button
             type="button"
             className={`rail-avatar ${accountMenuOpen ? 'active' : ''}`}
-            aria-label="Menu account"
+            aria-label={tr('Menu account', 'Account menu')}
             aria-expanded={accountMenuOpen}
-            title={account?.username ?? 'Workspace locale'}
+            title={account?.username ?? tr('Workspace locale', 'Local workspace')}
             onClick={() => setAccountMenuOpen(prev => !prev)}
           >
             {(account?.username ?? 'AI').slice(0, 2).toUpperCase()}
           </button>
           {accountMenuOpen && (
-            <div className="rail-account-popover panel" role="dialog" aria-label="Profilo utente">
+            <div className="rail-account-popover panel" role="dialog" aria-label={tr('Profilo utente', 'User profile')}>
               <div className="rail-account-profile">
                 <User size={16} />
                 <div>
-                  <strong>{account?.username ?? 'Workspace locale'}</strong>
+                  <strong>{account?.username ?? tr('Workspace locale', 'Local workspace')}</strong>
                   <small>
                     {account
                       ? account.owner
-                        ? 'Account proprietario'
-                        : 'Account personale'
-                      : 'Modalità locale senza login'}
+                        ? tr('Account proprietario', 'Owner account')
+                        : tr('Account personale', 'Personal account')
+                      : tr('Modalità locale senza login', 'Local mode without login')}
                   </small>
                 </div>
               </div>
@@ -550,7 +550,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                   }}
                 >
                   <Settings2 size={14} />
-                  Impostazioni
+                  {tr('Impostazioni', 'Settings')}
                 </button>
                 {account && (
                   <button
@@ -562,7 +562,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                     }}
                   >
                     <LogOut size={14} />
-                    Esci (Logout)
+                    {tr('Esci (Logout)', 'Sign out')}
                   </button>
                 )}
               </div>
@@ -619,77 +619,26 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
               </div>
               <span className="workspace-model">
                 <Sparkles size={16} />
-                {status?.model ?? 'Caricamento…'}
+                {status?.model ?? tr('Caricamento…', 'Loading…')}
               </span>
             </div>
           )}
 
-          {status && !index && !['documents', 'settings', 'knowledge'].includes(section) && (
-            <section
-              className={`panel workspace-onboarding ${section === 'graphs' ? 'compact' : ''}`}
-              aria-label="Avvio rapido workspace"
-            >
-              <div>
-                <strong>{tr('Workspace vuoto: nessun documento indicizzato.', 'Empty workspace: no indexed documents yet.')}</strong>
-                <p>
-                  {section === 'graphs'
-                    ? tr(
-                        'Puoi disegnare e salvare bozze di Flowgraph ora. Per validare ed eseguire le pipeline, carica e indicizza i tuoi documenti e configura un Provider AI.',
-                        'You can design and save Flowgraph drafts now. Upload documents and configure an AI Provider to run pipelines.',
-                      )
-                    : tr(
-                        'Carica e indicizza i tuoi documenti oppure collega Ollama / un Provider AI per iniziare.',
-                        'Upload documents or connect local Ollama / an AI Provider to get started.',
-                      )}
-                </p>
-              </div>
-              <div className="workspace-onboarding-actions">
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => navigate('documents')}
-                >
-                  <Database size={15} />
-                  {tr('Apri Documenti & Ingestion', 'Open Documents & Ingestion')}
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={detectingOllama}
-                  onClick={async () => {
-                    setDetectingOllama(true);
-                    setError(null);
-                    try {
-                      await api.post('/api/providers/detect-ollama', {});
-                      setStatus(await api<Status>('/api/status'));
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : 'Ollama non rilevato');
-                    } finally {
-                      setDetectingOllama(false);
-                    }
-                  }}
-                >
-                  <Zap size={15} />
-                  {detectingOllama
-                    ? tr('Rilevamento Ollama…', 'Detecting Ollama…')
-                    : tr('Rileva Ollama locale', 'Detect local Ollama')}
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => navigate('settings')}
-                >
-                  <Settings2 size={15} />
-                  {tr('Apri Impostazioni', 'Open Settings')}
-                </button>
-              </div>
-            </section>
-          )}
+          <WorkspaceOnboardingBanner
+            section={section}
+            status={status}
+            hasIndex={Boolean(index)}
+            onNavigate={navigate}
+            onDetected={async () => {
+              setStatus(await api<Status>('/api/status'));
+            }}
+            onError={err => setError(errorText(err))}
+          />
 
           {/* Flowgraph stays mounted while hidden so canvas zoom/undo state persists across sections, with keyboard shortcuts disabled when inactive */}
           <div className="workspace-studio-host" hidden={section !== 'graphs'}>
             {status ? (
-              <Suspense fallback={<div className="studio-loading">Caricamento Flowgraph Studio…</div>}>
+              <Suspense fallback={<div className="studio-loading">{tr('Caricamento Flowgraph Studio…', 'Loading Flowgraph Studio…')}</div>}>
                 <GraphStudio
                   active={section === 'graphs'}
                   incomingGraph={incomingGraph}
@@ -731,13 +680,17 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
             ) : (
               <section className="workspace-empty panel">
                 <Workflow size={42} />
-                <h2>{error ? 'Il workspace non è disponibile.' : 'Caricamento del workspace…'}</h2>
-                <p>{error ?? 'Caricamento del Flowgraph…'}</p>
+                <h2>
+                  {error
+                    ? tr('Il workspace non è disponibile.', 'Workspace is unavailable.')
+                    : tr('Caricamento del workspace…', 'Loading workspace…')}
+                </h2>
+                <p>{error ?? tr('Caricamento del Flowgraph…', 'Loading Flowgraph…')}</p>
               </section>
             )}
           </div>
 
-          <Suspense fallback={<div className="studio-loading">Caricamento sezione…</div>}>
+          <Suspense fallback={<div className="studio-loading">{tr('Caricamento sezione…', 'Loading section…')}</div>}>
             {section === 'documents' && (
               <DocumentsIngestionPanel
                 account={account}
@@ -796,12 +749,14 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                   }}
                 />
               ) : (
-                <section className="panel workspace-empty-state" aria-label="Conoscenza GraphRAG vuota">
+                <section className="panel workspace-empty-state" aria-label={tr('Conoscenza GraphRAG vuota', 'Empty GraphRAG knowledge')}>
                   <Network size={36} />
-                  <h2>Nessun indice disponibile per GraphRAG</h2>
+                  <h2>{tr('Nessun indice disponibile per GraphRAG', 'No index available for GraphRAG')}</h2>
                   <p>
-                    Per costruire ed esplorare un grafo di conoscenza devi prima caricare e indicizzare
-                    almeno un documento nella sezione Documenti &amp; Ingestion.
+                    {tr(
+                      'Per costruire ed esplorare un grafo di conoscenza devi prima caricare e indicizzare almeno un documento nella sezione Documenti & Ingestion.',
+                      'To build and explore a knowledge graph, first upload and index at least one document in Documents & Ingestion.',
+                    )}
                   </p>
                   <div className="workspace-onboarding-actions">
                     <button
@@ -810,7 +765,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                       onClick={() => navigate('documents')}
                     >
                       <Database size={15} />
-                      Vai a Documenti &amp; Ingestion
+                      {tr('Vai a Documenti & Ingestion', 'Go to Documents & Ingestion')}
                     </button>
                     <button
                       type="button"
@@ -818,7 +773,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                       onClick={() => navigate('settings')}
                     >
                       <Settings2 size={15} />
-                      Apri Impostazioni
+                      {tr('Apri Impostazioni', 'Open Settings')}
                     </button>
                   </div>
                 </section>
@@ -868,13 +823,14 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
           {section === 'playground' && (
             <>
               {!index && !run ? (
-                <section className="panel workspace-empty-state" aria-label="Playground vuoto">
+                <section className="panel workspace-empty-state" aria-label={tr('Playground vuoto', 'Empty playground')}>
                   <MessageSquare size={34} />
-                  <h2>Prepara il corpus per eseguire domande</h2>
+                  <h2>{tr('Prepara il corpus per eseguire domande', 'Prepare your corpus to ask questions')}</h2>
                   <p>
-                    Carica i tuoi file PDF o Markdown in Documenti &amp; Ingestion per creare il
-                    primo indice, poi torna qui per interrogare i documenti e confrontare i
-                    risultati.
+                    {tr(
+                      'Carica i tuoi file PDF o Markdown in Documenti & Ingestion per creare il primo indice, poi torna qui per interrogare i documenti e confrontare i risultati.',
+                      'Upload your PDF or Markdown files in Documents & Ingestion to build your first index, then return here to query documents and compare results.',
+                    )}
                   </p>
                   <div className="workspace-onboarding-actions">
                     <button
@@ -883,7 +839,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                       onClick={() => navigate('documents')}
                     >
                       <Database size={15} />
-                      Vai a Documenti &amp; Ingestion
+                      {tr('Vai a Documenti & Ingestion', 'Go to Documents & Ingestion')}
                     </button>
                     <button
                       type="button"
@@ -891,7 +847,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                       onClick={() => navigate('settings')}
                     >
                       <Settings2 size={15} />
-                      Apri Impostazioni
+                      {tr('Apri Impostazioni', 'Open Settings')}
                     </button>
                   </div>
                 </section>
@@ -902,7 +858,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                       <span>
                         <Layers3 size={14} />
                         {chunkingLabel(index?.chunk_config.strategy ?? 'tokens')} ·{' '}
-                        {index?.chunks ?? 0} chunk · versione {index?.id.slice(0, 8) ?? '—'}
+                        {index?.chunks ?? 0} {tr('chunk', 'chunks')} · {tr('versione', 'version')} {index?.id.slice(0, 8) ?? '—'}
                       </span>
                       <button
                         type="button"
@@ -913,22 +869,25 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           navigate('documents');
                         }}
                       >
-                        Configura chunking in Documenti
+                        {tr('Configura chunking in Documenti', 'Configure chunking in Documents')}
                       </button>
                     </div>
                     {run && (run.source_index_ids?.length ?? 0) > 1 ? (
                       <p className="run-version-note">
-                        Questa esecuzione usa {run.source_index_ids?.length} versioni di indice. Apri
-                        Flowgraph per vedere il chunking e la ricerca di ciascun ramo.
+                        {tr(
+                          `Questa esecuzione usa ${run.source_index_ids?.length} versioni di indice. Apri Flowgraph per vedere il chunking e la ricerca di ciascun ramo.`,
+                          `This run uses ${run.source_index_ids?.length} index versions. Open Flowgraph to inspect chunking and retrieval per branch.`,
+                        )}
                       </p>
                     ) : (
                       run &&
                       index &&
                       run.index_id !== index.id && (
                         <p className="run-version-note">
-                          Questa esecuzione usa la versione {run.index_id.slice(0, 8)} (
-                          {chunkingLabel(run.chunk_config.strategy)}). La prossima domanda userà
-                          l’indice attivo.
+                          {tr(
+                            `Questa esecuzione usa la versione ${run.index_id.slice(0, 8)} (${chunkingLabel(run.chunk_config.strategy)}). La prossima domanda userà l’indice attivo.`,
+                            `This run uses version ${run.index_id.slice(0, 8)} (${chunkingLabel(run.chunk_config.strategy)}). The next question will use the active index.`,
+                          )}
                         </p>
                       )
                     )}
@@ -944,9 +903,9 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                       ].includes(n.type),
                     ) && (
                       <p className="graph-result-note">
-                        Questo risultato usa una pipeline Flowgraph.{' '}
+                        {tr('Questo risultato usa una pipeline Flowgraph.', 'This result uses a Flowgraph pipeline.')}{' '}
                         <button type="button" onClick={() => navigate('graphs')}>
-                          Apri Flowgraph per ripetere il percorso
+                          {tr('Apri Flowgraph per ripetere il percorso', 'Open Flowgraph to inspect or rerun')}
                         </button>
                         .
                       </p>
@@ -960,18 +919,18 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           checked={useRewrite}
                           onChange={e => setUseRewrite(e.target.checked)}
                         />
-                        Rewrite con memoria
+                        {tr('Rewrite con memoria', 'Rewrite with memory')}
                       </label>
                       <small>
                         {conversation
                           ? conversation.title
-                          : 'Attivo quando selezioni una chat nella barra in alto'}
+                          : tr('Attivo quando selezioni una chat nella barra in alto', 'Enabled when a chat is selected in the top bar')}
                       </small>
                     </div>
                     <div className="query-top">
                       <label htmlFor="question">
                         <MessageSquare size={16} />
-                        La tua domanda
+                        {tr('La tua domanda', 'Your question')}
                       </label>
                       <label className="examples-select">
                         <Sparkles size={13} />
@@ -981,7 +940,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           disabled={locked}
                           onChange={e => chooseExample(e.target.value)}
                         >
-                          <option value="">Prova una domanda annotata</option>
+                          <option value="">{tr('Prova una domanda annotata', 'Try a sample question')}</option>
                           {examples.map(e => (
                             <option key={e.id} value={e.id}>
                               {e.id} · {e.question}
@@ -994,7 +953,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                     <div
                       className="search-type-picker"
                       role="radiogroup"
-                      aria-label="Tipo di ricerca"
+                      aria-label={tr('Tipo di ricerca', 'Search mode')}
                     >
                       {(['bm25', 'dense', 'hybrid'] as SearchMode[]).map(mode => (
                         <button
@@ -1014,13 +973,19 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                             <Layers3 size={16} />
                           )}
                           <span>
-                            <strong>{searchLabels[mode]}</strong>
+                            <strong>
+                              {mode === 'bm25'
+                                ? tr('Lessicale BM25', 'Lexical BM25')
+                                : mode === 'dense'
+                                  ? tr('Semantica densa', 'Dense semantic')
+                                  : tr('Ibrida RRF', 'Hybrid RRF')}
+                            </strong>
                             <small>
                               {mode === 'bm25'
-                                ? 'Corrispondenza tra parole'
+                                ? tr('Corrispondenza tra parole', 'Exact term matching')
                                 : mode === 'dense'
-                                  ? 'Significato · embedding'
-                                  : 'BM25 + semantica'}
+                                  ? tr('Significato · embedding', 'Meaning · embeddings')
+                                  : tr('BM25 + semantica', 'BM25 + semantic')}
                             </small>
                           </span>
                           <span className="radio-indicator" />
@@ -1034,15 +999,15 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           <span>
                             <strong>
                               {status?.semantic?.ready
-                                ? 'Indice semantico pronto'
+                                ? tr('Indice semantico pronto', 'Semantic index ready')
                                 : indexing
-                                  ? `Preparazione degli embedding… ${formatJobProgress(semanticJob)}`
-                                  : 'Prepara l’indice semantico'}
+                                  ? `${tr('Preparazione degli embedding…', 'Preparing embeddings…')} ${formatJobProgress(semanticJob)}`
+                                  : tr('Prepara l’indice semantico', 'Prepare semantic index')}
                             </strong>
                             <small>
                               {status?.semantic?.ready
-                                ? `${status.semantic.model} · ${status.semantic.dimensions} dimensioni · OpenRouter`
-                                : `${status?.semantic?.cached_chunks ?? 0}/${index?.chunks ?? 0} chunk in cache · fino a ${status?.semantic?.calls ?? '—'} chiamate · stima ${money(status?.semantic?.cost_upper_bound_estimate_usd)} USD`}
+                                ? `${status.semantic.model} · ${status.semantic.dimensions} ${tr('dimensioni', 'dims')} · ${status.semantic.provider ?? tr('Provider AI', 'AI Provider')}`
+                                : `${status?.semantic?.cached_chunks ?? 0}/${index?.chunks ?? 0} ${tr('chunk in cache · fino a', 'cached chunks · up to')} ${status?.semantic?.calls ?? '—'} ${tr('chiamate · stima', 'calls · est.')} ${money(status?.semantic?.cost_upper_bound_estimate_usd)} USD`}
                             </small>
                           </span>
                         </div>
@@ -1056,7 +1021,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                               }
                             >
                               <Square size={13} />
-                              Annulla
+                              {tr('Annulla', 'Cancel')}
                             </button>
                           ) : (
                             <button
@@ -1074,7 +1039,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                               ) : (
                                 <Zap size={14} />
                               )}{' '}
-                              {indexing ? 'Indicizzazione…' : 'Prepara embedding'}
+                              {indexing ? tr('Indicizzazione…', 'Indexing…') : tr('Prepara embedding', 'Prepare embeddings')}
                             </button>
                           ))}
                       </div>
@@ -1082,7 +1047,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                     <textarea
                       id="question"
                       ref={textarea}
-                      placeholder="Fai una domanda sui tuoi documenti…"
+                      placeholder={tr('Fai una domanda sui tuoi documenti…', 'Ask a question about your documents…')}
                       value={question}
                       disabled={locked}
                       onChange={e => {
@@ -1099,8 +1064,14 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                     />
                     <p className="query-help">
                       {searchMode === 'bm25'
-                        ? 'La ricerca lessicale confronta le parole della domanda con quelle presenti nei documenti.'
-                        : 'Embedding multilingue: puoi cercare anche in italiano nei documenti inglesi.'}
+                        ? tr(
+                            'La ricerca lessicale confronta le parole della domanda con quelle presenti nei documenti.',
+                            'Lexical search matches question keywords against your indexed documents.',
+                          )
+                        : tr(
+                            'Ricerca semantica tramite vettori configurati nel Provider AI.',
+                            'Semantic vector search via your configured AI Provider embeddings.',
+                          )}
                     </p>
                     {showSettings && (
                       <div className="settings-row">
@@ -1117,7 +1088,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           />
                         </label>
                         <label>
-                          Budget contesto
+                          {tr('Budget contesto', 'Context budget')}
                           <input
                             aria-label="Budget contesto"
                             type="number"
@@ -1130,14 +1101,14 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           />
                         </label>
                         <label className="document-filter">
-                          Documenti
+                          {tr('Documenti', 'Documents')}
                           <select
                             aria-label="Filtro documento"
                             value={documentName}
                             onChange={e => setDocumentName(e.target.value)}
                             disabled={locked}
                           >
-                            <option value="">Tutto il corpus</option>
+                            <option value="">{tr('Tutto il corpus', 'All documents')}</option>
                             {index?.names.map(name => (
                               <option value={name} key={name}>
                                 {shortName(name)}
@@ -1146,7 +1117,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           </select>
                         </label>
                         <label>
-                          Candidati per ricerca
+                          {tr('Candidati per ricerca', 'Search candidates')}
                           <input
                             aria-label="Candidati per ricerca"
                             type="number"
@@ -1159,7 +1130,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                         </label>
                         {searchMode === 'hybrid' && (
                           <label>
-                            Costante RRF
+                            {tr('Costante RRF', 'RRF constant')}
                             <input
                               aria-label="Costante RRF"
                               type="number"
@@ -1172,14 +1143,14 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           </label>
                         )}
                         <label>
-                          Score minimo
+                          {tr('Score minimo', 'Min score')}
                           <input
                             aria-label="Score minimo retrieval"
                             type="number"
                             min="-1"
                             step="0.01"
                             value={minScore ?? ''}
-                            placeholder="Nessuna soglia"
+                            placeholder={tr('Nessuna soglia', 'No threshold')}
                             onChange={e =>
                               setMinScore(e.target.value === '' ? null : Number(e.target.value))
                             }
@@ -1187,14 +1158,14 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           />
                         </label>
                         <label>
-                          Chunk per documento
+                          {tr('Chunk per documento', 'Chunks per document')}
                           <input
                             aria-label="Massimo chunk per documento retrieval"
                             type="number"
                             min="1"
                             max="100"
                             value={maxPerDocument ?? ''}
-                            placeholder="Nessun limite"
+                            placeholder={tr('Nessun limite', 'No limit')}
                             onChange={e =>
                               setMaxPerDocument(
                                 e.target.value === '' ? null : Number(e.target.value),
@@ -1204,18 +1175,21 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           />
                         </label>
                         <label className="section-filter">
-                          La sezione contiene
+                          {tr('La sezione contiene', 'Section contains')}
                           <input
                             aria-label="Filtro sezione retrieval"
                             value={sectionContains}
                             maxLength={200}
-                            placeholder="Nessun filtro"
+                            placeholder={tr('Nessun filtro', 'No filter')}
                             onChange={e => setSectionContains(e.target.value)}
                             disabled={locked}
                           />
                         </label>
                         <small className="retrieval-threshold-note">
-                          La soglia usa lo score grezzo del metodo scelto: BM25, coseno o RRF.
+                          {tr(
+                            'La soglia usa lo score grezzo del metodo scelto: BM25, coseno o RRF.',
+                            'Threshold filters on raw scores from the chosen method: BM25, cosine, or RRF.',
+                          )}
                         </small>
                       </div>
                     )}
@@ -1228,16 +1202,16 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           onClick={() => setShowSettings(!showSettings)}
                         >
                           <Settings2 size={15} />
-                          Parametri<span>{topK} chunk</span>
+                          {tr('Parametri', 'Parameters')}<span>{topK} {tr('chunk', 'chunks')}</span>
                         </button>
-                        <div className="mode-switch" aria-label="Modalità di esecuzione">
+                        <div className="mode-switch" aria-label={tr('Modalità di esecuzione', 'Execution mode')}>
                           <button
                             type="button"
                             className={generate ? 'selected' : ''}
                             disabled={locked}
                             onClick={() => setGenerate(true)}
                           >
-                            RAG completo
+                            {tr('RAG completo', 'Full RAG')}
                           </button>
                           <button
                             type="button"
@@ -1245,7 +1219,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                             disabled={locked}
                             onClick={() => setGenerate(false)}
                           >
-                            Solo retrieval
+                            {tr('Solo retrieval', 'Retrieval only')}
                           </button>
                         </div>
                       </div>
@@ -1264,13 +1238,13 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                         ) : (
                           <ArrowRight size={16} />
                         )}
-                        <span>{busy ? 'Esecuzione in corso…' : 'Esegui domanda'}</span>
+                        <span>{busy ? tr('Esecuzione in corso…', 'Running…') : tr('Esegui domanda', 'Run query')}</span>
                         <kbd>Ctrl ↵</kbd>
                       </button>
                     </div>
                     {status && !status.llm_configured && (
                       <p className="configuration-note">
-                        {status.configuration_error} · Puoi usare la modalità Solo retrieval.
+                        {status.configuration_error} · {tr('Puoi usare la modalità Solo retrieval.', 'You can use Retrieval-only mode.')}
                       </p>
                     )}
                   </form>
@@ -1278,33 +1252,33 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                   <div className="overview-metrics">
                     <Metric
                       icon={<Clock3 size={16} />}
-                      label="Tempo totale"
+                      label={tr('Tempo totale', 'Total latency')}
                       value={time(m?.total_ms)}
-                      note={m ? `Retrieval ${time(m.retrieval_ms)}` : 'Dalla domanda al risultato'}
+                      note={m ? `Retrieval ${time(m.retrieval_ms)}` : tr('Dalla domanda al risultato', 'End-to-end duration')}
                     />
                     <Metric
                       icon={<Layers3 size={16} />}
-                      label="Chunk recuperati"
+                      label={tr('Chunk recuperati', 'Retrieved chunks')}
                       value={m ? `${m.retrieved_chunks}` : '—'}
                       note={
                         m
-                          ? `${m.context_chunks} nel contesto · ${m.retrieved_documents} documenti`
-                          : `Top-k impostato a ${topK}`
+                          ? `${m.context_chunks} ${tr('nel contesto', 'in context')} · ${m.retrieved_documents} ${tr('documenti', 'documents')}`
+                          : tr(`Top-k impostato a ${topK}`, `Top-k set to ${topK}`)
                       }
                     />
                     <Metric
                       icon={<Zap size={16} />}
-                      label="Token risposta finale"
+                      label={tr('Token risposta finale', 'Final answer tokens')}
                       value={number(m?.total_tokens)}
                       note={
                         m
                           ? `${number(m.prompt_tokens)} input / ${number(m.completion_tokens)} output`
-                          : 'Consumo riportato da OpenRouter'
+                          : tr('Consumo riportato dal Provider AI', 'Usage reported by AI Provider')
                       }
                     />
                     <Metric
                       icon={<Activity size={16} />}
-                      label="Costo query"
+                      label={tr('Costo query', 'Query cost')}
                       value={
                         money(m?.query_cost_usd ?? m?.cost_usd) +
                         ((m?.query_cost_usd ?? m?.cost_usd) != null
@@ -1313,21 +1287,21 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                       }
                       note={
                         m?.cost_source === 'local'
-                          ? 'Locale ($0.00)'
+                          ? tr('Locale ($0.00)', 'Local ($0.00)')
                           : (m?.query_cost_usd ?? m?.cost_usd) != null
-                            ? 'USD · riportato da OpenRouter'
-                            : 'Generazione + embedding domanda'
+                            ? tr('USD · riportato dal Provider AI', 'USD · reported by AI Provider')
+                            : tr('Generazione + embedding domanda', 'Generation + query embedding')
                       }
                     />
                   </div>
 
                   <div className="results-grid">
                     <section className="response-panel panel">
-                      <div className="tabs" role="tablist" aria-label="Risultato">
+                      <div className="tabs" role="tablist" aria-label={tr('Risultato', 'Result')}>
                         {[
-                          ['answer', 'Risposta'],
-                          ['metrics', 'Metriche'],
-                          ['trace', 'Trace'],
+                          ['answer', tr('Risposta', 'Answer')],
+                          ['metrics', tr('Metriche', 'Metrics')],
+                          ['trace', tr('Trace', 'Trace')],
                         ].map(([key, title]) => (
                           <button
                             key={key}
@@ -1351,7 +1325,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           <a
                             className="export-button"
                             href={`/api/runs/${run.run_id}/export`}
-                            title="Scarica run JSON"
+                            title={tr('Scarica run JSON', 'Download run JSON')}
                             aria-label="Scarica run JSON"
                           >
                             <ArrowDownToLine size={16} />
@@ -1368,12 +1342,20 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                             )}
                           </div>
                           <h2>
-                            {busy ? 'La ricerca è in corso' : 'Ogni risposta parte da una fonte.'}
+                            {busy
+                              ? tr('La ricerca è in corso', 'Searching…')
+                              : tr('Ogni risposta parte da una fonte.', 'Every answer starts from a source.')}
                           </h2>
                           <p>
                             {busy
-                              ? 'Recuperiamo i passaggi utili e costruiamo una risposta dai documenti.'
-                              : 'Inserisci una domanda per vedere la risposta, le citazioni e ciò che accade nella pipeline.'}
+                              ? tr(
+                                  'Recuperiamo i passaggi utili e costruiamo una risposta dai documenti.',
+                                  'Retrieving relevant passages and composing an answer from your documents.',
+                                )
+                              : tr(
+                                  'Inserisci una domanda per vedere la risposta, le citazioni e ciò che accade nella pipeline.',
+                                  'Ask a question to view the grounded answer, citations, and pipeline trace.',
+                                )}
                           </p>
                           {!busy && (
                             <button
@@ -1387,7 +1369,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                                 )
                               }
                             >
-                              Prova un esempio <ArrowRight size={14} />
+                              {tr('Prova un esempio', 'Try an example')} <ArrowRight size={14} />
                             </button>
                           )}
                         </div>
@@ -1404,11 +1386,11 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                               )}{' '}
                               {run.status === 'completed'
                                 ? run.answer?.abstained
-                                  ? 'Astensione'
-                                  : 'Risposta completata'
+                                  ? tr('Astensione', 'Abstained')
+                                  : tr('Risposta completata', 'Answer completed')
                                 : run.status === 'retrieval_only'
-                                  ? 'Solo retrieval'
-                                  : 'Generazione non completata'}
+                                  ? tr('Solo retrieval', 'Retrieval only')
+                                  : tr('Generazione non completata', 'Generation incomplete')}
                             </span>
                             <span className="tiny-label">{run.run_id.slice(0, 8)}</span>
                           </div>
@@ -1417,14 +1399,17 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                           <div className="answer-text">
                             {run.answer?.text ??
                               (run.status === 'retrieval_only'
-                                ? 'Le fonti sono pronte. Esplora i chunk recuperati nel pannello a destra oppure esegui la domanda in modalità RAG completo.'
-                                : run.error ?? 'Nessuna risposta disponibile.')}
+                                ? tr(
+                                    'Le fonti sono pronte. Esplora i chunk recuperati nel pannello a destra oppure esegui la domanda in modalità RAG completo.',
+                                    'Sources are ready. Inspect retrieved chunks on the right or run in Full RAG mode.',
+                                  )
+                                : run.error ?? tr('Nessuna risposta disponibile.', 'No answer available.'))}
                           </div>
                           {!!run.answer?.citations.length && (
                             <div className="answer-sources">
                               <h3>
                                 <BookOpen size={14} />
-                                Fonti citate
+                                {tr('Fonti citate', 'Cited sources')}
                               </h3>
                               {run.answer.citations.map(c => (
                                 <button
@@ -1440,8 +1425,8 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                                     {shortName(c.name)}
                                     <small>
                                       {c.page
-                                        ? `Pagina ${c.page}`
-                                        : 'Apri il passaggio nel documento'}
+                                        ? `${tr('Pagina', 'Page')} ${c.page}`
+                                        : tr('Apri il passaggio nel documento', 'Open passage in document')}
                                     </small>
                                   </div>
                                   <ArrowUpRight size={15} />
@@ -1455,8 +1440,10 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                               {run.model ?? status?.model}{' '}
                               {run.upstream_provider ? `· ${run.upstream_provider}` : ''}
                               <small>
-                                Le citazioni verificano i riferimenti; il supporto delle
-                                affermazioni richiede una valutazione.
+                                {tr(
+                                  'Le citazioni verificano i riferimenti; il supporto delle affermazioni richiede una valutazione.',
+                                  'Citations verify character spans; claim support should be reviewed with metrics.',
+                                )}
                               </small>
                             </span>
                           </div>
@@ -1465,11 +1452,11 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                         <div className="metrics-content">
                           <div className="metric-section-heading">
                             <div>
-                              <h2>Qualità del retrieval</h2>
+                              <h2>{tr('Qualità del retrieval', 'Retrieval quality')}</h2>
                               <p>
                                 {m?.quality.available
-                                  ? 'Misurata sulle evidenze annotate della domanda.'
-                                  : 'Seleziona una domanda annotata per misurare il recupero.'}
+                                  ? tr('Misurata sulle evidenze annotate della domanda.', 'Measured against annotated evidence spans.')
+                                  : tr('Seleziona una domanda annotata per misurare il recupero.', 'Select an annotated question to measure retrieval.')}
                               </p>
                             </div>
                             <span className="tag">Ground truth</span>
@@ -1478,51 +1465,54 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                             <Score
                               label="Evidence Recall@5"
                               value={percent(m?.quality.evidence_recall_at_5)}
-                              help="Evidenze coperte almeno all’80% dall’unione dei primi 5 chunk."
+                              help={tr('Evidenze coperte almeno all’80% dall’unione dei primi 5 chunk.', 'Evidence spans covered ≥80% by top 5 chunks.')}
                             />
                             <Score
                               label={`Precision@${m?.quality.k ?? topK}`}
                               value={percent(m?.quality.precision_at_k)}
-                              help="Chunk che intersecano un’evidenza annotata divisi per k; risultati mancanti contano come non rilevanti."
+                              help={tr('Chunk che intersecano un’evidenza annotata divisi per k; risultati mancanti contano come non rilevanti.', 'Chunks overlapping annotated evidence divided by k.')}
                             />
                             <Score
                               label={`MRR@${m?.quality.k ?? topK}`}
                               value={number(m?.quality.mrr_at_k, 3)}
-                              help="Reciproco della posizione del primo chunk che interseca un’evidenza."
+                              help={tr('Reciproco della posizione del primo chunk che interseca un’evidenza.', 'Reciprocal rank of the first relevant chunk.')}
                             />
                             <Score
                               label={`nDCG@${m?.quality.k ?? topK}`}
                               value={number(m?.quality.ndcg_at_k, 3)}
-                              help="Qualità del ranking con rilevanza binaria e sconto logaritmico."
+                              help={tr('Qualità del ranking con rilevanza binaria e sconto logaritmico.', 'Ranking quality with binary relevance and log discount.')}
                             />
                           </div>
                           <div className="inline-metric">
-                            <span>Insieme completo di evidenze</span>
+                            <span>{tr('Insieme completo di evidenze', 'Full evidence coverage')}</span>
                             <strong>
                               {m?.quality.complete_evidence == null
-                                ? 'Non misurato'
+                                ? tr('Non misurato', 'Not measured')
                                 : m.quality.complete_evidence
-                                  ? 'Recuperato'
-                                  : 'Incompleto'}
+                                  ? tr('Recuperato', 'Covered')
+                                  : tr('Incompleto', 'Incomplete')}
                             </strong>
                           </div>
                           <div
                             className="inline-metric"
-                            title="Copertura delle evidenze annotate nel contesto effettivo, dopo espansione e budget. Recall@5 sopra misura invece i passaggi cercati."
+                            title={tr(
+                              'Copertura delle evidenze annotate nel contesto effettivo, dopo espansione e budget.',
+                              'Annotated evidence coverage inside the actual model context after budget limits.',
+                            )}
                           >
-                            <span>Evidenze nel contesto del modello</span>
+                            <span>{tr('Evidenze nel contesto del modello', 'Evidence in model context')}</span>
                             <strong>{percent(m?.context_evidence_recall)}</strong>
                           </div>
                           <div className="inline-metric">
-                            <span>Validità dei riferimenti citati</span>
+                            <span>{tr('Validità dei riferimenti citati', 'Citation span validity')}</span>
                             <strong>{percent(m?.citation_validity)}</strong>
                           </div>
                           <div className="metric-section-heading judge-heading">
                             <div>
-                              <h2>Qualità della risposta</h2>
-                              <p>Valutazione del modello su rubrica 0 / 0,5 / 1. Da verificare.</p>
+                              <h2>{tr('Qualità della risposta', 'Answer quality')}</h2>
+                              <p>{tr('Valutazione del modello su rubrica 0 / 0,5 / 1. Da verificare.', 'LLM rubric evaluation (0 / 0.5 / 1). Verify outputs.')}</p>
                             </div>
-                            <span className="tag purple">Stima LLM</span>
+                            <span className="tag purple">{tr('Stima LLM', 'LLM Judge')}</span>
                           </div>
                           {run.judgment ? (
                             <>
@@ -1530,8 +1520,8 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                                 <div className="judge-scores">
                                   {[
                                     ['faithfulness', 'Faithfulness'],
-                                    ['answer_relevance', 'Pertinenza'],
-                                    ['answer_correctness', 'Correttezza'],
+                                    ['answer_relevance', tr('Pertinenza', 'Relevance')],
+                                    ['answer_correctness', tr('Correttezza', 'Correctness')],
                                   ].map(([key, title]) => {
                                     const grade =
                                       run.judgment!.grades![
@@ -1543,7 +1533,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                                           <strong>{title}</strong>
                                           <span>
                                             {grade.score == null
-                                              ? 'Non valutabile'
+                                              ? tr('Non valutabile', 'N/A')
                                               : number(grade.score, 1)}
                                           </span>
                                         </div>
@@ -1556,15 +1546,17 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                                 <p className="inline-error">{run.judgment.error}</p>
                               )}
                               <p className="judge-footnote">
-                                Valutazione salvata · {time(run.judgment.duration_ms)} ·{' '}
+                                {tr('Valutazione salvata', 'Evaluation saved')} · {time(run.judgment.duration_ms)} ·{' '}
                                 {money(run.judgment.cost)} USD · {run.judgment.model}
                               </p>
                             </>
                           ) : (
                             <div className="judge-invitation">
                               <p>
-                                Controlla supporto nelle fonti e pertinenza. La correttezza richiede
-                                una risposta di riferimento.
+                                {tr(
+                                  'Controlla supporto nelle fonti e pertinenza. La correttezza richiede una risposta di riferimento.',
+                                  'Checks source faithfulness and relevance. Correctness requires a reference answer.',
+                                )}
                               </p>
                               <button
                                 type="button"
@@ -1577,53 +1569,54 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                                 ) : (
                                   <Sparkles size={15} />
                                 )}{' '}
-                                {judging ? 'Valutazione in corso…' : 'Valuta qualità · 1 chiamata'}
+                                {judging ? tr('Valutazione in corso…', 'Evaluating…') : tr('Valuta qualità · 1 chiamata', 'Evaluate quality · 1 call')}
                               </button>
                               <small>
-                                Chiamata OpenRouter aggiuntiva, contabilizzata separatamente.
+                                {tr(
+                                  'Chiamata Provider AI aggiuntiva, contabilizzata separatamente.',
+                                  'Additional AI Provider call, tracked separately.',
+                                )}
                               </small>
                             </div>
                           )}
                           {run.benchmark && (
                             <details className="reference-answer">
                               <summary>
-                                Risposta di riferimento <ChevronDown size={14} />
+                                {tr('Risposta di riferimento', 'Reference answer')} <ChevronDown size={14} />
                               </summary>
                               <p>{run.benchmark.expected_answer}</p>
-                              <small>Annotazione di sviluppo · revisione umana da completare</small>
+                              <small>{tr('Annotazione di sviluppo · revisione umana da completare', 'Dev annotation · human review pending')}</small>
                             </details>
                           )}
                           {run.retrieval?.embedding_config && (
                             <div className="embedding-details">
                               <span>
-                                Embedding domanda · {run.retrieval?.embedding_config?.model}
+                                {tr('Embedding domanda', 'Query embedding')} · {run.retrieval?.embedding_config?.model}
                               </span>
                               <span>
                                 {m?.embedding_cache_hit
-                                  ? 'Da cache · nessuna chiamata'
+                                  ? tr('Da cache · nessuna chiamata', 'Cache hit · 0 calls')
                                   : `${number(m?.embedding_tokens)} token · ${time(m?.embedding_ms)} · ${money(m?.embedding_cost_usd)} USD`}
                               </span>
                             </div>
                           )}
                           {run.pipeline && (
                             <div className="pipeline-cost-details">
-                              {run.pipeline.requests_attempted} richieste API complessive ·{' '}
-                              {number(m?.api_total_tokens)} token API · memoria, rewrite, agente,
-                              multi-query, HyDE e reranking:{' '}
-                              {money(m?.retrieval_enhancement_cost_usd)} USD. Costo query
-                              comprensivo di tutti i nodi.
+                              {run.pipeline.requests_attempted} {tr('richieste API complessive', 'total API requests')} ·{' '}
+                              {number(m?.api_total_tokens)} {tr('token API', 'API tokens')} ·{' '}
+                              {money(m?.retrieval_enhancement_cost_usd)} USD.
                             </div>
                           )}
                           <div className="runtime-grid">
                             <Score
-                              label="Generazione"
+                              label={tr('Generazione', 'Generation')}
                               value={time(m?.generation_ms)}
-                              help="Durata del nodo generativo, comprensiva della richiesta API."
+                              help={tr('Durata del nodo generativo, comprensiva della richiesta API.', 'Generation node duration including API latency.')}
                             />
                             <Score
-                              label="Contesto"
+                              label={tr('Contesto', 'Context')}
                               value={`${number(m?.context_tokens_e5)} token`}
-                              help="Conteggio con tokenizer E5, distinto dai token fatturati dal generatore."
+                              help={tr('Conteggio con tokenizer E5, distinto dai token fatturati dal generatore.', 'Token count using E5 tokenizer.')}
                             />
                           </div>
                         </div>
@@ -1631,8 +1624,8 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                         <div className="trace-content">
                           <div className="metric-section-heading">
                             <div>
-                              <h2>Una domanda, ogni passaggio</h2>
-                              <p>Eventi del motore eseguiti per questa run.</p>
+                              <h2>{tr('Una domanda, ogni passaggio', 'One question, every step')}</h2>
+                              <p>{tr('Eventi del motore eseguiti per questa run.', 'Engine trace events for this run.')}</p>
                             </div>
                           </div>
                           {run.trace.map(event => (
@@ -1647,23 +1640,23 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                               <div>
                                 <strong>
                                   {({
-                                    query: 'Domanda',
-                                    index_ref: 'Indice',
-                                    rewrite: 'Riscrittura e memoria',
-                                    graph_agent: 'Decisione Agent Graph',
-                                    graph_retrieve: 'Ricerca e traversata GraphRAG',
+                                    query: tr('Domanda', 'Query'),
+                                    index_ref: tr('Indice', 'Index'),
+                                    rewrite: tr('Riscrittura e memoria', 'Rewrite & memory'),
+                                    graph_agent: tr('Decisione Agent Graph', 'Agent Graph decision'),
+                                    graph_retrieve: tr('Ricerca e traversata GraphRAG', 'GraphRAG search & traversal'),
                                     retrieve:
                                       runMode === 'bm25'
-                                        ? 'Recupero BM25'
+                                        ? tr('Recupero BM25', 'BM25 retrieval')
                                         : runMode === 'dense'
-                                          ? 'Ricerca semantica'
-                                          : 'Fusione RRF',
-                                    multi_query: 'Varianti della domanda',
-                                    hyde: 'Passaggi ipotetici HyDE',
-                                    mmr: 'Diversificazione MMR',
-                                    rerank: 'Reranking OpenRouter',
-                                    context: 'Composizione del contesto',
-                                    generate: 'Generazione',
+                                          ? tr('Ricerca semantica', 'Semantic search')
+                                          : tr('Fusione RRF', 'RRF fusion'),
+                                    multi_query: tr('Varianti della domanda', 'Query variants'),
+                                    hyde: tr('Passaggi ipotetici HyDE', 'HyDE hypothetical passages'),
+                                    mmr: tr('Diversificazione MMR', 'MMR diversification'),
+                                    rerank: tr('Reranking Provider AI', 'AI Provider Reranking'),
+                                    context: tr('Composizione del contesto', 'Context composition'),
+                                    generate: tr('Generazione', 'Generation'),
                                   } as Record<string, string>)[event.node_type] ??
                                     event.node_type}
                                 </strong>
@@ -1683,7 +1676,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                             className="text-button trace-export"
                             href={`/api/runs/${run.run_id}/export`}
                           >
-                            Scarica la trace completa <ArrowDownToLine size={14} />
+                            {tr('Scarica la trace completa', 'Download full trace')} <ArrowDownToLine size={14} />
                           </a>
                         </div>
                       )}
@@ -1693,18 +1686,18 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                       <div className="panel-title">
                         <div>
                           <Layers3 size={16} />
-                          <h2>Chunk recuperati</h2>
+                          <h2>{tr('Chunk recuperati', 'Retrieved chunks')}</h2>
                           <span className="count-pill">{run?.retrieved.length ?? 0}</span>
                         </div>
                         <span className="tiny-label" title={scoreHelp}>
                           {scoreType === 'evidence_merge'
-                            ? 'RISULTATI UNITI'
+                            ? tr('RISULTATI UNITI', 'MERGED RESULTS')
                             : scoreType === 'graph_rrf'
-                              ? 'RRF GRAFO ↓'
+                              ? tr('RRF GRAFO ↓', 'GRAPH RRF ↓')
                               : scoreType === 'graph'
-                                ? 'GRAFO ↓'
+                                ? tr('GRAFO ↓', 'GRAPH ↓')
                                 : scoreType === 'mmr'
-                                  ? 'MMR · SELEZIONE'
+                                  ? tr('MMR · SELEZIONE', 'MMR · SELECTION')
                                   : scoreType === 'rerank'
                                     ? 'RERANK ↓'
                                     : scoreType === 'query_rrf'
@@ -1712,18 +1705,22 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                                       : runMode === 'bm25'
                                         ? 'BM25 ↓'
                                         : runMode === 'dense'
-                                          ? 'COSENO ↓'
+                                          ? tr('COSENO ↓', 'COSINE ↓')
                                           : 'RRF ↓'}
                         </span>
                       </div>
                       {!run?.retrieved.length ? (
                         <div className="empty-chunks">
                           <Search size={28} />
-                          <h3>{run ? 'Nessun passaggio trovato' : 'Le evidenze, in primo piano.'}</h3>
+                          <h3>
+                            {run
+                              ? tr('Nessun passaggio trovato', 'No passages found')
+                              : tr('Le evidenze, in primo piano.', 'Evidence front and center.')}
+                          </h3>
                           <p>
                             {run
-                              ? 'Prova termini presenti nei documenti o amplia il filtro.'
-                              : 'Qui vedrai i passaggi recuperati, il punteggio e le fonti originali.'}
+                              ? tr('Prova termini presenti nei documenti o amplia il filtro.', 'Try different terms or broaden your filters.')
+                              : tr('Qui vedrai i passaggi recuperati, il punteggio e le fonti originali.', 'Retrieved passages, scores, and original sources appear here.')}
                           </p>
                           <div className="ghost-chunk">
                             <span />
@@ -1821,16 +1818,16 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                                       onClick={() =>
                                         setExpanded(isExpanded ? null : hit.chunk.id)
                                       }
-                                      aria-label={`${isExpanded ? 'Riduci' : 'Espandi'} chunk ${rank + 1}`}
+                                      aria-label={`${isExpanded ? tr('Riduci', 'Collapse') : tr('Espandi', 'Expand')} chunk ${rank + 1}`}
                                     >
-                                      {isExpanded ? 'Riduci' : 'Espandi'}
+                                      {isExpanded ? tr('Riduci', 'Collapse') : tr('Espandi', 'Expand')}
                                       <ChevronDown size={12} />
                                     </button>
                                     <button
                                       type="button"
                                       disabled={loadingSource}
-                                      aria-label={`Apri fonte chunk ${rank + 1}`}
-                                      title="Apri fonte originale"
+                                      aria-label={tr(`Apri fonte chunk ${rank + 1}`, `Open chunk ${rank + 1} source`)}
+                                      title={tr('Apri fonte originale', 'Open original source')}
                                       onClick={() =>
                                         openSource(
                                           `/api/runs/${run.run_id}/chunks/${hit.chunk.id}/source`,
@@ -1851,7 +1848,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                 </>
               )}
 
-              <Suspense fallback={<div className="studio-loading">Caricamento storico run…</div>}>
+              <Suspense fallback={<div className="studio-loading">{tr('Caricamento storico run…', 'Loading run history…')}</div>}>
                 <RunHistoryCompare
                   recent={recent}
                   currentRun={run}
@@ -1868,12 +1865,12 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
               <footer className="page-footer">
                 <span>
                   <ShieldCheck size={13} />
-                  Fonti versionate · esecuzioni tracciate
+                  {tr('Fonti versionate · esecuzioni tracciate', 'Versioned sources · traced runs')}
                 </span>
                 <span>
                   {index
-                    ? `${index.documents} documenti / ${index.chunks} chunk`
-                    : 'Corpus non indicizzato'}
+                    ? `${index.documents} ${tr('documenti', 'documents')} / ${index.chunks} ${tr('chunk', 'chunks')}`
+                    : tr('Corpus non indicizzato', 'Corpus not indexed')}
                   <span className="footer-dot" />
                   {searchLabels[run ? runMode : searchMode]}
                 </span>
@@ -1893,28 +1890,28 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
       >
         <div className="source-dialog-header">
           <div>
-            <span className="eyebrow">FONTE E PROVENIENZA</span>
+            <span className="eyebrow">{tr('FONTE E PROVENIENZA', 'SOURCE & PROVENANCE')}</span>
             <h2>{source ? shortName(source.name) : ''}</h2>
           </div>
-          <button type="button" aria-label="Chiudi fonte" onClick={() => setSource(null)}>
+          <button type="button" aria-label={tr('Chiudi fonte', 'Close source')} onClick={() => setSource(null)}>
             <X size={20} />
           </button>
         </div>
         {source && (
           <>
             <div className="source-metadata">
-              <span>{source.citation.page ? `Pagina ${source.citation.page}` : 'Testo canonico'}</span>
-              <span>Versione {source.citation.source.document_id.slice(0, 12)}</span>
+              <span>{source.citation.page ? `${tr('Pagina', 'Page')} ${source.citation.page}` : tr('Testo canonico', 'Canonical text')}</span>
+              <span>{tr('Versione', 'Version')} {source.citation.source.document_id.slice(0, 12)}</span>
               {run && (
                 <a
                   className="text-button"
                   href={`/api/documents/${run.index_id}/${source.citation.source.document_id}/original`}
                 >
-                  Scarica originale
+                  {tr('Scarica originale', 'Download original')}
                 </a>
               )}
               <span>
-                Caratteri {source.citation.source.start}–{source.citation.source.end}
+                {tr('Caratteri', 'Chars')} {source.citation.source.start}–{source.citation.source.end}
               </span>
             </div>
             {source.citation.metadata?.image_artifact && (

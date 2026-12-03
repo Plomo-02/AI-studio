@@ -584,3 +584,27 @@ def test_technical_export_v2_exports_all_new_configs_and_redacts_all_secrets(
     ):
         assert secret not in md, f"Secret leaked in Technical Export v2: {secret}"
 
+
+def test_technical_export_english_locale(tmp_path):
+    store = Store(tmp_path / "en-workspace")
+    client = TestClient(create_app(store.root))
+    graph = default_graphs(ChunkConfig(), RetrievalConfig())[1]
+    response = client.post(
+        "/api/graphs/technical-export",
+        json={
+            "name": "Draft Pipeline",
+            "graph": graph.model_dump(mode="json"),
+            "index_id": None,
+            "locale": "en",
+        },
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["filename"] == "pipeline-technical-sheet.md"
+    md = payload["markdown"]
+    assert "# Technical Sheet — Draft Pipeline" in md
+    assert "## Document goal" in md
+    assert "## Execution contract" in md
+    assert "## AI Profiles and default roles" in md
+    assert "configured AI Providers" in md
+

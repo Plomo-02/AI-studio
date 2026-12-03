@@ -7,22 +7,30 @@ export type Locale = 'it' | 'en';
 const THEME_STORAGE_KEY = 'ragstudio.theme';
 const LOCALE_STORAGE_KEY = 'ragstudio.locale';
 
-export function readStoredTheme(): ThemeMode {
+export function readStorage(key: string): string | null {
   try {
-    const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return raw === 'dark' ? 'dark' : 'light';
+    if (typeof window === 'undefined') return null;
+    return window.localStorage.getItem(key);
   } catch {
-    return 'light';
+    return null;
   }
 }
 
-export function readStoredLocale(): Locale {
+export function writeStorage(key: string, value: string): void {
   try {
-    const raw = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    return raw === 'en' ? 'en' : 'it';
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(key, value);
   } catch {
-    return 'it';
+    /* ignore storage errors */
   }
+}
+
+export function readStoredTheme(): ThemeMode {
+  return readStorage(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+}
+
+export function readStoredLocale(): Locale {
+  return readStorage(LOCALE_STORAGE_KEY) === 'en' ? 'en' : 'it';
 }
 
 export function translateText(locale: Locale, itText: string, enText: string): string {
@@ -32,9 +40,7 @@ export function translateText(locale: Locale, itText: string, enText: string): s
 type UIPreferencesContextValue = {
   theme: ThemeMode;
   locale: Locale;
-  setTheme: (next: ThemeMode) => void;
   toggleTheme: () => void;
-  setLocale: (next: Locale) => void;
   toggleLocale: () => void;
   tr: (itText: string, enText: string) => string;
 };
@@ -42,9 +48,7 @@ type UIPreferencesContextValue = {
 const UIPreferencesContext = createContext<UIPreferencesContextValue>({
   theme: 'light',
   locale: 'it',
-  setTheme: () => {},
   toggleTheme: () => {},
-  setLocale: () => {},
   toggleLocale: () => {},
   tr: (itText: string) => itText,
 });
@@ -55,28 +59,18 @@ export function UIPreferencesProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      /* ignore storage errors */
-    }
+    writeStorage(THEME_STORAGE_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
-    try {
-      window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
-    } catch {
-      /* ignore storage errors */
-    }
+    writeStorage(LOCALE_STORAGE_KEY, locale);
   }, [locale]);
 
   const value: UIPreferencesContextValue = {
     theme,
     locale,
-    setTheme,
     toggleTheme: () => setTheme(prev => (prev === 'dark' ? 'light' : 'dark')),
-    setLocale,
     toggleLocale: () => setLocale(prev => (prev === 'en' ? 'it' : 'en')),
     tr: (itText: string, enText: string) => translateText(locale, itText, enText),
   };

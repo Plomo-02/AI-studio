@@ -10,10 +10,12 @@ import {
 } from './providerCapabilities';
 import { ProviderOverrideField } from './ProviderOverrideField';
 import { StringListInput } from './StringListInput';
+import { useUIPreferences } from './uiPreferences';
 
 type Props = { kind: string; value: Record<string, unknown>; onChange: (key: string, value: unknown) => void; disabled: boolean; model: string; onRegistryChange?: () => void };
 type Connection = { id: string; name: string; provider: string };
 export function RouterFields({ kind, value, onChange, disabled, model, onRegistryChange }: Props) {
+  const { tr } = useUIPreferences();
   const [connections, setConnections] = useState<Connection[]>([]), [error, setError] = useState(''), [busy, setBusy] = useState(false), [showForm, setShowForm] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [name, setName] = useState(''), [url, setUrl] = useState(''), [token, setToken] = useState('');
@@ -43,7 +45,7 @@ export function RouterFields({ kind, value, onChange, disabled, model, onRegistr
       setBusy(false);
     }
   }
-  return <><label>Istruzione della decisione<textarea aria-label="Istruzione della decisione" rows={5} disabled={disabled} maxLength={12000} value={String(value.prompt ?? '')} onChange={e => onChange('prompt', e.target.value)}/></label><label>Come decidere<select aria-label="Come decidere" disabled={disabled} value={provider} onChange={e => { onChange('mode', e.target.value); onChange('connection_id', null); onChange('decision_model', e.target.value === 'laya' ? 'multilingual' : 'jev-latest'); }}>{kind !== 'decision' && <><option value="llm">Modello generativo · OpenRouter</option><option value="keywords">Parole chiave · locale</option></>}<option value="jev">Jev · TypeSafe System One</option><option value="laya">Laya · server locale</option></select></label>
+  return <><label>{tr('Istruzione della decisione', 'Decision prompt')}<textarea aria-label="Istruzione della decisione" rows={5} disabled={disabled} maxLength={12000} value={String(value.prompt ?? '')} onChange={e => onChange('prompt', e.target.value)}/></label><label>{tr('Come decidere', 'Decision method')}<select aria-label="Come decidere" disabled={disabled} value={provider} onChange={e => { onChange('mode', e.target.value); onChange('connection_id', null); onChange('decision_model', e.target.value === 'laya' ? 'multilingual' : 'jev-latest'); }}>{kind !== 'decision' && <><option value="llm">{tr('Modello generativo · Provider AI', 'Generative model · AI Provider')}</option><option value="keywords">{tr('Parole chiave · locale', 'Keywords · local')}</option></>}<option value="jev">Jev · TypeSafe System One</option><option value="laya">{tr('Laya · server locale', 'Laya · local server')}</option></select></label>
     {isDecision ? <>
       <label>Connessione decision model
         <select aria-label="Connessione decision model" disabled={disabled || busy} value={String(value.connection_id ?? '')} onChange={e => onChange('connection_id', e.target.value || null)}>

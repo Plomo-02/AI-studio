@@ -3,6 +3,7 @@ import { ChevronDown, MessageSquare, Plus, Settings2, X } from 'lucide-react';
 import { api } from './api';
 import { ConversationPanel } from './ConversationPanel';
 import { memoryLabels, type Conversation } from './memoryTypes';
+import { useUIPreferences } from './uiPreferences';
 import { userStorage } from './userStorage';
 
 export function ConversationTopbar({
@@ -18,6 +19,7 @@ export function ConversationTopbar({
   locked: boolean;
   model: string;
 }) {
+  const { tr } = useUIPreferences();
   const [sessions, setSessions] = useState<Conversation[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -81,9 +83,9 @@ export function ConversationTopbar({
 
   if (!indexId) {
     return (
-      <div className="topbar-conversation topbar-conversation-empty" title="Disponibile dopo la creazione del primo indice">
+      <div className="topbar-conversation topbar-conversation-empty" title={tr('Disponibile dopo la creazione del primo indice', 'Available after creating your first index')}>
         <MessageSquare size={14} />
-        <span>Memoria disponibile dopo l’indice</span>
+        <span>{tr('Memoria disponibile dopo l’indice', 'Memory available once indexed')}</span>
       </div>
     );
   }
@@ -125,8 +127,8 @@ export function ConversationTopbar({
   }
 
   const strategyLabel = session
-    ? memoryLabels[String(session.config.strategy ?? 'window')] ?? 'Memoria'
-    : 'Memoria';
+    ? memoryLabels[String(session.config.strategy ?? 'window')] ?? tr('Memoria', 'Memory')
+    : tr('Memoria', 'Memory');
 
   return (
     <div className="topbar-conversation" ref={containerRef}>
@@ -138,10 +140,10 @@ export function ConversationTopbar({
           value={session?.id ?? ''}
           onChange={e => select(e.target.value)}
         >
-          <option value="">Nessuna · domanda indipendente</option>
+          <option value="">{tr('Nessuna · domanda indipendente', 'None · stateless query')}</option>
           {sessions.map(s => (
             <option key={s.id} value={s.id}>
-              {s.title} · {s.turns} turni
+              {s.title} · {s.turns} {tr('turni', 'turns')}
             </option>
           ))}
         </select>
@@ -150,11 +152,11 @@ export function ConversationTopbar({
           className="topbar-conv-btn"
           disabled={locked || busy}
           onClick={create}
-          title="Nuova chat"
+          title={tr('Nuova chat', 'New chat')}
           aria-label="Nuova chat"
         >
           <Plus size={14} />
-          <span>Nuova</span>
+          <span>{tr('Nuova', 'New')}</span>
         </button>
         <button
           type="button"

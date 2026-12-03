@@ -21,6 +21,7 @@ import {
 import { FlowIcon, stateLabels } from './GraphFlow';
 import type { NodeDefinition } from './graphTypes';
 import { summarizeAgentBadges, type AgentConfigBadge } from './toolHelpers';
+import { useUIPreferences } from './uiPreferences';
 
 export type ConnectingPortInfo = {
   nodeId: string;
@@ -119,52 +120,61 @@ export const portLabels: Record<string, string> = {
   b: 'B',
 };
 
-function summarizeNode(data: StudioNodeData, p: Record<string, unknown>, isAgent: boolean): string {
+function summarizeNode(
+  data: StudioNodeData,
+  p: Record<string, unknown>,
+  isAgent: boolean,
+  tr: (itText: string, enText: string) => string,
+): string {
   switch (data.kind) {
     case 'agent_loop':
-      return `${p.max_iterations ?? 3} cicli · agente ↔ revisore`;
+      return `${p.max_iterations ?? 3} ${tr('cicli · agente ↔ revisore', 'cycles · agent ↔ reviewer')}`;
     case 'complexity_router':
-      return 'Facile / difficile · scelta modello';
+      return tr('Facile / difficile · scelta modello', 'Easy / hard · model routing');
     case 'decision':
       return `${String(p.mode ?? 'jev').toUpperCase()} · ${String(p.question_type ?? 'choice')}`;
     case 'router':
-      return p.mode === 'keywords' ? 'Parole chiave · percorsi A / B' : 'Scelta del modello · percorsi A / B';
+      return p.mode === 'keywords'
+        ? tr('Parole chiave · percorsi A / B', 'Keywords · A / B paths')
+        : tr('Scelta del modello · percorsi A / B', 'Model routing · A / B paths');
     case 'tools':
-      return `${((p.enabled ?? []) as string[]).length} integrati · ${((p.custom_tools ?? []) as string[]).length} personalizzati`;
+      return `${((p.enabled ?? []) as string[]).length} ${tr('integrati', 'built-in')} · ${((p.custom_tools ?? []) as string[]).length} ${tr('personalizzati', 'custom')}`;
     case 'mcp_tools':
-      return p.connection_id ? 'Connessione MCP configurata' : 'Scegli una connessione MCP';
+      return p.connection_id
+        ? tr('Connessione MCP configurata', 'MCP connection set')
+        : tr('Scegli una connessione MCP', 'Select MCP connection');
     case 'answer_merge':
-      return 'Prima risposta disponibile · A precede B';
+      return tr('Prima risposta disponibile · A precede B', 'First available answer · A before B');
     case 'tools_merge':
     case 'evidence_merge':
-      return 'Ingressi A + B';
+      return tr('Ingressi A + B', 'Inputs A + B');
     case 'rewrite':
-      return 'Domanda autonoma · memoria della chat';
+      return tr('Domanda autonoma · memoria della chat', 'Standalone query · chat memory');
     case 'graph_agent':
-      return 'Scelta dinamica · 1 decisione OpenRouter';
+      return tr('Scelta dinamica · 1 decisione Provider AI', 'Dynamic choice · 1 AI Provider call');
     case 'graph_retrieve':
       return `${String(p.search_mode ?? 'local')} · ${String(p.traversal ?? 'bfs')} · top ${p.top_k ?? 10}`;
     case 'retrieve':
       return `${String(p.mode ?? 'bm25').toUpperCase()} · top ${p.top_k ?? 20}`;
     case 'multi_query':
-      return `${p.count ?? 2} varianti${p.include_original === false ? '' : ' + originale'}`;
+      return `${p.count ?? 2} ${tr('varianti', 'variants')}${p.include_original === false ? '' : tr(' + originale', ' + original')}`;
     case 'hyde':
-      return `Passaggi ipotetici · ${p.max_words ?? 120} parole`;
+      return `${tr('Passaggi ipotetici', 'Hypothetical passages')} · ${p.max_words ?? 120} ${tr('parole', 'words')}`;
     case 'mmr':
       return `top ${p.top_k ?? 5} · λ ${p.lambda_mult ?? 0.7}`;
     case 'rerank':
-      return `top ${p.top_k ?? 5} · OpenRouter`;
+      return `top ${p.top_k ?? 5} · ${tr('Provider AI', 'AI Provider')}`;
     case 'context':
-      return `${p.context_tokens ?? 2400} token di contesto`;
+      return `${p.context_tokens ?? 2400} ${tr('token di contesto', 'context tokens')}`;
     case 'generate':
-      return 'Risposta con fonti verificabili';
+      return tr('Risposta con fonti verificabili', 'Grounded answer with citations');
     case 'index_ref':
-      return `${data.indexSummary?.documents ?? '—'} documenti · ${data.indexSummary?.chunks ?? '—'} chunk`;
+      return `${data.indexSummary?.documents ?? '—'} ${tr('documenti', 'documents')} · ${data.indexSummary?.chunks ?? '—'} chunk`;
     default:
       if (isAgent) {
-        return `${p.max_steps ?? 3} passi massimi · ${p.max_tool_calls ?? 3} strumenti`;
+        return `${p.max_steps ?? 3} ${tr('passi massimi', 'max steps')} · ${p.max_tool_calls ?? 3} ${tr('strumenti', 'tools')}`;
       }
-      return 'Domanda originale';
+      return tr('Domanda originale', 'Original query');
   }
 }
 
@@ -235,6 +245,7 @@ export function areStudioNodePropsEqual(
 }
 
 export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeProps<StudioFlowNode>) {
+  const { tr } = useUIPreferences();
   const update = useUpdateNodeInternals();
   useEffect(() => {
     update(id);
@@ -243,7 +254,7 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
   const Icon = icons[data.kind as keyof typeof icons] ?? Circle;
   const p = { ...data.definition.defaults, ...data.parameters };
   const isAgent = ['agent', 'react_agent', 'self_rag', 'reflection_agent', 'agent_loop'].includes(data.kind);
-  const summary = summarizeNode(data, p, isAgent);
+  const summary = summarizeNode(data, p, isAgent, tr);
   const configBadges = isAgent ? (data.configBadges ?? summarizeAgentBadges(p)) : [];
   const portCount = Math.max(
     Object.keys(data.definition.inputs).length,

@@ -4,6 +4,7 @@ import { MemoryFields } from './MemoryFields';
 import { api } from './api';
 import type { KnowledgeConfig } from './knowledgeTypes';
 import { memoryLabels, type Conversation } from './memoryTypes';
+import { useUIPreferences } from './uiPreferences';
 import { userStorage } from './userStorage';
 import './memory.css';
 
@@ -24,6 +25,7 @@ export function ConversationPanel({
   model: string;
   embedded?: boolean;
 }) {
+  const { tr } = useUIPreferences();
   const [sessions, setSessions] = useState<Conversation[]>([]);
   const [config, setConfig] = useState<KnowledgeConfig>({});
   const [title, setTitle] = useState('');
@@ -171,7 +173,7 @@ export function ConversationPanel({
       {(embedded || showSettings) && session && (
         <div className={`conversation-settings ${embedded ? 'embedded' : ''}`}>
           <label>
-            Nome conversazione
+            {tr('Nome conversazione', 'Conversation title')}
             <input
               aria-label="Nome conversazione"
               maxLength={80}
@@ -194,10 +196,10 @@ export function ConversationPanel({
               onClick={save}
             >
               <Save size={14} />
-              Salva memoria
+              {tr('Salva memoria', 'Save memory')}
             </button>
             <a href={`/api/conversations/${session.id}/export`} className="text-button">
-              Esporta chat
+              {tr('Esporta chat', 'Export chat')}
             </a>
             {!confirmDelete ? (
               <button

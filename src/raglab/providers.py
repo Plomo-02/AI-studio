@@ -975,6 +975,12 @@ def resolve_client_config(
     )
 
 
+class DetectOllamaRequest(Contract):
+    """Optional request payload for one-click local Ollama detection."""
+
+    locale: Literal["it", "en"] = "it"
+
+
 def install(app, store) -> None:
     """Install /api/providers and /api/providers/roles workspace endpoints."""
 
@@ -1084,7 +1090,8 @@ def install(app, store) -> None:
         }
 
     @app.post("/api/providers/detect-ollama")
-    def detect_ollama():
+    def detect_ollama(body: Annotated[DetectOllamaRequest | None, Body()] = None):
+        locale = body.locale if body is not None else "it"
         transport = getattr(app.state, "provider_transport", None)
         probe = AIProviderProfile(
             name="Ollama Locale",
@@ -1099,11 +1106,14 @@ def install(app, store) -> None:
                 allow_private_hosts=_allow_private(),
             )
         except ValueError as err:
-            raise HTTPException(
-                503,
-                "Ollama non rilevato su http://127.0.0.1:11434/v1. "
-                f"Avvia Ollama (`ollama serve`) e riprova. ({err})",
-            ) from None
+            detail = (
+                f"Ollama was not detected at http://127.0.0.1:11434/v1. "
+                f"Start Ollama (`ollama serve`) and try again. ({err})"
+                if locale == "en"
+                else f"Ollama non rilevato su http://127.0.0.1:11434/v1. "
+                f"Avvia Ollama (`ollama serve`) e riprova. ({err})"
+            )
+            raise HTTPException(503, detail) from None
 
         models = discovered["models"]
         caps = ProviderCapabilities.model_validate(discovered["capabilities"])
@@ -1130,22 +1140,21 @@ def install(app, store) -> None:
             )
 
         roles = load_roles(store)
-        chat_model = next((m["id"] for m in models if m["capabilities"].get("chat")), None)
-        embed_model = next((m["id"] for m in models if m["capabilities"].get("embeddings")), None)
-        vision_model = next((m["id"] for m in models if m["capabilities"].get("vision")), None)
+
+        def _first_model(capability: str) -> str | None:
+            return next((m["id"] for m in models if m["capabilities"].get(capability)), None)
+
+        role_candidates = (
+            ("generation", _first_model("chat")),
+            ("embedding", _first_model("embeddings")),
+            ("vision", _first_model("vision")),
+            ("rerank", _first_model("rerank") if caps.rerank else None),
+        )
         role_updates: dict[str, Any] = {}
-        if not roles.generation_provider_id and chat_model:
-            role_updates["generation_provider_id"] = saved.id
-            role_updates["generation_model"] = chat_model
-        if not roles.embedding_provider_id and embed_model:
-            role_updates["embedding_provider_id"] = saved.id
-            role_updates["embedding_model"] = embed_model
-        if not roles.vision_provider_id and vision_model:
-            role_updates["vision_provider_id"] = saved.id
-            role_updates["vision_model"] = vision_model
-        if not roles.rerank_provider_id and chat_model:
-            role_updates["rerank_provider_id"] = saved.id
-            role_updates["rerank_model"] = chat_model
+        for role_name, candidate_model in role_candidates:
+            if candidate_model and not getattr(roles, f"{role_name}_provider_id"):
+                role_updates[f"{role_name}_provider_id"] = saved.id
+                role_updates[f"{role_name}_model"] = candidate_model
         if role_updates:
             roles = save_roles(store, roles.model_copy(update=role_updates))
 
