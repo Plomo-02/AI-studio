@@ -362,3 +362,130 @@ h1 { font-family: var(--font-display); letter-spacing: -1px; font-size: 30px; fo
     scroll-behavior: auto !important;
   }
 }
+
+/* Interface language & theme controls */
+.ui-prefs-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ui-pref-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: #465368;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ui-pref-btn:hover:not(:disabled) {
+  background: #f4f7f9;
+  color: #0b6f5d;
+}
+
+/* Dark Mode Theme */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  color: #e2e8f0;
+  background: #0b1220;
+  --muted: #94a3b8;
+  --line: #243247;
+  --green: #2dd4bf;
+  --green-bg: #123331;
+  --dark: #e2e8f0;
+}
+
+:root[data-theme="dark"] body {
+  background: #0b1220;
+  color: #e2e8f0;
+}
+
+:root[data-theme="dark"] .topbar,
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .panel,
+:root[data-theme="dark"] .setup-card,
+:root[data-theme="dark"] .corpus-panel,
+:root[data-theme="dark"] .account-card,
+:root[data-theme="dark"] .studio-palette,
+:root[data-theme="dark"] .studio-inspector,
+:root[data-theme="dark"] .studio-dock,
+:root[data-theme="dark"] .studio-node,
+:root[data-theme="dark"] .metric-card,
+:root[data-theme="dark"] .inline-resource-dialog,
+:root[data-theme="dark"] dialog {
+  background: #111b2e !important;
+  border-color: #243247 !important;
+  color: #e2e8f0 !important;
+}
+
+:root[data-theme="dark"] .account-screen {
+  background: #0b1220 !important;
+}
+
+:root[data-theme="dark"] h1,
+:root[data-theme="dark"] h2,
+:root[data-theme="dark"] h3,
+:root[data-theme="dark"] strong,
+:root[data-theme="dark"] .topbar strong {
+  color: #f8fafc !important;
+}
+
+:root[data-theme="dark"] small,
+:root[data-theme="dark"] p,
+:root[data-theme="dark"] .tiny-label,
+:root[data-theme="dark"] .chunk-note {
+  color: #94a3b8;
+}
+
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] textarea,
+:root[data-theme="dark"] .ui-pref-btn,
+:root[data-theme="dark"] .secondary-button,
+:root[data-theme="dark"] .picker-chip,
+:root[data-theme="dark"] .searchable-picker-item,
+:root[data-theme="dark"] .decision-connection-item,
+:root[data-theme="dark"] .integration-card {
+  background: #0f172a !important;
+  border-color: #2c3d57 !important;
+  color: #e2e8f0 !important;
+}
+
+:root[data-theme="dark"] pre,
+:root[data-theme="dark"] code {
+  background: #09101d !important;
+  border-color: #243247 !important;
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme="dark"] .count-pill,
+:root[data-theme="dark"] .tag {
+  background: #1b2940 !important;
+  border-color: #2c3d57 !important;
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme="dark"] .react-flow,
+:root[data-theme="dark"] .studio-canvas {
+  background: #09101d !important;
+}
+
+:root[data-theme="dark"] .setup-success,
+:root[data-theme="dark"] .semantic-notice.ready {
+  background: #123331 !important;
+  border-color: #1f5c55 !important;
+  color: #a7f3d0 !important;
+}
+
+:root[data-theme="dark"] .setup-error,
+:root[data-theme="dark"] .studio-alert.error {
+  background: #3a161c !important;
+  border-color: #7f1d1d !important;
+  color: #fecaca !important;
+}

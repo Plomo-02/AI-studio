@@ -72,7 +72,7 @@ export const SECTION_METADATA: Record<WorkspaceSection, SectionMetadata> = {
   settings: {
     eyebrow: 'IMPOSTAZIONI LABORATORIO',
     title: 'Account, modelli e integrazioni.',
-    description: 'Gestisci credenziali OpenRouter, modelli, connessioni MCP, Jev/Laya e funzionalità sperimentali.',
+    description: 'Gestisci profili Provider AI (Ollama, vLLM, OpenRouter), modelli, Skill, script Python, connessioni MCP, Jev/Laya e funzionalità sperimentali.',
     railLabel: 'Impostazioni',
   },
   advisor: {

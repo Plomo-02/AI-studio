@@ -807,7 +807,7 @@ export function DocumentsIngestionPanel({
                 Impostazioni per configurare credenziali e modelli.
               </p>
               <button type="button" className="secondary-button" onClick={onGoToSettings}>
-                Apri Impostazioni OpenRouter
+                Apri Impostazioni Provider AI
               </button>
             </div>
           )}

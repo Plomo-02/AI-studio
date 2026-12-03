@@ -565,3 +565,31 @@ def test_node_provider_id_overrides_role_default_and_openrouter_keeps_dialect(la
     assert report["pipeline"]["cost_partial"] is False
     assert report["pipeline"]["has_unknown_cost"] is False
 
+
+def test_detect_ollama_one_click_creates_profile_and_assigns_roles(tmp_path, monkeypatch):
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "llama3.2"}, {"id": "nomic-embed-text"}, {"id": "llava:7b"}]},
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr("raglab.providers._DEFAULT_TRANSPORT", httpx.MockTransport(respond), raising=False)
+    app = create_app(workspace=tmp_path / "ws")
+    client = TestClient(app)
+
+    res = client.post("/api/providers/detect-ollama")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["detected"] is True
+    assert body["models_count"] == 3
+    pid = body["profile"]["id"]
+    assert body["roles"]["generation_provider_id"] == pid
+    assert body["roles"]["generation_model"] == "llama3.2"
+    assert body["roles"]["embedding_provider_id"] == pid
+    assert body["roles"]["embedding_model"] == "nomic-embed-text"
+    assert body["roles"]["vision_provider_id"] == pid
+    assert body["roles"]["vision_model"] == "llava:7b"
+
+

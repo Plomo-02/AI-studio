@@ -1082,3 +1082,78 @@ def install(app, store) -> None:
             "capabilities": discovered["capabilities"],
             "profile": public_profile(updated),
         }
+
+    @app.post("/api/providers/detect-ollama")
+    def detect_ollama():
+        transport = getattr(app.state, "provider_transport", None)
+        probe = AIProviderProfile(
+            name="Ollama Locale",
+            kind="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+            capabilities=ProviderCapabilities(chat=True, embeddings=True, vision=True),
+        )
+        try:
+            discovered = discover_models(
+                probe,
+                transport=transport,
+                allow_private_hosts=_allow_private(),
+            )
+        except ValueError as err:
+            raise HTTPException(
+                503,
+                "Ollama non rilevato su http://127.0.0.1:11434/v1. "
+                f"Avvia Ollama (`ollama serve`) e riprova. ({err})",
+            ) from None
+
+        models = discovered["models"]
+        caps = ProviderCapabilities.model_validate(discovered["capabilities"])
+        existing = next(
+            (
+                item
+                for item in list_providers(store)
+                if item.kind == "ollama" and item.base_url.rstrip("/") == probe.base_url.rstrip("/")
+            ),
+            None,
+        )
+        if existing is None:
+            saved = save_provider(
+                store,
+                probe.model_copy(update={"capabilities": caps, "models_cache": models}),
+                allow_private_hosts=_allow_private(),
+            )
+        else:
+            saved = update_provider(
+                store,
+                existing.id,
+                AIProviderUpdate(capabilities=caps, models_cache=models),
+                allow_private_hosts=_allow_private(),
+            )
+
+        roles = load_roles(store)
+        chat_model = next((m["id"] for m in models if m["capabilities"].get("chat")), None)
+        embed_model = next((m["id"] for m in models if m["capabilities"].get("embeddings")), None)
+        vision_model = next((m["id"] for m in models if m["capabilities"].get("vision")), None)
+        role_updates: dict[str, Any] = {}
+        if not roles.generation_provider_id and chat_model:
+            role_updates["generation_provider_id"] = saved.id
+            role_updates["generation_model"] = chat_model
+        if not roles.embedding_provider_id and embed_model:
+            role_updates["embedding_provider_id"] = saved.id
+            role_updates["embedding_model"] = embed_model
+        if not roles.vision_provider_id and vision_model:
+            role_updates["vision_provider_id"] = saved.id
+            role_updates["vision_model"] = vision_model
+        if not roles.rerank_provider_id and chat_model:
+            role_updates["rerank_provider_id"] = saved.id
+            role_updates["rerank_model"] = chat_model
+        if role_updates:
+            roles = save_roles(store, roles.model_copy(update=role_updates))
+
+        return {
+            "ok": True,
+            "detected": True,
+            "profile": public_profile(saved),
+            "roles": roles.model_dump(mode="json"),
+            "models_count": len(models),
+            "source": discovered["source"],
+        }

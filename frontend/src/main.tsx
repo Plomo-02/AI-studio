@@ -57,6 +57,7 @@ import {
   type WorkspaceSection,
 } from './navigation';
 import { RewriteResult } from './RewriteResult';
+import { UIPreferencesBar, UIPreferencesProvider, useUIPreferences } from './uiPreferences';
 import type { Citation, Example, Judgment, Recent, Run, SearchMode, SourceView, Status } from './types';
 
 const AdvisorPanel = lazy(() => import('./AdvisorPanel').then(m => ({ default: m.AdvisorPanel })));
@@ -92,7 +93,9 @@ const errorText = (error: unknown) =>
   error instanceof Error ? error.message : 'Si è verificato un errore.';
 
 function App({ account, onLogout }: { account: Account | null; onLogout: () => void }) {
+  const { tr } = useUIPreferences();
   const [advisorBetaEnabled, setAdvisorBetaState] = useState<boolean>(() => isAdvisorBetaEnabled());
+  const [detectingOllama, setDetectingOllama] = useState(false);
   const [section, setSection] = useState<WorkspaceSection>(() =>
     parseSectionFromHash(window.location.hash, { advisorEnabled: isAdvisorBetaEnabled() }),
   );
@@ -533,8 +536,8 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
               <div className="rail-account-meta">
                 <span>
                   {status?.llm_configured
-                    ? 'OpenRouter configurato'
-                    : 'OpenRouter da configurare'}
+                    ? tr('Provider AI configurato', 'AI Provider configured')
+                    : tr('Provider AI da configurare', 'Configure AI Provider')}
                 </span>
               </div>
               <div className="rail-account-actions">
@@ -584,9 +587,12 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
             model={status?.model ?? ''}
           />
 
-          <div className="connection">
+          <div className="connection" style={{ gap: '12px' }}>
+            <UIPreferencesBar />
             <span className={`status-dot ${status?.llm_configured ? '' : 'muted'}`} />
-            {status?.llm_configured ? 'OpenRouter pronto' : 'OpenRouter da configurare'}
+            {status?.llm_configured
+              ? tr('Provider AI pronto', 'AI Provider ready')
+              : tr('Provider AI da configurare', 'Configure AI Provider')}
           </div>
         </header>
 
@@ -624,11 +630,17 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
               aria-label="Avvio rapido workspace"
             >
               <div>
-                <strong>Workspace vuoto: nessun documento indicizzato.</strong>
+                <strong>{tr('Workspace vuoto: nessun documento indicizzato.', 'Empty workspace: no indexed documents yet.')}</strong>
                 <p>
                   {section === 'graphs'
-                    ? 'Puoi disegnare e salvare bozze di Flowgraph ora. Per validare ed eseguire le pipeline, carica e indicizza i tuoi documenti e configura OpenRouter.'
-                    : 'Carica e indicizza i tuoi documenti oppure configura la chiave OpenRouter per iniziare.'}
+                    ? tr(
+                        'Puoi disegnare e salvare bozze di Flowgraph ora. Per validare ed eseguire le pipeline, carica e indicizza i tuoi documenti e configura un Provider AI.',
+                        'You can design and save Flowgraph drafts now. Upload documents and configure an AI Provider to run pipelines.',
+                      )
+                    : tr(
+                        'Carica e indicizza i tuoi documenti oppure collega Ollama / un Provider AI per iniziare.',
+                        'Upload documents or connect local Ollama / an AI Provider to get started.',
+                      )}
                 </p>
               </div>
               <div className="workspace-onboarding-actions">
@@ -638,7 +650,29 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                   onClick={() => navigate('documents')}
                 >
                   <Database size={15} />
-                  Apri Documenti &amp; Ingestion
+                  {tr('Apri Documenti & Ingestion', 'Open Documents & Ingestion')}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={detectingOllama}
+                  onClick={async () => {
+                    setDetectingOllama(true);
+                    setError(null);
+                    try {
+                      await api.post('/api/providers/detect-ollama', {});
+                      setStatus(await api<Status>('/api/status'));
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Ollama non rilevato');
+                    } finally {
+                      setDetectingOllama(false);
+                    }
+                  }}
+                >
+                  <Zap size={15} />
+                  {detectingOllama
+                    ? tr('Rilevamento Ollama…', 'Detecting Ollama…')
+                    : tr('Rileva Ollama locale', 'Detect local Ollama')}
                 </button>
                 <button
                   type="button"
@@ -646,7 +680,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                   onClick={() => navigate('settings')}
                 >
                   <Settings2 size={15} />
-                  Apri Impostazioni
+                  {tr('Apri Impostazioni', 'Open Settings')}
                 </button>
               </div>
             </section>
@@ -1956,9 +1990,11 @@ function Score({ label, value, help }: { label: string; value: string; help: str
 }
 
 createRoot(document.getElementById('root')!).render(
-  <AccountGate>
-    {(account, logout) => (
-      <App key={account?.id ?? 'legacy'} account={account} onLogout={logout} />
-    )}
-  </AccountGate>,
+  <UIPreferencesProvider>
+    <AccountGate>
+      {(account, logout) => (
+        <App key={account?.id ?? 'legacy'} account={account} onLogout={logout} />
+      )}
+    </AccountGate>
+  </UIPreferencesProvider>,
 );

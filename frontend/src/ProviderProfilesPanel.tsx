@@ -321,6 +321,31 @@ export function ProviderProfilesPanel({
         <div className="integration-actions">
           <button
             type="button"
+            className="primary-button"
+            disabled={effectiveDisabled}
+            onClick={() =>
+              runAction('Rilevamento Ollama locale', async () => {
+                const res = await api<{
+                  detected: boolean;
+                  models_count: number;
+                  profile: AIProviderProfile;
+                  roles: RoleDefaults;
+                }>('/api/providers/detect-ollama', {});
+                await loadAll(true);
+                setSelectedId(res.profile.id);
+                setIsCreating(false);
+                await onChanged?.();
+                setMessage(
+                  `Ollama locale collegato (${res.models_count} modelli rilevati) e assegnato ai ruoli predefiniti.`,
+                );
+              })
+            }
+          >
+            <Zap size={14} />
+            Rileva Ollama locale (1-click)
+          </button>
+          <button
+            type="button"
             className="secondary-button"
             disabled={effectiveDisabled}
             onClick={() =>

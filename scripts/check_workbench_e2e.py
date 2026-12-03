@@ -339,7 +339,9 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
     page.get_by_role("tab", name="3 Chunking & Contesto").click()
     page.locator(".documents-chunking-section details.advanced-drawer summary").click()
     page.get_by_label("Modalità Contextual Chunking", exact=True).select_option("structural")
-    page.get_by_role("button", name="Genera anteprima", exact=True).click()
+    preview_btn = page.get_by_role("button", name="Genera anteprima", exact=True)
+    expect(preview_btn).to_be_enabled(timeout=15000)
+    preview_btn.click()
     expect(page.get_by_label("Contesto aggiunto", exact=True)).to_be_visible(timeout=15000)
     expect(page.get_by_label("Testo del chunk selezionato", exact=True)).to_be_visible(timeout=15000)
     expect(page.get_by_label("Diagnostica Late Chunking", exact=True)).to_be_visible(timeout=15000)
@@ -428,6 +430,17 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
     expect(pre).to_contain_text("Docs MCP E2E")
     assert "t-e2e" not in pre.inner_text()
     dialog.get_by_role("button", name="Chiudi scheda tecnica", exact=True).click()
+    # D. Dark Mode & EN/IT language toggles
+    page.get_by_role("button", name="Attiva tema scuro", exact=True).click()
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    page.get_by_role("button", name="Attiva tema chiaro", exact=True).click()
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+
+    page.get_by_role("button", name="Cambia lingua (IT/EN)", exact=True).click()
+    assert page.evaluate("document.documentElement.lang") == "en"
+    page.get_by_role("button", name="Switch language (IT/EN)", exact=True).click()
+    assert page.evaluate("document.documentElement.lang") == "it"
+
     page.screenshot(path=str(output / "e2e-extensible-flowgraph.png"), full_page=True)
 
 
