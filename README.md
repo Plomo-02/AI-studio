@@ -22,8 +22,11 @@ AI Studio combines a visual **Flowgraph Studio** (25+ composable query/agent nod
   - Choose `api_rerank` (`/rerank`), `llm_rerank` (using any chat model including local Ollama), or optional `cross_encoder_local`, with `score_threshold`, custom `instruction`, `text_field` (`canonical` vs `retrieval`), and `blend_alpha`.
 - **Extensible Agents (Inline + Graph Nodes)**
   - Configure **Skills** (`SKILL.md` YAML+Markdown, `always_on` or `on_demand` via tracked `load_skill` tool), isolated **custom Python tools** (`python -I` subprocess with JSON Schema Draft 2020-12 & *"Testa script"*), HTTP endpoints, and **MCP servers** (`http` and local `stdio` with encrypted env) directly inside any Agent node inspector (`+ Crea nuovo`) or via external graph nodes with deterministic deduplicated merging.
-- **Experiments, A/B Comparison & Technical Export v2**
-  - Grid-search experiments across chunking/contextual/retrieval parameters on Golden Datasets, run history A/B diffing, and secret-free **Scheda tecnica v2** Markdown export.
+- **Auto-Tune, Experiments, A/B Comparison & Technical Export v2**
+  - **Guided Auto-Tune** from the Flowgraph toolbar (`Veloce` max 12 / `Bilanciato` max 36 / `Approfondito` max 96 presets) plus **Advanced JSON** grid mode and **Multi-Graph** comparison (`2–5` saved graphs).
+  - **Structural ON/OFF pass-through toggles** (`hyde`, `multi_query`, `rerank`, `mmr`, `rewrite`) with clean edge rewiring, persistent provider-aware trial cache, deterministic **2-stage pruning** (including zero-LLM pre-generation screening on `evidence_recall_at_5`), and **local LLM-as-a-Judge** with per-experiment provider/model overrides.
+  - **Hard Constraints & Pareto Frontier**: enforce `max_mean_ms`, `max_cost_usd` (`mean_cost_usd`), and `max_error_rate` (`0.0` default), inspect Pareto-optimal trade-offs, and apply any variant back to Flowgraph with drift confirmation.
+  - Run history A/B diffing and secret-free **Scheda tecnica v2** Markdown export.
 
 ---
 
@@ -56,6 +59,28 @@ RAG_ALLOW_LOCAL_EXECUTION=1 .venv/bin/raglab serve --port 8000
 Open **`http://127.0.0.1:8000`** in your browser.
 
 *(On macOS, `bash scripts/bootstrap-macos.sh`, `bash scripts/build-ui.sh`, and `bash scripts/start-ui.sh` are also available.)*
+
+### Local AI Setup (100% Offline / Zero Paid Calls)
+
+To run Flowgraph workflows and Auto-Tune locally with **Ollama** (or LM Studio / vLLM):
+
+```bash
+# Example with Ollama (default endpoint: http://127.0.0.1:11434/v1)
+ollama pull llama3.2
+ollama pull nomic-embed-text
+```
+
+Then open **Setup → AI Providers** in the UI to select your local provider profile for *Generation* and *Embedding* (or configure OpenRouter / any OpenAI-compatible server).
+
+### Development Mode (Hot-Reload Frontend)
+
+```bash
+# Terminal 1: Backend API
+RAG_ALLOW_LOCAL_EXECUTION=1 .venv/bin/raglab serve --port 8000
+
+# Terminal 2: Vite dev server (proxies /api to :8000)
+npm --prefix frontend run dev
+```
 
 ### Optional Extras & Environment Flags
 
