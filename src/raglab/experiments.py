@@ -47,6 +47,13 @@ OBJECTIVES = {
     "answer_correctness": "Correttezza risposta · giudice LLM",
 }
 JUDGED = {"faithfulness", "answer_relevance", "answer_correctness"}
+PASSTHROUGH_PORTS: dict[str, tuple[str, str]] = {
+    "hyde": ("query", "query"),
+    "multi_query": ("query", "query"),
+    "rewrite": ("query", "query"),
+    "mmr": ("evidence", "evidence"),
+    "rerank": ("evidence", "evidence"),
+}
 
 
 class Axis(Contract):
@@ -55,12 +62,31 @@ class Axis(Contract):
     values: list[Any] = Field(min_length=1, max_length=8)
 
 
+class StructuralToggle(Contract):
+    node_id: str = Field(min_length=1, max_length=80)
+    values: list[bool] = Field(default_factory=lambda: [True, False], min_length=1, max_length=2)
+
+
+class SavedGraphCandidate(Contract):
+    id: str | None = Field(default=None, max_length=120)
+    name: str = Field(min_length=1, max_length=120)
+    graph: Graph
+
+
+class ApplyVariantRequest(Contract):
+    graph: Graph
+    variant_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
 class SearchRequest(Contract):
     name: str = Field(default="Confronto parametri", min_length=1, max_length=100)
+    mode: Literal["single_graph", "multi_graph"] = "single_graph"
     index_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     dataset_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     graph: Graph
-    axes: list[Axis] = Field(min_length=1, max_length=6)
+    axes: list[Axis] = Field(default_factory=list, max_length=6)
+    structural_toggles: list[StructuralToggle] = Field(default_factory=list, max_length=5)
+    candidate_graphs: list[SavedGraphCandidate] = Field(default_factory=list, max_length=5)
     objective: Literal[
         "evidence_recall_at_5",
         "ndcg_at_k",
@@ -82,6 +108,47 @@ class SearchRequest(Contract):
     judge_model: ModelName | None = None
 
 
+def bypass_node(raw_graph: dict, node_id: str) -> dict:
+    """Remove a pass-through node and rewire its primary incoming edge(s) to outgoing target(s)."""
+    updated = copy.deepcopy(raw_graph)
+    nodes = list(updated.get("nodes", []))
+    target = next((n for n in nodes if n.get("id") == node_id), None)
+    if target is None:
+        return updated
+    ports = PASSTHROUGH_PORTS.get(target.get("type", ""))
+    if ports is None:
+        raise ValueError(f"Il nodo {node_id} ({target.get('type')}) non supporta il bypass ON/OFF")
+    in_port, out_port = ports
+    edges = list(updated.get("edges", []))
+    incoming = [e for e in edges if e.get("target") == node_id and e.get("target_port") == in_port]
+    outgoing = [e for e in edges if e.get("source") == node_id and e.get("source_port") == out_port]
+    rewired = [
+        {
+            "source": inc["source"],
+            "source_port": inc["source_port"],
+            "target": out["target"],
+            "target_port": out["target_port"],
+        }
+        for inc in incoming
+        for out in outgoing
+    ]
+    kept = [e for e in edges if e.get("source") != node_id and e.get("target") != node_id]
+    deduped, seen_edges = [], set()
+    for edge in [*kept, *rewired]:
+        key = (edge["source"], edge["source_port"], edge["target"], edge["target_port"])
+        if key not in seen_edges:
+            seen_edges.add(key)
+            deduped.append(edge)
+    updated["nodes"] = [n for n in nodes if n.get("id") != node_id]
+    updated["edges"] = deduped
+    if updated.get("result_node") == node_id and len(incoming) == 1:
+        updated["result_node"] = incoming[0]["source"]
+    layout = updated.get("layout")
+    if isinstance(layout, dict):
+        layout.pop(node_id, None)
+    return updated
+
+
 def set_path(target, path, value):
     keys = path.split(".")
     for key in keys[:-1]:
@@ -93,26 +160,83 @@ def set_path(target, path, value):
     target[keys[-1]] = value
 
 
+def _multi_graph_variants(body):
+    if body.axes or body.structural_toggles:
+        raise ValueError("Il confronto multi-grafo valuta i grafi salvati così come sono, senza assi")
+    if len(body.candidate_graphs) < 2:
+        raise ValueError("Seleziona almeno 2 grafi salvati da confrontare")
+    if len(body.candidate_graphs) > body.max_variants:
+        raise ValueError(
+            f"Il confronto include {len(body.candidate_graphs)} grafi: aumenta il limite varianti"
+        )
+    result, seen = [], set()
+    for i, item in enumerate(body.candidate_graphs):
+        normalized = item.graph.normalized()
+        if normalized.kind != "query":
+            raise ValueError(f"Il grafo '{item.name}' non è un grafo query")
+        candidate_id = "baseline" if i == 0 else f"g-{i}"
+        candidate = {
+            "id": candidate_id,
+            "label": item.name,
+            "source_graph_id": item.id,
+            "graph": normalized.model_dump(mode="json"),
+            "changes": [{"node_id": "graph", "field": "topology", "value": item.name}],
+            "chunking": {},
+        }
+        try:
+            normalized.validate_graph()
+            fingerprint = digest({"graph": normalized.semantic_hash(), "chunks": {}})
+            if fingerprint in seen and i > 0:
+                candidate["error"] = "Grafo identico a una configurazione già presente nel confronto"
+            seen.add(fingerprint)
+        except ValueError as error:
+            candidate["error"] = str(error)
+        result.append(candidate)
+    return result
+
+
 def variants(body, base, store):
+    if body.mode == "multi_graph":
+        return _multi_graph_variants(body)
+    if body.candidate_graphs:
+        raise ValueError("I grafi candidati appartengono solo alla modalità Confronta grafi salvati")
+    if not body.axes and not body.structural_toggles:
+        raise ValueError("Specifica almeno un parametro o un toggle strutturale da confrontare")
     graph = body.graph.normalized()
     active = set(graph.validate_graph())
     if graph.kind != "query":
         raise ValueError("La ricerca parametri richiede un grafo query")
     if len({(a.node_id, a.field) for a in body.axes}) != len(body.axes):
         raise ValueError("Lo stesso parametro non può comparire due volte nella griglia")
-    size = math.prod(len(a.values) for a in body.axes)
-    if size + 1 > body.max_variants:
-        raise ValueError(
-            f"La griglia contiene {size} combinazioni più la baseline: "
-            "aumenta il limite varianti o riduci i valori"
-        )
+    if len({t.node_id for t in body.structural_toggles}) != len(body.structural_toggles):
+        raise ValueError("Lo stesso nodo non può comparire due volte nei toggle strutturali")
     by_id = {n.id: n for n in graph.nodes}
+    for toggle in body.structural_toggles:
+        if toggle.node_id not in active:
+            raise ValueError("Scegli un nodo collegato al risultato: " + toggle.node_id)
+        if by_id[toggle.node_id].type not in PASSTHROUGH_PORTS:
+            raise ValueError(f"Il nodo {toggle.node_id} non supporta il toggle ON/OFF")
     for axis in body.axes:
         if axis.node_id not in active:
             raise ValueError("Scegli un nodo collegato al risultato: " + axis.node_id)
         if axis.field.startswith("chunking.") and by_id[axis.node_id].type != "index_ref":
             raise ValueError("I parametri chunking appartengono a un nodo Indice")
         json.dumps(axis.values, allow_nan=False)
+
+    toggle_values = [list(dict.fromkeys(bool(v) for v in t.values)) for t in body.structural_toggles]
+    toggle_combos = list(itertools.product(*toggle_values)) if body.structural_toggles else [()]
+    size = 0
+    for t_vals in toggle_combos:
+        off_nodes = {
+            t.node_id for t, on in zip(body.structural_toggles, t_vals, strict=True) if not on
+        }
+        active_axes = [a for a in body.axes if a.node_id not in off_nodes]
+        size += math.prod(len(a.values) for a in active_axes) if active_axes else 1
+    if size + 1 > body.max_variants:
+        raise ValueError(
+            f"La griglia contiene {size} combinazioni più la baseline: "
+            "aumenta il limite varianti o riduci i valori"
+        )
     result = [
         {
             "id": "baseline",
@@ -123,40 +247,61 @@ def variants(body, base, store):
         }
     ]
     seen = {digest({"graph": graph.semantic_hash(), "chunks": {}})}
-    for i, values in enumerate(itertools.product(*(a.values for a in body.axes))):
-        raw, chunks, changes = graph.model_dump(mode="json"), {}, []
-        for axis, value in zip(body.axes, values, strict=True):
-            node = next(n for n in raw["nodes"] if n["id"] == axis.node_id)
-            changes.append({"node_id": axis.node_id, "field": axis.field, "value": value})
-            if axis.field.startswith("chunking."):
-                selected = store.load_index(node["parameters"].get("index_id") or base.id)
-                config = chunks.setdefault(axis.node_id, selected.chunk_config.model_dump(mode="json"))
-                set_path(config, axis.field[len("chunking.") :], value)
-            else:
-                set_path(node["parameters"], axis.field, value)
-        candidate = {
-            "id": f"v-{i + 1}",
-            "label": f"Combinazione {i + 1}",
-            "graph": raw,
-            "changes": changes,
-            "chunking": chunks,
+    combo_index = 0
+    for t_vals in toggle_combos:
+        off_nodes = {
+            t.node_id for t, on in zip(body.structural_toggles, t_vals, strict=True) if not on
         }
-        try:
-            configured = Graph.model_validate(raw)
-            for config in chunks.values():
-                parsed = ChunkConfig.model_validate(config)
-                if parsed.strategy == "semantic":
-                    raise ValueError(
-                        "Per confrontare chunking semantico usa versioni di indice già preparate, "
-                        "variando index_id"
+        active_axes = [a for a in body.axes if a.node_id not in off_nodes]
+        axis_combos = itertools.product(*(a.values for a in active_axes)) if active_axes else [()]
+        toggle_changes = [
+            {"node_id": t.node_id, "field": "__enabled__", "value": on}
+            for t, on in zip(body.structural_toggles, t_vals, strict=True)
+        ]
+        for values in axis_combos:
+            combo_index += 1
+            raw, chunks = graph.model_dump(mode="json"), {}
+            changes = list(toggle_changes)
+            for axis, value in zip(active_axes, values, strict=True):
+                node = next(n for n in raw["nodes"] if n["id"] == axis.node_id)
+                changes.append({"node_id": axis.node_id, "field": axis.field, "value": value})
+                if axis.field.startswith("chunking."):
+                    selected = store.load_index(node["parameters"].get("index_id") or base.id)
+                    config = chunks.setdefault(
+                        axis.node_id, selected.chunk_config.model_dump(mode="json")
                     )
-            fingerprint = digest({"graph": configured.semantic_hash(), "chunks": chunks})
-            if fingerprint in seen:
-                continue
-            seen.add(fingerprint)
-        except ValueError as error:
-            candidate["error"] = str(error)
-        result.append(candidate)
+                    set_path(config, axis.field[len("chunking.") :], value)
+                else:
+                    set_path(node["parameters"], axis.field, value)
+            candidate_error = None
+            try:
+                for off_id in off_nodes:
+                    raw = bypass_node(raw, off_id)
+                configured = Graph.model_validate(raw)
+                configured.validate_graph()
+                for config in chunks.values():
+                    parsed = ChunkConfig.model_validate(config)
+                    if parsed.strategy == "semantic":
+                        raise ValueError(
+                            "Per confrontare chunking semantico usa versioni di indice già preparate, "
+                            "variando index_id"
+                        )
+                fingerprint = digest({"graph": configured.semantic_hash(), "chunks": chunks})
+                if fingerprint in seen:
+                    continue
+                seen.add(fingerprint)
+            except ValueError as error:
+                candidate_error = str(error)
+            candidate = {
+                "id": f"v-{combo_index}",
+                "label": f"Combinazione {combo_index}",
+                "graph": raw,
+                "changes": changes,
+                "chunking": chunks,
+            }
+            if candidate_error:
+                candidate["error"] = candidate_error
+            result.append(candidate)
     return result
 
 
@@ -809,3 +954,57 @@ def install(
             )
         best = Graph.model_validate(report["best"]["graph"])
         return best.model_copy(update={"layout": graph.layout}).model_dump(mode="json")
+
+    @app.post("/api/experiments/{identifier}/apply")
+    def apply_variant(identifier: str, body: ApplyVariantRequest):
+        report = detail(identifier)
+        if report.get("status") not in {"completed", "cancelled", "budget_exhausted", "interrupted"}:
+            raise HTTPException(409, "Attendi la conclusione dell'esperimento prima di applicare")
+        variants_list = report.get("variants") or []
+        exp_mode = report.get("request", {}).get("mode", "single_graph")
+        if body.variant_id is None:
+            if report.get("status") != "completed" or not report.get("best"):
+                raise HTTPException(409, "Non è disponibile un vincitore automatico da applicare")
+            target_id = report["best"]["variant_id"]
+            chosen = next((v for v in variants_list if v.get("id") == target_id), None)
+            target_graph = Graph.model_validate(report["best"]["graph"])
+            label = chosen.get("label", target_id) if chosen else target_id
+        else:
+            chosen = next((v for v in variants_list if v.get("id") == body.variant_id), None)
+            if chosen is None:
+                raise HTTPException(404, "Variante non trovata nell'esperimento")
+            summary = chosen.get("summary") or {}
+            if chosen.get("error") or not (
+                summary.get("complete") or summary.get("scored_questions", 0) > 0
+            ):
+                raise HTTPException(409, "La variante selezionata non è completata o contiene errori")
+            target_id = chosen["id"]
+            target_graph = Graph.model_validate(chosen["graph"])
+            label = chosen.get("label", target_id)
+        original_raw = (
+            report["variants"][0]["graph"]
+            if exp_mode == "multi_graph" and variants_list
+            else report["request"]["graph"]
+        )
+        original = Graph.model_validate(original_raw)
+        drifted = original.semantic_hash() != body.graph.semantic_hash()
+        if exp_mode == "multi_graph":
+            final_layout = dict(target_graph.layout or {})
+        else:
+            target_node_ids = {n.id for n in target_graph.nodes}
+            final_layout = {
+                node_id: pos
+                for node_id, pos in body.graph.layout.items()
+                if node_id in target_node_ids
+            }
+            for node_id, pos in (target_graph.layout or {}).items():
+                if node_id in target_node_ids and node_id not in final_layout:
+                    final_layout[node_id] = pos
+        final_graph = target_graph.model_copy(update={"layout": final_layout})
+        return {
+            "variant_id": target_id,
+            "label": label,
+            "mode": exp_mode,
+            "drifted": drifted,
+            "graph": final_graph.model_dump(mode="json"),
+        }

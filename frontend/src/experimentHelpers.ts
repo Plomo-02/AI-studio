@@ -12,6 +12,39 @@ export const JUDGED_OBJECTIVES = new Set([
   'answer_correctness',
 ]);
 
+export const PASSTHROUGH_NODE_TYPES = new Set([
+  'hyde',
+  'multi_query',
+  'rerank',
+  'mmr',
+  'rewrite',
+]);
+
+export function passthroughNodesForGraph(graph: Graph) {
+  return graph.nodes.filter(n => PASSTHROUGH_NODE_TYPES.has(n.type));
+}
+
+export type ExperimentMode = 'single_graph' | 'multi_graph';
+
+export type StructuralToggleInput = {
+  node_id: string;
+  values: boolean[];
+};
+
+export type SavedGraphCandidateInput = {
+  id?: string | null;
+  name: string;
+  graph: Graph;
+};
+
+export type ApplyVariantResponse = {
+  variant_id: string;
+  label: string;
+  mode: ExperimentMode;
+  drifted: boolean;
+  graph: Graph;
+};
+
 export function isJudgedObjective(objective: string): boolean {
   return JUDGED_OBJECTIVES.has(objective);
 }
@@ -41,10 +74,13 @@ export type ExperimentAxisInput = {
 
 export type ExperimentRequestInput = {
   name: string;
+  mode?: ExperimentMode;
   graph: Graph;
   indexId: string;
   datasetId: string;
   axes: ExperimentAxisInput[];
+  structuralToggles?: StructuralToggleInput[];
+  candidateGraphs?: SavedGraphCandidateInput[];
   objective: string;
   evaluationK: number;
   maxVariants: number;
@@ -59,15 +95,19 @@ export type ExperimentRequestInput = {
 
 /** Build the payload sent to POST /api/experiments/plan and POST /api/experiments. */
 export function buildExperimentRequest(input: ExperimentRequestInput) {
+  const mode = input.mode ?? 'single_graph';
   const judged = isJudgedObjective(input.objective);
   const providerId = judged ? input.judgeProviderId?.trim() || null : null;
   const model = judged ? input.judgeModel?.trim() || null : null;
   return {
     name: input.name,
+    mode,
     graph: input.graph,
     index_id: input.indexId,
     dataset_id: input.datasetId,
-    axes: input.axes,
+    axes: mode === 'single_graph' ? input.axes : [],
+    structural_toggles: mode === 'single_graph' ? (input.structuralToggles ?? []) : [],
+    candidate_graphs: mode === 'multi_graph' ? (input.candidateGraphs ?? []) : [],
     objective: input.objective,
     evaluation_k: input.evaluationK,
     max_variants: input.maxVariants,

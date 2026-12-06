@@ -13,13 +13,18 @@ import {
   type RoleDefaults,
 } from './providerCapabilities';
 import {
+  type ApplyVariantResponse,
+  type ExperimentMode,
+  type SavedGraphCandidateInput,
   buildExperimentRequest,
   chatCapableProviders,
   chatModelsForProvider,
   isJudgedObjective,
+  passthroughNodesForGraph,
 } from './experimentHelpers';
 
 type Dataset = { id: string; name: string; questions_count: number; dev_count: number; test_count: number; annotated_count: number; reference_count: number };
+type SavedGraphSummary = { id: string; name: string; kind: string };
 type Axis = { node_id: string; field: string; text: string };
 type Trial = { question_id: string; run_id: string; score: number | null; status: string; error?: string };
 type Summary = { complete: boolean; score: number | null; mean_ms: number | null; cost_usd: number | null; scored_questions: number; expected_questions: number };
@@ -36,9 +41,15 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
   const [history, setHistory] = useState<{ id: string; name: string; status: string }[]>([]);
   const [experimentId, setExperimentId] = useState(() => userStorage.getItem(`ragstudio.experiment.${indexId}`) ?? '');
   const [report, setReport] = useState<Report | null>(null), [launching, setLaunching] = useState(false);
+  const [mode, setMode] = useState<ExperimentMode>('single_graph');
   const [name, setName] = useState('Confronto parametri'), [objective, setObjective] = useState('evidence_recall_at_5');
   const initialNode = graph.nodes.find(n => n.type === 'retrieve') ?? graph.nodes.find(n => ['agent', 'react_agent', 'self_rag', 'agent_loop'].includes(n.type)) ?? graph.nodes[0];
   const [axes, setAxes] = useState<Axis[]>([{ node_id: initialNode?.id ?? '', field: initialNode?.type === 'retrieve' ? 'top_k' : 'max_steps', text: initialNode?.type === 'retrieve' ? '[3, 5, 10]' : '[1, 2, 3]' }]);
+  const [offToggles, setOffToggles] = useState<Record<string, boolean>>({});
+  const [savedGraphs, setSavedGraphs] = useState<SavedGraphSummary[]>([]);
+  const [selectedGraphIds, setSelectedGraphIds] = useState<string[]>(['__current__']);
+  const [loadedGraphs, setLoadedGraphs] = useState<Record<string, Graph>>({});
+  const [pendingApply, setPendingApply] = useState<ApplyVariantResponse | null>(null);
   const [perQueryCalls, setPerQueryCalls] = useState(12);
   const [maxCalls, setMaxCalls] = useState(100), [maxTokens, setMaxTokens] = useState(1000000), [maxRuns, setMaxRuns] = useState(300), [maxVariants, setMaxVariants] = useState(32), [evaluationK, setEvaluationK] = useState(5), [validateTest, setValidateTest] = useState(true);
   const [providers, setProviders] = useState<AIProviderProfile[]>([]), [roleDefaults, setRoleDefaults] = useState<RoleDefaults | null>(null);
@@ -48,16 +59,18 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
   useEffect(() => { onBusy(running); }, [running]);
   useEffect(() => () => onBusy(false), []);
   const refresh = async () => {
-    const [rows, experiments, providerList, roles] = await Promise.all([
+    const [rows, experiments, providerList, roles, graphsList] = await Promise.all([
       api<Dataset[]>('/api/datasets'),
       api<typeof history>('/api/experiments'),
       api.get<AIProviderProfile[]>('/api/providers').catch(() => [] as AIProviderProfile[]),
       api.get<RoleDefaults>('/api/providers/roles').catch(() => null),
+      api.get<SavedGraphSummary[]>('/api/graphs').catch(() => [] as SavedGraphSummary[]),
     ]);
     setDatasets(rows);
     setHistory(experiments);
     setProviders(providerList);
     setRoleDefaults(roles);
+    setSavedGraphs(graphsList.filter(g => g.kind === 'query'));
     setDatasetId(id => rows.some(r => r.id === id) ? id : rows.find(r => r.id === userStorage.getItem(datasetKey(indexId)))?.id ?? rows[0]?.id ?? '');
   };
   useEffect(() => { refresh().catch(e => setError(e.message)); const changed = (event: Event) => { const value = (event as CustomEvent<{ indexId: string; datasetId: string }>).detail; if (value.indexId === indexId) { setDatasetId(value.datasetId); refresh().catch(e => setError(e.message)); } }; window.addEventListener(datasetSelectedEvent, changed); return () => window.removeEventListener(datasetSelectedEvent, changed); }, [indexId]);
@@ -68,7 +81,42 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
     const poll = async () => { try { const next = await api<Report>(`/api/experiments/${experimentId}`); if (cancelled) return; setReport(next); setLaunching(false); if (next.status === 'running') timer = setTimeout(poll, 650); else refresh().catch(e => setError(e.message)); } catch (e) { if (!cancelled) { setError((e as Error).message); setLaunching(false); setReport(previous => previous ? { ...previous, status: 'unavailable' } : null); } } };
     poll(); return () => { cancelled = true; clearTimeout(timer); };
   }, [experimentId]);
-  const parsed = useMemo(() => { try { return { values: axes.map(axis => { const values = JSON.parse(axis.text); if (!Array.isArray(values) || !values.length) throw new Error('Ogni parametro richiede un elenco JSON non vuoto.'); return { node_id: axis.node_id, field: axis.field, values }; }), error: '' }; } catch (e) { return { values: [], error: (e as Error).message }; } }, [axes]);
+  const passthroughNodes = useMemo(() => passthroughNodesForGraph(graph), [graph]);
+  const structuralToggles = useMemo(
+    () => passthroughNodes.filter(n => offToggles[n.id]).map(n => ({ node_id: n.id, values: [true, false] })),
+    [passthroughNodes, offToggles],
+  );
+  const candidateGraphs = useMemo<SavedGraphCandidateInput[]>(() => {
+    const entries: SavedGraphCandidateInput[] = [];
+    for (const id of selectedGraphIds) {
+      if (id === '__current__') {
+        entries.push({ id: '__current__', name: tr('Canvas attuale', 'Current canvas'), graph });
+      } else {
+        const meta = savedGraphs.find(g => g.id === id);
+        const full = loadedGraphs[id];
+        if (meta && full) entries.push({ id: meta.id, name: meta.name, graph: full });
+      }
+    }
+    return entries;
+  }, [selectedGraphIds, savedGraphs, loadedGraphs, graph, tr]);
+  const parsed = useMemo(() => {
+    if (mode === 'multi_graph') {
+      if (candidateGraphs.length < 2) return { values: [], error: tr('Seleziona almeno 2 grafi da confrontare.', 'Select at least 2 graphs to compare.') };
+      return { values: [], error: '' };
+    }
+    try {
+      return {
+        values: axes.map(axis => {
+          const values = JSON.parse(axis.text);
+          if (!Array.isArray(values) || !values.length) throw new Error('Ogni parametro richiede un elenco JSON non vuoto.');
+          return { node_id: axis.node_id, field: axis.field, values };
+        }),
+        error: '',
+      };
+    } catch (e) {
+      return { values: [], error: (e as Error).message };
+    }
+  }, [axes, mode, candidateGraphs, tr]);
   const isJudged = isJudgedObjective(objective);
   const chatProviders = useMemo(() => chatCapableProviders(providers), [providers]);
   const judgeModels = useMemo(
@@ -77,10 +125,13 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
   );
   const body = buildExperimentRequest({
     name,
+    mode,
     graph,
     indexId,
     datasetId,
     axes: parsed.values,
+    structuralToggles,
+    candidateGraphs,
     objective,
     evaluationK,
     maxVariants,
@@ -96,15 +147,59 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
   const blocked = disabled || running || !!busy;
   async function action(kind: string, perform: () => Promise<void>) { setBusy(kind); setError(''); try { await perform(); } catch (e) { setError((e as Error).message); } finally { setBusy(''); } }
   async function chooseDataset(saved: { id: string }) { await refresh(); setDatasetId(saved.id); selectDataset(indexId, saved.id); }
+  async function toggleSavedGraph(id: string) {
+    if (selectedGraphIds.includes(id)) {
+      setSelectedGraphIds(prev => prev.filter(item => item !== id));
+      return;
+    }
+    if (selectedGraphIds.length >= 5) return;
+    if (id !== '__current__' && !loadedGraphs[id]) {
+      const saved = await api<{ graph: Graph }>(`/api/graphs/${id}`);
+      setLoadedGraphs(prev => ({ ...prev, [id]: saved.graph }));
+    }
+    setSelectedGraphIds(prev => [...prev, id]);
+  }
+  async function requestApply(variantId?: string) {
+    if (!report) return;
+    const response = await api<ApplyVariantResponse>(`/api/experiments/${report.id}/apply`, {
+      graph,
+      variant_id: variantId ?? null,
+    });
+    if (response.drifted) {
+      setPendingApply(response);
+      return;
+    }
+    onApply(response.graph);
+  }
   function exportReport() { if (!report) return; const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = `esperimento-${report.id}.json`; a.click(); URL.revokeObjectURL(url); }
   return <section className="panel experiment-panel" aria-label={tr('Ottimizzazione parametri', 'Parameter tuning')}><header className="experiment-heading"><div><span className="eyebrow">{tr('ESPERIMENTI', 'EXPERIMENTS')}</span><h2>{tr('Trova le impostazioni migliori sul tuo dataset.', 'Find the best settings for your dataset.')}</h2><p>{tr('Confronta tutte le combinazioni, misura la qualità e applica la proposta al Flowgraph quando vuoi.', 'Compare parameter combinations, measure quality, and apply winning settings back to Flowgraph.')}</p></div><FlaskConical size={27}/></header>
     <MetricsGuide/>
+    <div className="picker-chip-row" role="group" aria-label={tr('Modalità esperimento', 'Experiment mode')}>
+      <button type="button" className={`picker-chip ${mode === 'single_graph' ? 'active' : ''}`} disabled={blocked} onClick={() => setMode('single_graph')}>{tr('Ottimizza questo grafo', 'Optimize this graph')}</button>
+      <button type="button" className={`picker-chip ${mode === 'multi_graph' ? 'active' : ''}`} disabled={blocked} onClick={() => setMode('multi_graph')}>{tr('Confronta grafi salvati', 'Compare saved graphs')}</button>
+    </div>
     <div className="experiment-columns"><div><label>Dataset di valutazione<select aria-label="Dataset di valutazione" disabled={blocked} value={datasetId} onChange={e => { setDatasetId(e.target.value); selectDataset(indexId, e.target.value); }}><option value="">Scegli o crea un dataset</option>{datasets.map(d => <option key={d.id} value={d.id}>{d.name} · {d.questions_count} domande</option>)}</select></label>{datasets.find(d => d.id === datasetId) && <p className="experiment-hint">{datasets.find(d => d.id === datasetId)!.dev_count} domande dev · {datasets.find(d => d.id === datasetId)!.test_count} test · {datasets.find(d => d.id === datasetId)!.annotated_count} con evidenze · {datasets.find(d => d.id === datasetId)!.reference_count} con risposta attesa</p>}<button className="secondary-button" disabled={blocked} onClick={() => action('dataset', async () => chooseDataset(await api('/api/datasets/pilot', { index_id: indexId })))}>Usa dataset pilota di esempio</button><small>Disponibile per il corpus pilota di esempio. Per altri documenti crea o importa il tuo dataset.</small></div><div><label>Obiettivo da massimizzare<select aria-label="Obiettivo esperimento" value={objective} disabled={blocked} onChange={e => setObjective(e.target.value)}>{Object.entries(objectives).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><label>k fisso per la valutazione<input aria-label="k valutazione" type="number" min="1" max="20" disabled={blocked} value={evaluationK} onChange={e => setEvaluationK(Number(e.target.value))}/></label><small>Lo stesso k confronta tutte le varianti. Recall@5 resta sempre a 5. Le domande sono indipendenti: non viene usata o modificata la chat attiva.</small>{isJudged && <><p className="experiment-note">{tr('Vengono generate le risposte e chiamato un giudice per ogni prova.', 'Answers are generated and an LLM judge is called for every trial.')} {configured || chatProviders.some(p => p.kind !== 'openrouter') ? tr('I consumi rientrano nei limiti complessivi.', 'Usage counts toward overall experiment limits.') : tr('Configura prima un Provider AI.', 'Configure an AI Provider first.')}</p><label>{tr('Provider giudice (opzionale)', 'Judge provider (optional)')}<select aria-label={tr('Provider giudice', 'Judge provider')} disabled={blocked} value={judgeProviderId} onChange={e => setJudgeProviderId(e.target.value)}><option value="">{tr('Predefinito workspace (generation)', 'Default workspace (generation)')}</option>{chatProviders.map(p => <option key={p.id} value={p.id}>{p.name} · {PROVIDER_KIND_LABELS[p.kind]}</option>)}</select></label><label>{tr('Modello giudice (opzionale)', 'Judge model (optional)')}<input aria-label={tr('Modello giudice', 'Judge model')} list="experiment-judge-models" disabled={blocked} value={judgeModel} placeholder={tr('Predefinito del profilo/ruolo', 'Profile/role default')} onChange={e => setJudgeModel(e.target.value)}/><datalist id="experiment-judge-models">{judgeModels.map(model => <option key={model.id} value={model.id}/>)}</datalist></label></>}</div></div>
     <DatasetEditor indexId={indexId} documentNames={documentNames} disabled={blocked} onSaved={id => chooseDataset({ id })}/>
-    <h3>Parametri da provare</h3><p className="experiment-hint">Ogni riga contiene i valori da combinare. Sono valutate anche le impostazioni attuali come baseline.</p>{axes.map((axis, i) => { const node = graph.nodes.find(n => n.id === axis.node_id); const definition = definitions.find(d => d.type === node?.type); const fields = [...Object.keys(definition?.defaults ?? {}), ...(node?.type === 'index_ref' ? ['chunking.strategy', 'chunking.max_tokens', 'chunking.overlap', 'chunking.parent_tokens', 'chunking.window_sentences', 'chunking.contextual_mode', 'chunking.contextual_template', 'chunking.contextual_prompt', 'chunking.contextual_max_calls'] : [])]; const selectedContextModes = (() => { try { const arr = JSON.parse(axis.text); return Array.isArray(arr) ? arr.map(String) : []; } catch { return []; } })(); return <div className="experiment-axis" key={i}><label>Nodo<select aria-label={`Nodo parametro ${i + 1}`} value={axis.node_id} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, node_id: e.target.value } : r))}>{graph.nodes.map(n => <option value={n.id} key={n.id}>{definitions.find(d => d.type === n.type)?.label ?? n.type} · {n.id}</option>)}</select></label><label>Parametro<input aria-label={`Parametro ${i + 1}`} list={`axis-fields-${i}`} value={axis.field} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, field: e.target.value } : r))}/><datalist id={`axis-fields-${i}`}>{fields.map(field => <option key={field} value={field}/>)}</datalist></label><label>Valori da provare · elenco JSON<input aria-label={`Valori parametro ${i + 1}`} value={axis.text} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, text: e.target.value } : r))}/>{axis.field === 'chunking.contextual_mode' && <span className="picker-chip-row" style={{ marginTop: '6px' }}>{(['none', 'structural', 'llm'] as const).map(mode => { const active = selectedContextModes.includes(mode); return <button type="button" key={mode} disabled={blocked} className={`picker-chip ${active ? 'active' : ''}`} aria-pressed={active} onClick={() => { const next = active ? selectedContextModes.filter(m => m !== mode) : [...selectedContextModes, mode]; if (next.length) setAxes(rows => rows.map((r, j) => j === i ? { ...r, text: JSON.stringify(next) } : r)); }}>{mode}</button>; })}</span>}</label><button className="studio-icon-button" aria-label={`Rimuovi parametro ${i + 1}`} disabled={blocked || axes.length === 1} onClick={() => setAxes(rows => rows.filter((_, j) => i !== j))}><Trash2 size={15}/></button></div>; })}<div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}><button className="text-button" disabled={blocked || axes.length >= 6} onClick={() => setAxes(rows => [...rows, { node_id: initialNode?.id ?? '', field: 'context_tokens', text: '[1200, 2400]' }])}><Plus size={14}/>Aggiungi parametro</button>{graph.nodes.some(n => n.type === 'index_ref') && <button type="button" className="text-button" disabled={blocked || axes.length >= 6 || axes.some(a => a.field === 'chunking.contextual_mode')} onClick={() => { const indexNode = graph.nodes.find(n => n.type === 'index_ref'); if (indexNode) setAxes(rows => [...rows, { node_id: indexNode.id, field: 'chunking.contextual_mode', text: '["none","structural","llm"]' }]); }}><Plus size={14}/>Confronta contextual_mode</button>}</div>{parsed.error && <p role="status">{parsed.error}</p>}
+    {mode === 'single_graph' ? <>
+      <h3>{tr('Parametri da provare', 'Parameters to sweep')}</h3><p className="experiment-hint">{tr('Ogni riga contiene i valori da combinare. Sono valutate anche le impostazioni attuali come baseline.', 'Each row defines values to combine. Current settings are always evaluated as baseline.')}</p>
+      {!!passthroughNodes.length && <div className="picker-chip-row" aria-label={tr('Toggle strutturali ON/OFF', 'Structural ON/OFF toggles')}>
+        {passthroughNodes.map(node => {
+          const active = !!offToggles[node.id];
+          return <button type="button" key={node.id} disabled={blocked} className={`picker-chip ${active ? 'active' : ''}`} aria-pressed={active} onClick={() => setOffToggles(prev => ({ ...prev, [node.id]: !prev[node.id] }))}>{tr(`Prova ${node.id} OFF`, `Test ${node.id} OFF`)}</button>;
+        })}
+      </div>}
+      {axes.map((axis, i) => { const node = graph.nodes.find(n => n.id === axis.node_id); const definition = definitions.find(d => d.type === node?.type); const fields = [...Object.keys(definition?.defaults ?? {}), ...(node?.type === 'index_ref' ? ['chunking.strategy', 'chunking.max_tokens', 'chunking.overlap', 'chunking.parent_tokens', 'chunking.window_sentences', 'chunking.contextual_mode', 'chunking.contextual_template', 'chunking.contextual_prompt', 'chunking.contextual_max_calls'] : [])]; const selectedContextModes = (() => { try { const arr = JSON.parse(axis.text); return Array.isArray(arr) ? arr.map(String) : []; } catch { return []; } })(); return <div className="experiment-axis" key={i}><label>Nodo<select aria-label={`Nodo parametro ${i + 1}`} value={axis.node_id} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, node_id: e.target.value } : r))}>{graph.nodes.map(n => <option value={n.id} key={n.id}>{definitions.find(d => d.type === n.type)?.label ?? n.type} · {n.id}</option>)}</select></label><label>Parametro<input aria-label={`Parametro ${i + 1}`} list={`axis-fields-${i}`} value={axis.field} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, field: e.target.value } : r))}/><datalist id={`axis-fields-${i}`}>{fields.map(field => <option key={field} value={field}/>)}</datalist></label><label>Valori da provare · elenco JSON<input aria-label={`Valori parametro ${i + 1}`} value={axis.text} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, text: e.target.value } : r))}/>{axis.field === 'chunking.contextual_mode' && <span className="picker-chip-row" style={{ marginTop: '6px' }}>{(['none', 'structural', 'llm'] as const).map(modeOpt => { const active = selectedContextModes.includes(modeOpt); return <button type="button" key={modeOpt} disabled={blocked} className={`picker-chip ${active ? 'active' : ''}`} aria-pressed={active} onClick={() => { const next = active ? selectedContextModes.filter(m => m !== modeOpt) : [...selectedContextModes, modeOpt]; if (next.length) setAxes(rows => rows.map((r, j) => j === i ? { ...r, text: JSON.stringify(next) } : r)); }}>{modeOpt}</button>; })}</span>}</label><button className="studio-icon-button" aria-label={`Rimuovi parametro ${i + 1}`} disabled={blocked || axes.length === 1} onClick={() => setAxes(rows => rows.filter((_, j) => i !== j))}><Trash2 size={15}/></button></div>; })}<div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}><button className="text-button" disabled={blocked || axes.length >= 6} onClick={() => setAxes(rows => [...rows, { node_id: initialNode?.id ?? '', field: 'context_tokens', text: '[1200, 2400]' }])}><Plus size={14}/>Aggiungi parametro</button>{graph.nodes.some(n => n.type === 'index_ref') && <button type="button" className="text-button" disabled={blocked || axes.length >= 6 || axes.some(a => a.field === 'chunking.contextual_mode')} onClick={() => { const indexNode = graph.nodes.find(n => n.type === 'index_ref'); if (indexNode) setAxes(rows => [...rows, { node_id: indexNode.id, field: 'chunking.contextual_mode', text: '["none","structural","llm"]' }]); }}><Plus size={14}/>Confronta contextual_mode</button>}</div>
+    </> : <>
+      <h3>{tr('Grafi da confrontare (2–5)', 'Graphs to compare (2–5)')}</h3>
+      <p className="experiment-hint">{tr('Seleziona da 2 a 5 grafi salvati (o il canvas attuale). Il primo fa da baseline.', 'Select 2 to 5 saved graphs (or the current canvas). The first one is the baseline.')}</p>
+      <div className="picker-chip-row">
+        <button type="button" disabled={blocked} className={`picker-chip ${selectedGraphIds.includes('__current__') ? 'active' : ''}`} onClick={() => toggleSavedGraph('__current__')}>{tr('Canvas attuale', 'Current canvas')}</button>
+        {savedGraphs.map(g => <button type="button" key={g.id} disabled={blocked} className={`picker-chip ${selectedGraphIds.includes(g.id) ? 'active' : ''}`} onClick={() => action('graphs', () => toggleSavedGraph(g.id))}>{g.name}</button>)}
+      </div>
+    </>}{parsed.error && <p role="status">{parsed.error}</p>}
     <details className="experiment-limits"><summary>Limiti e validazione</summary><div className="experiment-columns">{([['Massimo chiamate per singola run', perQueryCalls, setPerQueryCalls, 1, 30], ['Massimo varianti', maxVariants, setMaxVariants, 1, 128], ['Massimo run', maxRuns, setMaxRuns, 1, 2000], ['Massimo chiamate API esperimento', maxCalls, setMaxCalls, 0, 2000], ['Budget token stimati esperimento', maxTokens, setMaxTokens, 1000, 10000000]] as const).map(([label, value, setter, min, max]) => <label key={label}>{label}<input aria-label={label} type="number" value={value} min={min} max={max} disabled={blocked} onChange={e => setter(Number(e.target.value))}/></label>)}</div><label className="studio-checkbox"><input type="checkbox" checked={validateTest} disabled={blocked} onChange={e => setValidateTest(e.target.checked)}/>Verifica vincitore e baseline sulle domande test separate</label><small>Le domande test non scelgono i parametri. I limiti coprono tutti i modelli, agenti, tool e giudizi dell’esperimento. I token sono stime conservative, non un tetto esatto in euro.</small></details>
-    <div className="experiment-actions"><button className="secondary-button" disabled={blocked || !datasetId || !!parsed.error} onClick={() => action('plan', async () => { setPlan(await api('/api/experiments/plan', body)); setPlannedBody(serializedBody); })}>{busy === 'plan' ? <LoaderCircle className="spin" size={14}/> : <FlaskConical size={14}/>}{tr('Calcola combinazioni', 'Compute grid')}</button><button className="primary-button" disabled={blocked || !activePlan?.can_run} onClick={async () => { setLaunching(true); setReport(null); setError(''); try { const value = await api<{ id: string }>('/api/experiments', body); setExperimentId(value.id); } catch (e) { setError((e as Error).message); setLaunching(false); } }}>{running ? <LoaderCircle size={14} className="spin"/> : <FlaskConical size={14}/>}{tr('Avvia confronto', 'Run experiment')}</button>{running && <button className="secondary-button" onClick={() => action('cancel', async () => { await api(`/api/experiments/${experimentId}/cancel`, {}); })}><Square size={13}/>{tr('Interrompi esperimento', 'Stop experiment')}</button>}</div>{activePlan && <div className="experiment-plan"><strong>{activePlan.variant_count} configurazioni · {activePlan.dev_questions} domande dev · fino a {activePlan.max_runs} run</strong><p>Fino a {activePlan.max_api_calls_estimate} richieste stimate per le configurazioni già preparate. Budget scelto: {maxCalls} richieste.</p>{activePlan.judge && <p>{tr('Giudice effettivo', 'Effective judge')}: {activePlan.judge.provider_id ?? 'default'} · {activePlan.judge.model ?? '—'}</p>}{activePlan.warnings.map(w => <p key={w}>{w}</p>)}{activePlan.variants.filter(v => v.error).map(v => <p key={v.id}>{v.id}: {v.error}</p>)}</div>}{error && <p className="integration-error" role="alert">{error}</p>}
-    {!!history.length && <label>Esperimenti salvati<select aria-label="Esperimenti salvati" disabled={running} value={experimentId} onChange={e => { setReport(null); setExperimentId(e.target.value); }}><option value="">Scegli un esperimento</option>{history.map(h => <option key={h.id} value={h.id}>{h.name} · {states[h.status] ?? h.status} · {h.id.slice(0, 6)}</option>)}</select></label>}
-    {report && <section className="experiment-results"><div className="studio-result-heading"><div><span className={`tag ${report.status === 'completed' ? 'green' : 'orange'}`}>{states[report.status] ?? report.status}</span><h3>{report.name}</h3></div><button className="secondary-button" onClick={exportReport}><ArrowDownToLine size={14}/>Esporta risultati</button></div><p>{report.variants.reduce((sum, v) => sum + v.rows.length, 0)} prove dev eseguite · {report.budget?.requests_reserved ?? '—'} richieste riservate · {report.budget?.estimated_tokens_reserved?.toLocaleString('it-IT') ?? '—'} token stimati{report.judge ? ` · ${tr('Giudice', 'Judge')}: ${report.judge.provider_id ?? 'default'} (${report.judge.model ?? '—'})` : ''}</p>{report.error && <p role="alert">{report.error}</p>}{report.best && <div className="experiment-recommendation"><Check size={19}/><div><strong>{report.best.variant_id === 'baseline' ? 'Le impostazioni attuali restano la scelta migliore tra quelle provate.' : 'Configurazione proposta: '+report.best.variant_id}</strong><p>Punteggio dev {score(report.best.score)} · baseline {score(report.best.baseline_score)} · differenza {score(report.best.improvement)}</p><small>{report.best.reason} Il risultato vale per questo dataset e per le combinazioni provate.</small></div><button className="primary-button" disabled={blocked} onClick={() => action('apply', async () => onApply(await api<Graph>(`/api/experiments/${report.id}/recommendation`, graph)))}>Applica al Flowgraph</button></div>}<div className="experiment-table-wrap"><table><thead><tr><th>Posizione</th><th>Configurazione</th><th>Punteggio dev</th><th>Domande valutate</th><th>Tempo medio</th><th>Costo riportato</th></tr></thead><tbody>{[...report.variants].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999)).map(v => <tr key={v.id}><td>{v.rank ?? '—'}</td><td><strong>{v.id === 'baseline' ? 'Impostazioni attuali' : v.id}</strong><small>{v.changes.map(c => `${c.node_id}.${c.field} = ${JSON.stringify(c.value)}`).join(' · ')}</small>{v.error && <small className="integration-error">{v.error}</small>}</td><td>{score(v.summary?.score)}</td><td>{v.summary?.scored_questions ?? 0} / {v.summary?.expected_questions ?? report.plan.dev_questions}</td><td>{v.summary?.mean_ms != null ? `${v.summary.mean_ms.toFixed(0)} ms` : '—'}</td><td>{v.summary?.cost_usd != null ? `$${v.summary.cost_usd.toFixed(6)}` : 'Non disponibile'}</td></tr>)}</tbody></table></div>{!!report.holdout?.length && <div className="experiment-holdout"><h3>Verifica sul test separato</h3>{report.holdout.map(h => <p key={h.variant_id}>{h.variant_id}: {score(h.summary.score)} · {h.summary.scored_questions} / {h.summary.expected_questions} domande valutate</p>)}<small>Questi risultati non sono stati usati per scegliere il vincitore.</small></div>}<details><summary>Apri le singole prove e gli errori</summary>{report.variants.map(v => <div key={v.id}><strong>{v.id}</strong>{v.rows.map(r => <div className="experiment-trial" key={r.run_id}><span>{r.question_id} · {score(r.score)} · {r.error ?? r.status}</span><button className="text-button" disabled={running} onClick={() => onInspect(r.run_id)}>Apri run</button></div>)}</div>)}</details></section>}
+    <div className="experiment-actions"><button className="secondary-button" disabled={blocked || !datasetId || !!parsed.error} onClick={() => action('plan', async () => { setPlan(await api('/api/experiments/plan', body)); setPlannedBody(serializedBody); })}>{busy === 'plan' ? <LoaderCircle className="spin" size={14}/> : <FlaskConical size={14}/>}{tr('Calcola combinazioni', 'Compute grid')}</button><button className="primary-button" disabled={blocked || !activePlan?.can_run} onClick={async () => { setLaunching(true); setReport(null); setPendingApply(null); setError(''); try { const value = await api<{ id: string }>('/api/experiments', body); setExperimentId(value.id); } catch (e) { setError((e as Error).message); setLaunching(false); } }}>{running ? <LoaderCircle size={14} className="spin"/> : <FlaskConical size={14}/>}{tr('Avvia confronto', 'Run experiment')}</button>{running && <button className="secondary-button" onClick={() => action('cancel', async () => { await api(`/api/experiments/${experimentId}/cancel`, {}); })}><Square size={13}/>{tr('Interrompi esperimento', 'Stop experiment')}</button>}</div>{activePlan && <div className="experiment-plan"><strong>{activePlan.variant_count} configurazioni · {activePlan.dev_questions} domande dev · fino a {activePlan.max_runs} run</strong><p>Fino a {activePlan.max_api_calls_estimate} richieste stimate per le configurazioni già preparate. Budget scelto: {maxCalls} richieste.</p>{activePlan.judge && <p>{tr('Giudice effettivo', 'Effective judge')}: {activePlan.judge.provider_id ?? 'default'} · {activePlan.judge.model ?? '—'}</p>}{activePlan.warnings.map(w => <p key={w}>{w}</p>)} {activePlan.variants.filter(v => v.error).map(v => <p key={v.id}>{v.id}: {v.error}</p>)}</div>}{error && <p className="integration-error" role="alert">{error}</p>}
+    {!!history.length && <label>Esperimenti salvati<select aria-label="Esperimenti salvati" disabled={running} value={experimentId} onChange={e => { setReport(null); setPendingApply(null); setExperimentId(e.target.value); }}><option value="">Scegli un esperimento</option>{history.map(h => <option key={h.id} value={h.id}>{h.name} · {states[h.status] ?? h.status} · {h.id.slice(0, 6)}</option>)}</select></label>}
+    {report && <section className="experiment-results"><div className="studio-result-heading"><div><span className={`tag ${report.status === 'completed' ? 'green' : 'orange'}`}>{states[report.status] ?? report.status}</span><h3>{report.name}</h3></div><button className="secondary-button" onClick={exportReport}><ArrowDownToLine size={14}/>Esporta risultati</button></div><p>{report.variants.reduce((sum, v) => sum + v.rows.length, 0)} prove dev eseguite · {report.budget?.requests_reserved ?? '—'} richieste riservate · {report.budget?.estimated_tokens_reserved?.toLocaleString('it-IT') ?? '—'} token stimati{report.judge ? ` · ${tr('Giudice', 'Judge')}: ${report.judge.provider_id ?? 'default'} (${report.judge.model ?? '—'})` : ''}</p>{report.error && <p role="alert">{report.error}</p>}{pendingApply && <div className="experiment-plan" role="alert"><p>{tr(`Il grafo nel canvas è cambiato dopo l'esperimento: applicare comunque «${pendingApply.label}»?`, `The canvas graph changed after this experiment: overwrite draft with «${pendingApply.label}»?`)}</p><div className="experiment-actions"><button type="button" className="primary-button" onClick={() => { onApply(pendingApply.graph); setPendingApply(null); }}>{tr('Conferma applicazione', 'Confirm apply')}</button><button type="button" className="secondary-button" onClick={() => setPendingApply(null)}>{tr('Annulla', 'Cancel')}</button></div></div>}{report.best && <div className="experiment-recommendation"><Check size={19}/><div><strong>{report.best.variant_id === 'baseline' ? 'Le impostazioni attuali restano la scelta migliore tra quelle provate.' : 'Configurazione proposta: '+report.best.variant_id}</strong><p>Punteggio dev {score(report.best.score)} · baseline {score(report.best.baseline_score)} · differenza {score(report.best.improvement)}</p><small>{report.best.reason} Il risultato vale per questo dataset e per le combinazioni provate.</small></div><button className="primary-button" disabled={blocked} onClick={() => action('apply', () => requestApply())}>Applica al Flowgraph</button></div>}<div className="experiment-table-wrap"><table><thead><tr><th>Posizione</th><th>Configurazione</th><th>Punteggio dev</th><th>Domande valutate</th><th>Tempo medio</th><th>Costo riportato</th><th>{tr('Azione', 'Action')}</th></tr></thead><tbody>{[...report.variants].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999)).map(v => <tr key={v.id}><td>{v.rank ?? '—'}</td><td><strong>{v.id === 'baseline' ? v.label : `${v.id} · ${v.label}`}</strong><small>{v.changes.map(c => `${c.node_id}.${c.field} = ${JSON.stringify(c.value)}`).join(' · ')}</small>{v.error && <small className="integration-error">{v.error}</small>}</td><td>{score(v.summary?.score)}</td><td>{v.summary?.scored_questions ?? 0} / {v.summary?.expected_questions ?? report.plan.dev_questions}</td><td>{v.summary?.mean_ms != null ? `${v.summary.mean_ms.toFixed(0)} ms` : '—'}</td><td>{v.summary?.cost_usd != null ? `$${v.summary.cost_usd.toFixed(6)}` : 'Non disponibile'}</td><td><button type="button" className="secondary-button" disabled={blocked || !!v.error || !v.summary?.scored_questions} onClick={() => action(`apply-${v.id}`, () => requestApply(v.id))}>{tr('Applica questa variante', 'Apply variant')}</button></td></tr>)}</tbody></table></div>{!!report.holdout?.length && <div className="experiment-holdout"><h3>Verifica sul test separato</h3>{report.holdout.map(h => <p key={h.variant_id}>{h.variant_id}: {score(h.summary.score)} · {h.summary.scored_questions} / {h.summary.expected_questions} domande valutate</p>)}<small>Questi risultati non sono stati usati per scegliere il vincitore.</small></div>}<details><summary>Apri le singole prove e gli errori</summary>{report.variants.map(v => <div key={v.id}><strong>{v.id}</strong>{v.rows.map(r => <div className="experiment-trial" key={r.run_id}><span>{r.question_id} · {score(r.score)} · {r.error ?? r.status}</span><button className="text-button" disabled={running} onClick={() => onInspect(r.run_id)}>Apri run</button></div>)}</div>)}</details></section>}
   </section>;
 }
