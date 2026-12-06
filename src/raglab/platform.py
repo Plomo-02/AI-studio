@@ -78,7 +78,7 @@ def create_app(
     app.state.local_execution_override = local_execution_override
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform_config.allowed_hosts))
     workspaces, apps_lock, attempts = {}, threading.RLock(), {}
-    catalog, catalog_lock = {"at": 0, "models": []}, threading.Lock()
+    catalog, catalog_lock = {"at": None, "models": []}, threading.Lock()
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
@@ -267,7 +267,7 @@ def create_app(
     @app.get("/api/models/catalog")
     def models_catalog():
         with catalog_lock:
-            if catalog["at"] < time.monotonic() - 300:
+            if catalog["at"] is None or (time.monotonic() - catalog["at"]) >= 300:
                 try:
                     models = []
                     with pooled_client(timeout=30, follow_redirects=False) as client:

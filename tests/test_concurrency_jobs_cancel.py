@@ -879,3 +879,34 @@ def test_parse_document_and_prepare_semantics_check_cancellation_between_steps(l
             check_cancelled=cancel_on_second_batch,
         )
     assert batches_seen == 2
+
+
+def test_models_catalog_fetches_when_monotonic_uptime_below_300s(tmp_path, monkeypatch):
+    import httpx
+
+    from raglab.platform import create_app as create_platform_app
+
+    orig_monotonic = time.monotonic
+    t0 = orig_monotonic()
+    monkeypatch.setattr("time.monotonic", lambda: 10.0 + (orig_monotonic() - t0))
+
+    def handler(request):
+        if request.url.path == "/api/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "openai/gpt-4o-mini", "name": "GPT-4o Mini"}]})
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(
+        "raglab.platform.pooled_client",
+        lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    platform = create_platform_app(tmp_path / "platform_low_uptime")
+    client = TestClient(platform)
+    assert (
+        client.post(
+            "/api/auth/register", json={"username": "dave", "password": "secure-password-123"}
+        ).status_code
+        == 200
+    )
+    resp = client.get("/api/models/catalog")
+    assert resp.status_code == 200
+    assert len(resp.json()["models"]) == 1
