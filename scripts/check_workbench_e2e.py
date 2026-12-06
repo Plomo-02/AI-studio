@@ -390,7 +390,10 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
     # Inspect rerank node -> switch to llm_rerank & open Opzioni avanzate
     page.locator('[data-node-kind="rerank"]').click()
     page.get_by_label("Modalità reranking", exact=True).select_option("llm_rerank")
-    page.locator("aside.studio-inspector details.advanced-drawer summary").click()
+    page.locator(
+        "aside.studio-inspector details.advanced-drawer summary",
+        has_text="Opzioni avanzate",
+    ).click()
     page.get_by_label("Soglia minima score (0–1)", exact=True).fill("0.4")
     page.get_by_label("Istruzione / criterio personalizzato", exact=True).fill(
         "Prioritizza fonti tecniche verificabili"
@@ -731,6 +734,77 @@ def run_indexed_workbench_checks(browser, output: Path):
             page.get_by_role("button", name="Elimina connessione MCP E2E", exact=True).click()
             page.get_by_role("button", name="Conferma eliminazione", exact=True).click()
             expect(page.get_by_label("Connessione MCP", exact=True)).to_have_value("")
+
+            # 10b. Auto-Tune Guided UX + Cache Hit + Pareto + Apply Variant E2E
+            autotune_ds = context.request.post(
+                f"http://127.0.0.1:{port}/api/datasets",
+                data={
+                    "name": "Dataset Auto-Tune E2E",
+                    "index_id": index.id,
+                    "questions": [
+                        {
+                            "id": "at-1",
+                            "question": "HTTPException BackgroundTasks",
+                            "expected_answer": "Raise HTTPException with status_code.",
+                            "split": "dev",
+                            "sources": [
+                                {
+                                    "document_name": "errors.md",
+                                    "quote": "Raise HTTPException to return an HTTP error.",
+                                }
+                            ],
+                        },
+                        {
+                            "id": "at-2",
+                            "question": "BackgroundTasks",
+                            "expected_answer": "Use BackgroundTasks.",
+                            "split": "dev",
+                            "sources": [
+                                {
+                                    "document_name": "background.md",
+                                    "quote": "Use BackgroundTasks to schedule small background tasks.",
+                                }
+                            ],
+                        },
+                    ],
+                },
+            )
+            assert autotune_ds.status == 200, autotune_ds.text()
+            at_ds_id = autotune_ds.json()["id"]
+
+            page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
+            expect(page).to_have_url(f"http://127.0.0.1:{port}/#/flowgraph")
+            page.get_by_label("Template Flowgraph", exact=True).select_option("baseline")
+            expect(page.locator(".studio-node")).to_have_count(5, timeout=10000)
+
+            page.get_by_role("button", name="Apri Auto-Tune", exact=True).click()
+            exp_panel = page.locator("section.experiment-panel")
+            expect(exp_panel).to_be_visible(timeout=10000)
+            expect(exp_panel.get_by_role("group", name="Preset Auto-Tune")).to_be_visible()
+            exp_panel.locator(".autotune-preset-card", has_text="Veloce").click()
+            exp_panel.get_by_label("Dataset di valutazione", exact=True).select_option(at_ds_id)
+            exp_panel.get_by_role("button", name="Calcola combinazioni", exact=True).click()
+            expect(exp_panel.get_by_role("button", name="Avvia confronto", exact=True)).to_be_enabled(
+                timeout=10000
+            )
+            exp_panel.get_by_role("button", name="Avvia confronto", exact=True).click()
+            done_badge = exp_panel.locator(".experiment-results .tag.green", has_text="Confronto completato")
+            expect(done_badge).to_be_visible(timeout=20000)
+            pareto_badge = exp_panel.locator(".experiment-table-wrap .tag.green", has_text="Pareto").first
+            expect(pareto_badge).to_be_visible()
+
+            # Second Auto-Tune run reuses persistent trial cache
+            exp_panel.get_by_role("button", name="Calcola combinazioni", exact=True).click()
+            expect(exp_panel.get_by_role("button", name="Avvia confronto", exact=True)).to_be_enabled(
+                timeout=10000
+            )
+            exp_panel.get_by_role("button", name="Avvia confronto", exact=True).click()
+            expect(done_badge).to_be_visible(timeout=20000)
+            results_text = exp_panel.locator(".experiment-results").inner_text()
+            assert "0 cache hit" not in results_text and "cache hit" in results_text, results_text
+
+            exp_panel.get_by_role("button", name="Applica questa variante", exact=True).first.click()
+            expect(page.locator(".studio-node")).to_have_count(5, timeout=10000)
 
             # 11. Extensible AI providers, Skills/Python, Office/HTML, inline Agent & Technical Export v2
             run_extensible_features_e2e(page, context, port, root, output)

@@ -78,6 +78,99 @@ export type ConstraintsInput = {
   maxErrorRate?: number;
 };
 
+export type AutoTunePreset = 'fast' | 'balanced' | 'thorough';
+
+export type SuggestedAxis = {
+  node_id: string;
+  field: string;
+  label: string;
+  values: unknown[];
+  options: unknown[];
+};
+
+export type SuggestedToggle = {
+  node_id: string;
+  node_type: string;
+  values: boolean[];
+};
+
+export type AutoTuneSuggestion = {
+  preset: AutoTunePreset;
+  is_pure_bm25: boolean;
+  dense_ready: boolean;
+  compatible_indexes: { id: string; label: string; chunks: number; strategy: string; max_tokens: number }[];
+  axes: SuggestedAxis[];
+  structural_toggles: SuggestedToggle[];
+  limits: {
+    max_variants: number;
+    stage2_top_k: number;
+    exhaustive: boolean;
+    validate_test: boolean;
+  };
+  estimated_variants: number;
+};
+
+export function toggleAxisChipValue(
+  axes: ExperimentAxisInput[],
+  nodeId: string,
+  field: string,
+  value: unknown,
+): ExperimentAxisInput[] {
+  return axes.map(axis => {
+    if (axis.node_id !== nodeId || axis.field !== field) return axis;
+    const exists = axis.values.some(item => JSON.stringify(item) === JSON.stringify(value));
+    if (exists) {
+      if (axis.values.length <= 1) return axis;
+      return {
+        ...axis,
+        values: axis.values.filter(item => JSON.stringify(item) !== JSON.stringify(value)),
+      };
+    }
+    if (axis.values.length >= 8) return axis;
+    return { ...axis, values: [...axis.values, value] };
+  });
+}
+
+export function suggestionToAxes(suggestion: AutoTuneSuggestion): ExperimentAxisInput[] {
+  return suggestion.axes.map(axis => ({
+    node_id: axis.node_id,
+    field: axis.field,
+    values: [...axis.values],
+  }));
+}
+
+export function estimateVariantCount(
+  axes: ExperimentAxisInput[],
+  structuralToggles: StructuralToggleInput[],
+): number {
+  if (!axes.length && !structuralToggles.length) return 1;
+  const toggleCombos: boolean[][] = structuralToggles.length
+    ? structuralToggles.reduce<boolean[][]>(
+        (acc, toggle) => {
+          const vals = Array.from(new Set(toggle.values));
+          const next: boolean[][] = [];
+          for (const prefix of acc) {
+            for (const val of vals) next.push([...prefix, val]);
+          }
+          return next;
+        },
+        [[]],
+      )
+    : [[]];
+  let total = 0;
+  for (const combo of toggleCombos) {
+    const offNodes = new Set<string>();
+    structuralToggles.forEach((toggle, idx) => {
+      if (!combo[idx]) offNodes.add(toggle.node_id);
+    });
+    const activeAxes = axes.filter(a => !offNodes.has(a.node_id));
+    total += activeAxes.length
+      ? activeAxes.reduce((prod, axis) => prod * Math.max(1, axis.values.length), 1)
+      : 1;
+  }
+  return total + 1;
+}
+
 export type ExperimentRequestInput = {
   name: string;
   mode?: ExperimentMode;

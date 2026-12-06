@@ -14,13 +14,19 @@ import {
 } from './providerCapabilities';
 import {
   type ApplyVariantResponse,
+  type AutoTunePreset,
+  type AutoTuneSuggestion,
+  type ExperimentAxisInput,
   type ExperimentMode,
   type SavedGraphCandidateInput,
   buildExperimentRequest,
   chatCapableProviders,
   chatModelsForProvider,
+  estimateVariantCount,
   isJudgedObjective,
   passthroughNodesForGraph,
+  suggestionToAxes,
+  toggleAxisChipValue,
 } from './experimentHelpers';
 
 type Dataset = { id: string; name: string; questions_count: number; dev_count: number; test_count: number; annotated_count: number; reference_count: number };
@@ -36,12 +42,18 @@ type Report = { id: string; name: string; status: string; error?: string; plan: 
 const states: Record<string, string> = { running: 'Esperimento in corso', completed: 'Confronto completato', cancelled: 'Interrotto', budget_exhausted: 'Limite di chiamate o token raggiunto', interrupted: 'Server riavviato', failed: 'Esperimento non completato', unavailable: 'Monitoraggio non disponibile' };
 const score = (value: number | null | undefined) => value == null ? '—' : value.toLocaleString('it-IT', { maximumFractionDigits: 4 });
 
-export function ExperimentPanel({ graph, indexId, documentNames, definitions, disabled, configured, onBusy, onApply, onInspect }: { graph: Graph; indexId: string; documentNames: string[]; definitions: NodeDefinition[]; disabled: boolean; configured: boolean; onBusy: (value: boolean) => void; onApply: (graph: Graph) => void; onInspect: (id: string) => void }) {
+export function ExperimentPanel({ graph, indexId, documentNames, definitions, disabled, configured, onBusy, onApply, onInspect, onOpenGoldenDatasets }: { graph: Graph; indexId: string; documentNames: string[]; definitions: NodeDefinition[]; disabled: boolean; configured: boolean; onBusy: (value: boolean) => void; onApply: (graph: Graph) => void; onInspect: (id: string) => void; onOpenGoldenDatasets?: () => void }) {
   const { tr } = useUIPreferences();
   const [datasets, setDatasets] = useState<Dataset[]>([]), [datasetId, setDatasetId] = useState(() => userStorage.getItem(datasetKey(indexId)) ?? '');
   const [history, setHistory] = useState<{ id: string; name: string; status: string }[]>([]);
   const [experimentId, setExperimentId] = useState(() => userStorage.getItem(`ragstudio.experiment.${indexId}`) ?? '');
   const [report, setReport] = useState<Report | null>(null), [launching, setLaunching] = useState(false);
+  const [viewMode, setViewMode] = useState<'guided' | 'advanced'>('guided');
+  const [preset, setPreset] = useState<AutoTunePreset>('balanced');
+  const [suggestion, setSuggestion] = useState<AutoTuneSuggestion | null>(null);
+  const [guidedAxes, setGuidedAxes] = useState<ExperimentAxisInput[]>([]);
+  const [suggestLoading, setSuggestLoading] = useState(false);
+  const [customChipInputs, setCustomChipInputs] = useState<Record<string, string>>({});
   const [mode, setMode] = useState<ExperimentMode>('single_graph');
   const [name, setName] = useState('Confronto parametri'), [objective, setObjective] = useState('evidence_recall_at_5');
   const initialNode = graph.nodes.find(n => n.type === 'retrieve') ?? graph.nodes.find(n => ['agent', 'react_agent', 'self_rag', 'agent_loop'].includes(n.type)) ?? graph.nodes[0];
@@ -84,6 +96,34 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
     const poll = async () => { try { const next = await api<Report>(`/api/experiments/${experimentId}`); if (cancelled) return; setReport(next); setLaunching(false); if (next.status === 'running') timer = setTimeout(poll, 650); else refresh().catch(e => setError(e.message)); } catch (e) { if (!cancelled) { setError((e as Error).message); setLaunching(false); setReport(previous => previous ? { ...previous, status: 'unavailable' } : null); } } };
     poll(); return () => { cancelled = true; clearTimeout(timer); };
   }, [experimentId]);
+  const graphTopologyKey = useMemo(() => JSON.stringify({ nodes: graph.nodes, edges: graph.edges }), [graph.nodes, graph.edges]);
+  useEffect(() => {
+    if (viewMode !== 'guided' || mode !== 'single_graph' || !indexId || !graph.nodes.length) return;
+    let cancelled = false;
+    setSuggestLoading(true);
+    api<AutoTuneSuggestion>('/api/experiments/suggest', { graph, index_id: indexId, preset })
+      .then(res => {
+        if (cancelled) return;
+        setSuggestion(res);
+        setGuidedAxes(suggestionToAxes(res));
+        const nextOff: Record<string, boolean> = {};
+        for (const toggle of res.structural_toggles) {
+          if (toggle.values.includes(false)) nextOff[toggle.node_id] = true;
+        }
+        setOffToggles(nextOff);
+        setMaxVariants(res.limits.max_variants);
+        setStage2TopK(res.limits.stage2_top_k);
+        setExhaustive(res.limits.exhaustive);
+        setValidateTest(res.limits.validate_test);
+      })
+      .catch(() => {
+        if (!cancelled) setSuggestion(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSuggestLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [indexId, graphTopologyKey, preset, viewMode, mode]);
   const passthroughNodes = useMemo(() => passthroughNodesForGraph(graph), [graph]);
   const structuralToggles = useMemo(
     () => passthroughNodes.filter(n => offToggles[n.id]).map(n => ({ node_id: n.id, values: [true, false] })),
@@ -107,6 +147,12 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
       if (candidateGraphs.length < 2) return { values: [], error: tr('Seleziona almeno 2 grafi da confrontare.', 'Select at least 2 graphs to compare.') };
       return { values: [], error: '' };
     }
+    if (viewMode === 'guided') {
+      if (!guidedAxes.length && !structuralToggles.length) {
+        return { values: [], error: tr('Attiva almeno un parametro o toggle da confrontare.', 'Enable at least one parameter or toggle to evaluate.') };
+      }
+      return { values: guidedAxes, error: '' };
+    }
     try {
       return {
         values: axes.map(axis => {
@@ -119,7 +165,7 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
     } catch (e) {
       return { values: [], error: (e as Error).message };
     }
-  }, [axes, mode, candidateGraphs, tr]);
+  }, [axes, guidedAxes, structuralToggles, viewMode, mode, candidateGraphs, tr]);
   const isJudged = isJudgedObjective(objective);
   const chatProviders = useMemo(() => chatCapableProviders(providers), [providers]);
   const judgeModels = useMemo(
@@ -183,15 +229,75 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
     onApply(response.graph);
   }
   function exportReport() { if (!report) return; const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = `esperimento-${report.id}.json`; a.click(); URL.revokeObjectURL(url); }
-  return <section className="panel experiment-panel" aria-label={tr('Ottimizzazione parametri', 'Parameter tuning')}><header className="experiment-heading"><div><span className="eyebrow">{tr('ESPERIMENTI', 'EXPERIMENTS')}</span><h2>{tr('Trova le impostazioni migliori sul tuo dataset.', 'Find the best settings for your dataset.')}</h2><p>{tr('Confronta tutte le combinazioni, misura la qualità e applica la proposta al Flowgraph quando vuoi.', 'Compare parameter combinations, measure quality, and apply winning settings back to Flowgraph.')}</p></div><FlaskConical size={27}/></header>
-    <MetricsGuide/>
-    <div className="picker-chip-row" role="group" aria-label={tr('Modalità esperimento', 'Experiment mode')}>
-      <button type="button" className={`picker-chip ${mode === 'single_graph' ? 'active' : ''}`} disabled={blocked} onClick={() => setMode('single_graph')}>{tr('Ottimizza questo grafo', 'Optimize this graph')}</button>
-      <button type="button" className={`picker-chip ${mode === 'multi_graph' ? 'active' : ''}`} disabled={blocked} onClick={() => setMode('multi_graph')}>{tr('Confronta grafi salvati', 'Compare saved graphs')}</button>
+  const estimatedVariants = useMemo(
+    () => estimateVariantCount(parsed.values, structuralToggles),
+    [parsed.values, structuralToggles],
+  );
+  return <section className="panel experiment-panel" aria-label={tr('Ottimizzazione parametri', 'Parameter tuning')}><header className="experiment-heading"><div><span className="eyebrow">{tr('AUTO-TUNE & ESPERIMENTI', 'AUTO-TUNE & EXPERIMENTS')}</span><h2>{tr('Trova le impostazioni migliori sul tuo dataset.', 'Find the best settings for your dataset.')}</h2><p>{tr('Confronta combinazioni, rispetta i vincoli di latenza/costo e applica la proposta al Flowgraph quando vuoi.', 'Compare combinations, enforce latency/cost constraints, and apply winning settings back to Flowgraph.')}</p></div><FlaskConical size={27}/></header>
+    <div className="autotune-toolbar-row">
+      <div className="picker-chip-row" role="tablist" aria-label={tr('Vista Auto-Tune', 'Auto-Tune view')}>
+        <button type="button" role="tab" aria-selected={viewMode === 'guided'} className={`picker-chip ${viewMode === 'guided' ? 'active' : ''}`} disabled={blocked} onClick={() => setViewMode('guided')}>{tr('Guidata (Auto-Tune)', 'Guided (Auto-Tune)')}</button>
+        <button type="button" role="tab" aria-selected={viewMode === 'advanced'} className={`picker-chip ${viewMode === 'advanced' ? 'active' : ''}`} disabled={blocked} onClick={() => { if (guidedAxes.length && mode === 'single_graph') { setAxes(guidedAxes.map(a => ({ node_id: a.node_id, field: a.field, text: JSON.stringify(a.values) }))); } setViewMode('advanced'); }}>{tr('Avanzata (griglia JSON)', 'Advanced (JSON grid)')}</button>
+      </div>
+      <div className="picker-chip-row" role="group" aria-label={tr('Modalità esperimento', 'Experiment mode')}>
+        <button type="button" className={`picker-chip ${mode === 'single_graph' ? 'active' : ''}`} disabled={blocked} onClick={() => setMode('single_graph')}>{tr('Ottimizza questo grafo', 'Optimize this graph')}</button>
+        <button type="button" className={`picker-chip ${mode === 'multi_graph' ? 'active' : ''}`} disabled={blocked} onClick={() => setMode('multi_graph')}>{tr('Confronta grafi salvati', 'Compare saved graphs')}</button>
+      </div>
     </div>
+    {!datasets.length && <div className="autotune-empty-cta" role="region" aria-label={tr('Golden Dataset richiesto', 'Golden Dataset required')}><div><strong>{tr('Serve un Golden Dataset per avviare Auto-Tune', 'A Golden Dataset is required to run Auto-Tune')}</strong><p>{tr('Crea o importa un set di domande (o usa il dataset pilota) per misurare qualità, latenza e costi reali.', 'Create or import a question dataset (or load the pilot dataset) to evaluate quality, latency, and cost.')}</p></div><div className="experiment-actions" style={{ margin: 0 }}>{onOpenGoldenDatasets && <button type="button" className="primary-button" disabled={blocked} onClick={onOpenGoldenDatasets}>{tr('Crea o importa Golden Dataset', 'Create or import Golden Dataset')}</button>}<button type="button" className="secondary-button" disabled={blocked} onClick={() => action('dataset', async () => chooseDataset(await api('/api/datasets/pilot', { index_id: indexId })))}>{tr('Usa dataset pilota di esempio', 'Use sample pilot dataset')}</button></div></div>}
+    <MetricsGuide/>
     <div className="experiment-columns"><div><label>Dataset di valutazione<select aria-label="Dataset di valutazione" disabled={blocked} value={datasetId} onChange={e => { setDatasetId(e.target.value); selectDataset(indexId, e.target.value); }}><option value="">Scegli o crea un dataset</option>{datasets.map(d => <option key={d.id} value={d.id}>{d.name} · {d.questions_count} domande</option>)}</select></label>{datasets.find(d => d.id === datasetId) && <p className="experiment-hint">{datasets.find(d => d.id === datasetId)!.dev_count} domande dev · {datasets.find(d => d.id === datasetId)!.test_count} test · {datasets.find(d => d.id === datasetId)!.annotated_count} con evidenze · {datasets.find(d => d.id === datasetId)!.reference_count} con risposta attesa</p>}<button className="secondary-button" disabled={blocked} onClick={() => action('dataset', async () => chooseDataset(await api('/api/datasets/pilot', { index_id: indexId })))}>Usa dataset pilota di esempio</button><small>Disponibile per il corpus pilota di esempio. Per altri documenti crea o importa il tuo dataset.</small></div><div><label>Obiettivo da massimizzare<select aria-label="Obiettivo esperimento" value={objective} disabled={blocked} onChange={e => setObjective(e.target.value)}>{Object.entries(objectives).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><label>k fisso per la valutazione<input aria-label="k valutazione" type="number" min="1" max="20" disabled={blocked} value={evaluationK} onChange={e => setEvaluationK(Number(e.target.value))}/></label><small>Lo stesso k confronta tutte le varianti. Recall@5 resta sempre a 5. Le domande sono indipendenti: non viene usata o modificata la chat attiva.</small>{isJudged && <><p className="experiment-note">{tr('Vengono generate le risposte e chiamato un giudice per ogni prova.', 'Answers are generated and an LLM judge is called for every trial.')} {configured || chatProviders.some(p => p.kind !== 'openrouter') ? tr('I consumi rientrano nei limiti complessivi.', 'Usage counts toward overall experiment limits.') : tr('Configura prima un Provider AI.', 'Configure an AI Provider first.')}</p><label>{tr('Provider giudice (opzionale)', 'Judge provider (optional)')}<select aria-label={tr('Provider giudice', 'Judge provider')} disabled={blocked} value={judgeProviderId} onChange={e => setJudgeProviderId(e.target.value)}><option value="">{tr('Predefinito workspace (generation)', 'Default workspace (generation)')}</option>{chatProviders.map(p => <option key={p.id} value={p.id}>{p.name} · {PROVIDER_KIND_LABELS[p.kind]}</option>)}</select></label><label>{tr('Modello giudice (opzionale)', 'Judge model (optional)')}<input aria-label={tr('Modello giudice', 'Judge model')} list="experiment-judge-models" disabled={blocked} value={judgeModel} placeholder={tr('Predefinito del profilo/ruolo', 'Profile/role default')} onChange={e => setJudgeModel(e.target.value)}/><datalist id="experiment-judge-models">{judgeModels.map(model => <option key={model.id} value={model.id}/>)}</datalist></label></>}</div></div>
-    <DatasetEditor indexId={indexId} documentNames={documentNames} disabled={blocked} onSaved={id => chooseDataset({ id })}/>
-    {mode === 'single_graph' ? <>
+    {viewMode === 'advanced' && <DatasetEditor indexId={indexId} documentNames={documentNames} disabled={blocked} onSaved={id => chooseDataset({ id })}/>}
+    {mode === 'single_graph' ? (viewMode === 'guided' ? <>
+      <div className="autotune-presets" role="group" aria-label={tr('Preset Auto-Tune', 'Auto-Tune presets')}>
+        {([
+          ['fast', tr('Veloce', 'Fast'), tr('Max 12 varianti · parametri core', 'Max 12 variants · core parameters')],
+          ['balanced', tr('Bilanciato', 'Balanced'), tr('Max 36 varianti · potatura 2 fasi', 'Max 36 variants · 2-stage pruning')],
+          ['thorough', tr('Approfondito', 'Thorough'), tr('Max 96 varianti · ricerca estesa', 'Max 96 variants · wide grid')],
+        ] as const).map(([id, title, desc]) => (
+          <button type="button" key={id} disabled={blocked} aria-pressed={preset === id} className={`autotune-preset-card ${preset === id ? 'active' : ''}`} onClick={() => setPreset(id)}>
+            <strong>{title}</strong>
+            <span>{desc}</span>
+          </button>
+        ))}
+      </div>
+      {suggestLoading && <p className="experiment-hint">{tr('Analisi dei nodi del grafo e degli indici compatibili…', 'Inspecting graph nodes and compatible indexes…')}</p>}
+      {suggestion && <p className="experiment-hint">
+        {suggestion.is_pure_bm25
+          ? tr('Grafo BM25 puro: è possibile variare anche la dimensione chunk (chunking).', 'Pure BM25 graph: chunking size tuning is enabled.')
+          : tr('Grafo denso/ibrido/GraphRAG: seleziona indici compatibili pre-costruiti al posto del re-chunking.', 'Dense/hybrid/GraphRAG graph: select pre-built compatible indexes instead of live re-chunking.')}
+        {' · '}<strong>{estimatedVariants}</strong> / {maxVariants} {tr('varianti stimate', 'estimated variants')}
+      </p>}
+      {!!passthroughNodes.length && <div className="picker-chip-row" aria-label={tr('Toggle strutturali ON/OFF', 'Structural ON/OFF toggles')}>
+        {passthroughNodes.map(node => {
+          const active = !!offToggles[node.id];
+          return <button type="button" key={node.id} disabled={blocked} className={`picker-chip ${active ? 'active' : ''}`} aria-pressed={active} onClick={() => setOffToggles(prev => ({ ...prev, [node.id]: !prev[node.id] }))}>{tr(`Prova ${node.id} OFF`, `Test ${node.id} OFF`)}</button>;
+        })}
+      </div>}
+      <div className="autotune-guided-axes">
+        {guidedAxes.map(axis => {
+          const meta = suggestion?.axes.find(a => a.node_id === axis.node_id && a.field === axis.field);
+          const allOptions = Array.from(new Set([...(meta?.options ?? []), ...axis.values]));
+          const axisKey = `${axis.node_id}.${axis.field}`;
+          const indexLabels = new Map((suggestion?.compatible_indexes ?? []).map(i => [i.id, i.label]));
+          const allowsCustomNum = axis.field !== 'index_id' && axis.field !== 'mode' && typeof (axis.values[0] ?? meta?.options?.[0]) === 'number';
+          return <div className="autotune-axis-card" key={axisKey}>
+            <div className="autotune-axis-head"><strong>{meta?.label ?? axis.field}</strong><small>{axis.node_id}.{axis.field}</small></div>
+            <div className="picker-chip-row">
+              {allOptions.map(opt => {
+                const active = axis.values.some(v => JSON.stringify(v) === JSON.stringify(opt));
+                const text = axis.field === 'index_id' ? (indexLabels.get(String(opt)) ?? String(opt).slice(0, 8)) : String(opt);
+                return <button type="button" key={String(opt)} disabled={blocked} aria-pressed={active} className={`picker-chip ${active ? 'active' : ''}`} onClick={() => setGuidedAxes(prev => toggleAxisChipValue(prev, axis.node_id, axis.field, opt))}>{text}</button>;
+              })}
+            </div>
+            {allowsCustomNum && <div className="autotune-custom-val">
+              <input type="number" disabled={blocked} placeholder={tr('Altro valore…', 'Add value…')} value={customChipInputs[axisKey] ?? ''} onChange={e => setCustomChipInputs(prev => ({ ...prev, [axisKey]: e.target.value }))} />
+              <button type="button" className="secondary-button" disabled={blocked || !customChipInputs[axisKey]?.trim()} onClick={() => { const num = Number(customChipInputs[axisKey]); if (!Number.isFinite(num)) return; setGuidedAxes(prev => toggleAxisChipValue(prev, axis.node_id, axis.field, num)); setCustomChipInputs(prev => ({ ...prev, [axisKey]: '' })); }}>{tr('+ Aggiungi', '+ Add')}</button>
+            </div>}
+          </div>;
+        })}
+      </div>
+    </> : <>
       <h3>{tr('Parametri da provare', 'Parameters to sweep')}</h3><p className="experiment-hint">{tr('Ogni riga contiene i valori da combinare. Sono valutate anche le impostazioni attuali come baseline.', 'Each row defines values to combine. Current settings are always evaluated as baseline.')}</p>
       {!!passthroughNodes.length && <div className="picker-chip-row" aria-label={tr('Toggle strutturali ON/OFF', 'Structural ON/OFF toggles')}>
         {passthroughNodes.map(node => {
@@ -200,7 +306,7 @@ export function ExperimentPanel({ graph, indexId, documentNames, definitions, di
         })}
       </div>}
       {axes.map((axis, i) => { const node = graph.nodes.find(n => n.id === axis.node_id); const definition = definitions.find(d => d.type === node?.type); const fields = [...Object.keys(definition?.defaults ?? {}), ...(node?.type === 'index_ref' ? ['chunking.strategy', 'chunking.max_tokens', 'chunking.overlap', 'chunking.parent_tokens', 'chunking.window_sentences', 'chunking.contextual_mode', 'chunking.contextual_template', 'chunking.contextual_prompt', 'chunking.contextual_max_calls'] : [])]; const selectedContextModes = (() => { try { const arr = JSON.parse(axis.text); return Array.isArray(arr) ? arr.map(String) : []; } catch { return []; } })(); return <div className="experiment-axis" key={i}><label>Nodo<select aria-label={`Nodo parametro ${i + 1}`} value={axis.node_id} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, node_id: e.target.value } : r))}>{graph.nodes.map(n => <option value={n.id} key={n.id}>{definitions.find(d => d.type === n.type)?.label ?? n.type} · {n.id}</option>)}</select></label><label>Parametro<input aria-label={`Parametro ${i + 1}`} list={`axis-fields-${i}`} value={axis.field} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, field: e.target.value } : r))}/><datalist id={`axis-fields-${i}`}>{fields.map(field => <option key={field} value={field}/>)}</datalist></label><label>Valori da provare · elenco JSON<input aria-label={`Valori parametro ${i + 1}`} value={axis.text} disabled={blocked} onChange={e => setAxes(rows => rows.map((r, j) => j === i ? { ...r, text: e.target.value } : r))}/>{axis.field === 'chunking.contextual_mode' && <span className="picker-chip-row" style={{ marginTop: '6px' }}>{(['none', 'structural', 'llm'] as const).map(modeOpt => { const active = selectedContextModes.includes(modeOpt); return <button type="button" key={modeOpt} disabled={blocked} className={`picker-chip ${active ? 'active' : ''}`} aria-pressed={active} onClick={() => { const next = active ? selectedContextModes.filter(m => m !== modeOpt) : [...selectedContextModes, modeOpt]; if (next.length) setAxes(rows => rows.map((r, j) => j === i ? { ...r, text: JSON.stringify(next) } : r)); }}>{modeOpt}</button>; })}</span>}</label><button className="studio-icon-button" aria-label={`Rimuovi parametro ${i + 1}`} disabled={blocked || axes.length === 1} onClick={() => setAxes(rows => rows.filter((_, j) => i !== j))}><Trash2 size={15}/></button></div>; })}<div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}><button className="text-button" disabled={blocked || axes.length >= 6} onClick={() => setAxes(rows => [...rows, { node_id: initialNode?.id ?? '', field: 'context_tokens', text: '[1200, 2400]' }])}><Plus size={14}/>Aggiungi parametro</button>{graph.nodes.some(n => n.type === 'index_ref') && <button type="button" className="text-button" disabled={blocked || axes.length >= 6 || axes.some(a => a.field === 'chunking.contextual_mode')} onClick={() => { const indexNode = graph.nodes.find(n => n.type === 'index_ref'); if (indexNode) setAxes(rows => [...rows, { node_id: indexNode.id, field: 'chunking.contextual_mode', text: '["none","structural","llm"]' }]); }}><Plus size={14}/>Confronta contextual_mode</button>}</div>
-    </> : <>
+    </>) : <>
       <h3>{tr('Grafi da confrontare (2–5)', 'Graphs to compare (2–5)')}</h3>
       <p className="experiment-hint">{tr('Seleziona da 2 a 5 grafi salvati (o il canvas attuale). Il primo fa da baseline.', 'Select 2 to 5 saved graphs (or the current canvas). The first one is the baseline.')}</p>
       <div className="picker-chip-row">

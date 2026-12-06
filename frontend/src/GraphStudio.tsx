@@ -162,6 +162,7 @@ export function GraphStudio({
   onChunking,
   onPrepareDense,
   onKnowledge,
+  onGoldenDatasets,
   loadRevision = 0,
   onDocuments,
   indexUpdate,
@@ -187,6 +188,7 @@ export function GraphStudio({
   onChunking: (nodeId: string, index: StudioIndex) => void;
   onPrepareDense: () => void;
   onKnowledge: () => void;
+  onGoldenDatasets?: () => void;
 }) {
   const { tr } = useUIPreferences();
   const [definitions, setDefinitions] = useState<NodeDefinition[]>([]);
@@ -483,6 +485,8 @@ export function GraphStudio({
 
   const fitCanvasView = useCallback((targetNodes?: StudioFlowNode[]) => {
     window.setTimeout(() => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
       const list = targetNodes ?? [];
       const focus = list.find(n => ['retrieve', 'graph_retrieve'].includes(n.data.kind)) ?? list[0];
       if (window.innerWidth < 700 && focus) {
@@ -1773,6 +1777,22 @@ export function GraphStudio({
             </button>
           </div>
 
+          <button
+            type="button"
+            className="primary-button studio-autotune-btn"
+            data-testid="flowgraph-autotune-btn"
+            aria-label={tr('Apri Auto-Tune', 'Open Auto-Tune')}
+            title={tr('Trova automaticamente i parametri migliori sul tuo dataset', 'Automatically tune the best parameters for your dataset')}
+            disabled={disabled || !nodes.length}
+            onClick={() => {
+              setDockOpen(true);
+              setDockTab('experiments');
+            }}
+          >
+            <FlaskConical size={14} />
+            Auto-Tune
+          </button>
+
           <Suspense fallback={null}>
             <TechnicalExport
               graph={graph}
@@ -3012,6 +3032,7 @@ export function GraphStudio({
                       disabled={disabled}
                       configured={status.llm_configured}
                       onBusy={onBusy}
+                      onOpenGoldenDatasets={onGoldenDatasets}
                       onApply={next => {
                         load(next, definitions, { historyMode: 'push', fitView: true });
                         setMessage(

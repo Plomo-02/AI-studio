@@ -671,6 +671,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                     navigate('documents', { keepChunkingTarget: true });
                   }}
                   onKnowledge={() => navigate('knowledge')}
+                  onGoldenDatasets={() => navigate('golden')}
                   onPrepareDense={() => {
                     navigate('playground');
                     setSearchMode('dense');

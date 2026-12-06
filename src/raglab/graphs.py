@@ -408,7 +408,7 @@ def validate_provider_capabilities(
     active_ids: set[str] | None = None,
     generate: bool = True,
     llm_injected: bool = False,
-    check_credentials: bool = True,
+    check_credentials: bool = False,
 ) -> tuple[list[str], bool]:
     """Validate node AI provider capabilities and chat credentials against workspace profiles."""
     if store is None:

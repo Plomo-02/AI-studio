@@ -24,7 +24,7 @@ from raglab.graphs import Graph
 from raglab.judging import JUDGE_VERSION, judge_answer
 from raglab.metrics import retrieval_quality, run_metrics
 from raglab.models import ChunkConfig, Contract, Hit, RetrievalConfig, digest
-from raglab.pipeline import Ledger
+from raglab.pipeline import Ledger, dense_descriptor
 from raglab.pipeline_models import ModelName, ProviderId
 from raglab.progress import ExecutionCancelledError, checkpoint, current, emit
 from raglab.providers import (
@@ -76,6 +76,12 @@ class SavedGraphCandidate(Contract):
 class ApplyVariantRequest(Contract):
     graph: Graph
     variant_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class SuggestRequest(Contract):
+    graph: Graph
+    index_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    preset: Literal["fast", "balanced", "thorough"] = "balanced"
 
 
 class Constraints(Contract):
@@ -218,6 +224,231 @@ def _multi_graph_variants(body):
             candidate["error"] = str(error)
         result.append(candidate)
     return result
+
+
+def _count_grid_combinations(axes_list: list[dict], toggles_list: list[dict]) -> int:
+    t_vals = [list(dict.fromkeys(bool(v) for v in t["values"])) for t in toggles_list]
+    t_combos = list(itertools.product(*t_vals)) if toggles_list else [()]
+    total = 0
+    for combo in t_combos:
+        off_nodes = {t["node_id"] for t, on in zip(toggles_list, combo, strict=True) if not on}
+        active_axes = [a for a in axes_list if a["node_id"] not in off_nodes]
+        total += math.prod(len(a["values"]) for a in active_axes) if active_axes else 1
+    return total
+
+
+def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
+    """Inspect FlowGraph nodes + corpus indexes and suggest Auto-Tune preset configuration."""
+    graph = body.graph.normalized()
+    if graph.kind != "query":
+        raise ValueError("I suggerimenti Auto-Tune richiedono un grafo query")
+    active = set(graph.validate_graph())
+    active_nodes = [n for n in graph.nodes if n.id in active]
+    base = store.load_index(body.index_id)
+
+    has_non_bm25_stage = any(
+        n.type in {"mmr", "graph_retrieve", "graph_agent", "hyde"} for n in active_nodes
+    )
+    all_bm25_retrieves = all(
+        n.parameters.get("mode", "bm25") == "bm25" for n in active_nodes if n.type == "retrieve"
+    )
+    is_pure_bm25 = (not has_non_bm25_stage) and all_bm25_retrieves
+
+    try:
+        dense_descriptor(base, store, embedding_config)
+        dense_ready = True
+    except ValueError:
+        dense_ready = False
+
+    compatible_indexes: list[dict] = []
+    for meta in store.list_indexes():
+        if meta["collection_id"] != base.collection_id:
+            continue
+        snap = store.load_index(meta["id"])
+        if not is_pure_bm25 and snap.id != base.id:
+            try:
+                dense_descriptor(snap, store, embedding_config)
+            except ValueError:
+                continue
+        cfg = snap.chunk_config
+        compatible_indexes.append(
+            {
+                "id": snap.id,
+                "label": f"{cfg.strategy} · {cfg.max_tokens} tok ({snap.id[:6]})",
+                "chunks": len(snap.chunks),
+                "strategy": cfg.strategy,
+                "max_tokens": cfg.max_tokens,
+            }
+        )
+    if not any(item["id"] == base.id for item in compatible_indexes):
+        cfg = base.chunk_config
+        compatible_indexes.insert(
+            0,
+            {
+                "id": base.id,
+                "label": f"{cfg.strategy} · {cfg.max_tokens} tok ({base.id[:6]})",
+                "chunks": len(base.chunks),
+                "strategy": cfg.strategy,
+                "max_tokens": cfg.max_tokens,
+            },
+        )
+    compatible_indexes = compatible_indexes[:8]
+
+    preset_limits = {
+        "fast": {"max_variants": 12, "stage2_top_k": 5, "exhaustive": False, "validate_test": True},
+        "balanced": {"max_variants": 36, "stage2_top_k": 5, "exhaustive": False, "validate_test": True},
+        "thorough": {"max_variants": 96, "stage2_top_k": 8, "exhaustive": False, "validate_test": True},
+    }[body.preset]
+
+    axes_list: list[dict] = []
+    seen_axes: set[tuple[str, str]] = set()
+
+    def add_axis(node_id: str, field: str, label: str, values: list[Any], options: list[Any]):
+        if (node_id, field) in seen_axes or len(axes_list) >= 6:
+            return
+        dedup_vals = list(dict.fromkeys(values))[:8]
+        dedup_opts = list(dict.fromkeys([*dedup_vals, *options]))[:8]
+        if not dedup_vals:
+            return
+        seen_axes.add((node_id, field))
+        axes_list.append(
+            {
+                "node_id": node_id,
+                "field": field,
+                "label": label,
+                "values": dedup_vals,
+                "options": dedup_opts,
+            }
+        )
+
+    first_retrieve = next((n for n in active_nodes if n.type == "retrieve"), None)
+    if first_retrieve is not None:
+        current_k = int(first_retrieve.parameters.get("top_k") or 5)
+        k_vals = [3, 5, 8] if body.preset in {"fast", "balanced"} else [2, 4, 6, 10]
+        if current_k not in k_vals and len(k_vals) < 4:
+            k_vals = sorted({*k_vals, current_k})
+        add_axis(first_retrieve.id, "top_k", "Retrieval top-k", k_vals, [2, 3, 4, 5, 6, 8, 10, 12])
+        if body.preset in {"balanced", "thorough"} and dense_ready:
+            add_axis(
+                first_retrieve.id,
+                "mode",
+                "Modalità retrieval",
+                ["bm25", "hybrid"],
+                ["bm25", "dense", "hybrid"],
+            )
+        if body.preset == "thorough":
+            add_axis(first_retrieve.id, "candidate_k", "Candidate pool", [15, 25], [10, 15, 20, 25, 40])
+
+    first_rerank = next((n for n in active_nodes if n.type == "rerank"), None)
+    if first_rerank is not None:
+        add_axis(first_rerank.id, "top_k", "Rerank top-k", [3, 5], [2, 3, 5, 8, 10])
+
+    first_mmr = next((n for n in active_nodes if n.type == "mmr"), None)
+    if first_mmr is not None:
+        lam_vals = [0.5, 0.7] if body.preset == "fast" else [0.3, 0.6, 0.8]
+        add_axis(
+            first_mmr.id,
+            "lambda_mult",
+            "MMR diversificazione",
+            lam_vals,
+            [0.2, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9],
+        )
+
+    first_graph_ret = next((n for n in active_nodes if n.type == "graph_retrieve"), None)
+    if first_graph_ret is not None:
+        add_axis(first_graph_ret.id, "max_hops", "GraphRAG hop", [1, 2], [1, 2, 3])
+        if body.preset == "thorough":
+            add_axis(
+                first_graph_ret.id,
+                "graph_weight",
+                "Peso grafo",
+                [0.3, 0.5, 0.7],
+                [0.2, 0.3, 0.5, 0.7, 0.9],
+            )
+
+    first_agent = next(
+        (
+            n
+            for n in active_nodes
+            if n.type in {"agent", "react_agent", "self_rag", "reflection_agent", "agent_loop"}
+        ),
+        None,
+    )
+    if first_agent is not None:
+        add_axis(first_agent.id, "max_steps", "Passi max agente", [2, 4], [1, 2, 3, 4, 5, 6])
+
+    first_index = next((n for n in active_nodes if n.type == "index_ref"), None)
+    if first_index is not None:
+        if (
+            is_pure_bm25
+            and body.preset in {"balanced", "thorough"}
+            and base.chunk_config.strategy != "semantic"
+        ):
+            cur_tok = base.chunk_config.max_tokens
+            tok_vals = sorted({max(8, cur_tok // 2), cur_tok, min(2048, cur_tok * 2)})
+            add_axis(
+                first_index.id,
+                "chunking.max_tokens",
+                "Dimensione chunk (solo BM25)",
+                tok_vals,
+                sorted({*tok_vals, 128, 256, 384, 512, 768}),
+            )
+        elif not is_pure_bm25 and len(compatible_indexes) >= 2:
+            idx_ids = [item["id"] for item in compatible_indexes]
+            add_axis(
+                first_index.id,
+                "index_id",
+                "Versioni indice compatibili",
+                idx_ids[:3],
+                idx_ids,
+            )
+
+    first_context = next((n for n in active_nodes if n.type == "context"), None)
+    if first_context is not None and (body.preset != "fast" or not axes_list):
+        ctx_vals = [1200, 2400] if body.preset != "thorough" else [1200, 2400, 3600]
+        add_axis(
+            first_context.id,
+            "context_tokens",
+            "Budget token contesto",
+            ctx_vals,
+            [800, 1200, 1600, 2400, 3200, 3600],
+        )
+
+    toggles_list: list[dict] = []
+    if body.preset in {"balanced", "thorough"}:
+        max_toggles = 3 if body.preset == "balanced" else 5
+        for node in active_nodes:
+            if node.type in PASSTHROUGH_PORTS and len(toggles_list) < max_toggles:
+                toggles_list.append({"node_id": node.id, "node_type": node.type, "values": [True, False]})
+
+    max_variants = preset_limits["max_variants"]
+    while _count_grid_combinations(axes_list, toggles_list) + 1 > max_variants:
+        trimmed = False
+        for axis in reversed(axes_list):
+            if len(axis["values"]) > 2:
+                axis["values"] = axis["values"][: len(axis["values"]) - 1]
+                trimmed = True
+                break
+        if trimmed:
+            continue
+        if len(axes_list) > 1:
+            axes_list.pop()
+        elif toggles_list:
+            toggles_list.pop()
+        else:
+            break
+
+    estimated_variants = min(max_variants, _count_grid_combinations(axes_list, toggles_list) + 1)
+    return {
+        "preset": body.preset,
+        "is_pure_bm25": is_pure_bm25,
+        "dense_ready": dense_ready,
+        "compatible_indexes": compatible_indexes,
+        "axes": axes_list,
+        "structural_toggles": toggles_list,
+        "limits": preset_limits,
+        "estimated_variants": estimated_variants,
+    }
 
 
 def variants(body, base, store):
@@ -1395,6 +1626,13 @@ def install(
                 embedder=embedder,
                 reranker=reranker,
             )[0]
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.post("/api/experiments/suggest")
+    def suggest(body: SuggestRequest):
+        try:
+            return suggest_search(body, store, config())
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
 

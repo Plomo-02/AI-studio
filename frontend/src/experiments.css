@@ -1,4 +1,18 @@
 .experiment-panel { padding: 28px; margin: 22px 0; }
+.autotune-toolbar-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+.autotune-empty-cta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; padding: 16px 18px; border: 1px solid var(--studio-violet); border-radius: 12px; background: var(--studio-tint); color: var(--studio-ink); margin-bottom: 18px; }
+.autotune-empty-cta p { margin: 4px 0 0; }
+.autotune-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.autotune-preset-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px; border: 1px solid var(--studio-line); border-radius: 11px; background: var(--surface-subtle); color: var(--studio-ink); text-align: left; cursor: pointer; }
+.autotune-preset-card span { font-size: 11.5px; color: var(--studio-muted); }
+.autotune-preset-card.active { border-color: var(--studio-violet); background: var(--studio-tint); box-shadow: 0 0 0 2px color-mix(in srgb, var(--studio-violet) 18%, transparent); }
+.autotune-guided-axes { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 14px 0; }
+.autotune-axis-card { padding: 14px; border: 1px solid var(--studio-line); border-radius: 11px; background: var(--surface-subtle); }
+.autotune-axis-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.autotune-axis-head small { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--studio-muted); }
+.autotune-custom-val { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+.experiment-panel .autotune-custom-val input { flex: 1; padding: 6px 10px; }
+@media(max-width:720px) { .autotune-presets { grid-template-columns: 1fr; } }
 .experiment-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; margin-bottom: 24px; }
 .experiment-heading > svg { color: var(--studio-violet); }
 .experiment-panel h2 { font-size: 23px; margin: 8px 0; color: var(--studio-ink); }
