@@ -855,7 +855,7 @@ def create_app(
             data = store.load_web_metadata(run_id).get("benchmark")
             reference = Question.model_validate(data) if data else None
             try:
-                result = judge_answer(report, reference, judge_generator)
+                result = judge_answer(report, reference, judge_generator, store=store)
             except ConfigurationError as error:
                 raise HTTPException(503, str(error)) from None
             store.save_judgment(run_id, result)

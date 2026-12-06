@@ -1,0 +1,82 @@
+import {
+  filterModelsByCapability,
+  filterProfilesByCapability,
+  type AIProviderProfile,
+  type DiscoveredModel,
+} from './providerCapabilities';
+import type { Graph } from './graphTypes';
+
+export const JUDGED_OBJECTIVES = new Set([
+  'faithfulness',
+  'answer_relevance',
+  'answer_correctness',
+]);
+
+export function isJudgedObjective(objective: string): boolean {
+  return JUDGED_OBJECTIVES.has(objective);
+}
+
+/** Return only provider profiles supporting chat completions for LLM-as-a-Judge. */
+export function chatCapableProviders(profiles: readonly AIProviderProfile[]): AIProviderProfile[] {
+  return filterProfilesByCapability(profiles, 'chat');
+}
+
+/** Return discovered chat-capable models for the selected judge provider or workspace generation default. */
+export function chatModelsForProvider(
+  profiles: readonly AIProviderProfile[],
+  judgeProviderId?: string | null,
+  roleDefaultProviderId?: string | null,
+): DiscoveredModel[] {
+  const targetId = judgeProviderId || roleDefaultProviderId || 'openrouter';
+  const profile = profiles.find(p => p.id === targetId);
+  if (!profile) return [];
+  return filterModelsByCapability(profile.models_cache ?? [], 'chat');
+}
+
+export type ExperimentAxisInput = {
+  node_id: string;
+  field: string;
+  values: unknown[];
+};
+
+export type ExperimentRequestInput = {
+  name: string;
+  graph: Graph;
+  indexId: string;
+  datasetId: string;
+  axes: ExperimentAxisInput[];
+  objective: string;
+  evaluationK: number;
+  maxVariants: number;
+  maxRuns: number;
+  maxCalls: number;
+  maxTokens: number;
+  perQueryCalls: number;
+  validateTest: boolean;
+  judgeProviderId?: string | null;
+  judgeModel?: string | null;
+};
+
+/** Build the payload sent to POST /api/experiments/plan and POST /api/experiments. */
+export function buildExperimentRequest(input: ExperimentRequestInput) {
+  const judged = isJudgedObjective(input.objective);
+  const providerId = judged ? input.judgeProviderId?.trim() || null : null;
+  const model = judged ? input.judgeModel?.trim() || null : null;
+  return {
+    name: input.name,
+    graph: input.graph,
+    index_id: input.indexId,
+    dataset_id: input.datasetId,
+    axes: input.axes,
+    objective: input.objective,
+    evaluation_k: input.evaluationK,
+    max_variants: input.maxVariants,
+    max_runs: input.maxRuns,
+    max_api_calls: input.maxCalls,
+    max_estimated_tokens: input.maxTokens,
+    per_query_calls: input.perQueryCalls,
+    validate_test: input.validateTest,
+    judge_provider_id: providerId,
+    judge_model: model,
+  };
+}

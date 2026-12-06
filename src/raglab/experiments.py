@@ -25,7 +25,14 @@ from raglab.judging import judge_answer
 from raglab.metrics import retrieval_quality, run_metrics
 from raglab.models import ChunkConfig, Contract, Hit, RetrievalConfig, digest
 from raglab.pipeline import Ledger
+from raglab.pipeline_models import ModelName, ProviderId
 from raglab.progress import ExecutionCancelledError, checkpoint, current, emit
+from raglab.providers import (
+    DEFAULT_GENERATION_MODEL,
+    load_roles,
+    resolve_client_config,
+    resolve_provider_profile,
+)
 from raglab.service import query
 from raglab.storage import write_json
 
@@ -71,6 +78,8 @@ class SearchRequest(Contract):
     max_estimated_tokens: int = Field(default=1000000, ge=1000, le=10000000)
     per_query_calls: int = Field(default=12, ge=1, le=30)
     validate_test: bool = True
+    judge_provider_id: ProviderId | None = None
+    judge_model: ModelName | None = None
 
 
 def set_path(target, path, value):
@@ -185,7 +194,47 @@ def _estimate_candidate_contextual_calls(
     return total_calls, None
 
 
-def plan(body, store, embedding_config, task_generator=None, *, counter=None):
+def _resolve_judge_info(body, store, *, judge_generator=None) -> dict[str, str | None] | None:
+    """Validate optional judge provider/model overrides and resolve effective judge metadata."""
+    if body.judge_provider_id is not None:
+        profile = resolve_provider_profile(store, role="generation", provider_id=body.judge_provider_id)
+        if not profile.capabilities.chat:
+            raise ValueError(
+                f"Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta dal giudice"
+            )
+    if body.objective not in JUDGED:
+        return None
+    if judge_generator is not None and body.judge_provider_id is None and body.judge_model is None:
+        cfg = getattr(judge_generator, "config", None)
+        return {
+            "provider_id": getattr(cfg, "provider_id", None),
+            "model": getattr(cfg, "model", None),
+        }
+    profile = resolve_provider_profile(store, role="generation", provider_id=body.judge_provider_id)
+    if not profile.capabilities.chat:
+        raise ValueError(
+            f"Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta dal giudice"
+        )
+    try:
+        cfg = resolve_client_config(
+            store,
+            role="generation",
+            provider_id=body.judge_provider_id,
+            model=body.judge_model,
+        )
+        return {"provider_id": cfg.provider_id, "model": cfg.model}
+    except ConfigurationError:
+        if body.judge_provider_id is not None:
+            raise
+        roles = load_roles(store)
+        return {
+            "provider_id": profile.id,
+            "model": body.judge_model or roles.generation_model or DEFAULT_GENERATION_MODEL,
+        }
+
+
+def plan(body, store, embedding_config, task_generator=None, *, counter=None, judge_generator=None):
+    judge_info = _resolve_judge_info(body, store, judge_generator=judge_generator)
     base = store.load_index(body.index_id)
     dataset = load_dataset(store, body.dataset_id, base)
     rows = [Item.model_validate(q) for q in dataset["questions"]]
@@ -275,6 +324,7 @@ def plan(body, store, embedding_config, task_generator=None, *, counter=None):
             "max_runs": runs,
             "max_api_calls_estimate": calls,
             "objective": body.objective,
+            "judge": judge_info,
             "warnings": warnings,
             "can_run": any(not c.get("error") for c in candidates),
         },
@@ -313,7 +363,12 @@ def search(
     update=lambda report: None,
 ):
     overview, candidates, dev, test = plan(
-        body, store, embedding_config, task_generator, counter=counter
+        body,
+        store,
+        embedding_config,
+        task_generator,
+        counter=counter,
+        judge_generator=judge_generator,
     )
     original_active = store.load_index().id
     report = {
@@ -322,6 +377,7 @@ def search(
         "status": "running",
         "request": body.model_dump(mode="json"),
         "plan": overview,
+        "judge": overview.get("judge"),
         "variants": [],
         "best": None,
         "holdout": [],
@@ -374,12 +430,29 @@ def search(
                         "la risposta corretta deve astenersi."
                     }
                 )
+            effective_judge = (
+                None
+                if (body.judge_provider_id is not None or body.judge_model is not None)
+                else judge_generator
+            )
             judgment, _ = judge_ledger.call(
                 "evaluation_judge",
                 len(json.dumps(result.get("context", "")).encode())
                 + len(json.dumps(result["answer"]).encode())
                 + 4000,
-                lambda: ((value := judge_answer(result, reference, judge_generator)), value),
+                lambda: (
+                    (
+                        value := judge_answer(
+                            result,
+                            reference,
+                            effective_judge,
+                            store=store,
+                            provider_id=body.judge_provider_id,
+                            model=body.judge_model,
+                        )
+                    ),
+                    value,
+                ),
             )
             store.save_judgment(result["run_id"], judgment)
             if judgment["status"] == "completed":
@@ -572,7 +645,14 @@ def install(
     @app.post("/api/experiments/plan")
     def preflight(body: SearchRequest):
         try:
-            return plan(body, store, config(), task_generator, counter=get_counter())[0]
+            return plan(
+                body,
+                store,
+                config(),
+                task_generator,
+                counter=get_counter(),
+                judge_generator=judge_generator,
+            )[0]
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
 
@@ -618,7 +698,14 @@ def install(
     @app.post("/api/experiments")
     def start(body: SearchRequest):
         try:
-            overview = plan(body, store, config(), task_generator, counter=get_counter())[0]
+            overview = plan(
+                body,
+                store,
+                config(),
+                task_generator,
+                counter=get_counter(),
+                judge_generator=judge_generator,
+            )[0]
             if not overview["can_run"]:
                 raise ValueError("Nessuna configurazione eseguibile nella griglia")
         except ValueError as error:
@@ -645,6 +732,7 @@ def install(
             "created_at": datetime.now(UTC).isoformat(),
             "variants": [],
             "plan": overview,
+            "judge": overview.get("judge"),
         }
         job["report"] = initial
         with jobs_lock:

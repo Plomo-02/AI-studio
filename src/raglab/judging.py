@@ -37,11 +37,29 @@ class Grades(BaseModel):
 
 
 def judge_answer(
-    report: dict, question: Question | None = None, generator: OpenRouterGenerator | None = None
+    report: dict,
+    question: Question | None = None,
+    generator: OpenRouterGenerator | None = None,
+    *,
+    store=None,
+    provider_id: str | None = None,
+    model: str | None = None,
 ) -> dict:
     if report.get("status") != "completed" or not report.get("answer"):
         raise ValueError("La valutazione richiede una risposta completata")
-    generator = generator or OpenRouterGenerator(LLMConfig.from_env())
+    if generator is None:
+        if store is not None or provider_id is not None:
+            from raglab.providers import resolve_client_config
+
+            resolved = resolve_client_config(
+                store,
+                role="generation",
+                provider_id=provider_id,
+                model=model,
+            )
+            generator = OpenRouterGenerator(resolved)
+        else:
+            generator = OpenRouterGenerator(LLMConfig.from_env())
     payload = {
         "QUESTION": report["question"],
         "ANSWER": report["answer"]["text"],
@@ -76,6 +94,7 @@ def judge_answer(
         **result,
         "method": "llm_judge",
         "rubric_version": JUDGE_VERSION,
+        "provider_id": getattr(generator.config, "provider_id", None),
         "model": generator.config.model,
         "duration_ms": (time.perf_counter() - started) * 1000,
         "reference_available": question is not None,
