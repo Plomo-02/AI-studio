@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from raglab.agent_models import OPTIONAL_INPUTS, is_composable
+from raglab.agent_models import AGENTS, OPTIONAL_INPUTS, is_composable
 from raglab.graphs import (
     QUERY,
     Edge,
@@ -315,9 +315,17 @@ def execution_plan(
     max_api_calls=12,
     conversation_id=None,
     task_generator=None,
+    generator=None,
+    llm_injected: bool | None = None,
+    check_credentials: bool = False,
     allow_invalid=False,
 ):
     graph = graph.normalized()
+    effective_llm_injected = (
+        bool(task_generator is not None or generator is not None)
+        if llm_injected is None
+        else bool(llm_injected)
+    )
     if is_composable(graph):
         from raglab.composable import execution_plan as plan_composable
 
@@ -330,6 +338,9 @@ def execution_plan(
             max_api_calls=max_api_calls,
             conversation_id=conversation_id,
             task_generator=task_generator,
+            generator=generator,
+            llm_injected=effective_llm_injected,
+            check_credentials=check_credentials,
             allow_invalid=allow_invalid,
         )
     order, struct_errors = graph.validate_detailed()
@@ -354,6 +365,7 @@ def execution_plan(
             "order": order,
             "index_id": index.id if index is not None else None,
             "requires_dense_index": False,
+            "requires_llm": False,
             "dense_ready": False,
             "max_search_queries": 0,
             "max_api_calls_estimate": 0,
@@ -459,7 +471,8 @@ def execution_plan(
                         knowledge_ready = False
                     else:
                         warnings.append(
-                            "Agent Graph effettua una decisione OpenRouter; la scelta è registrata nella run"
+                            "Agent Graph effettua una decisione tramite il provider AI configurato; "
+                            "la scelta è registrata nella run"
                         )
                     if not agent_choices["graph_vectors_ready"]:
                         warnings.append(
@@ -524,7 +537,15 @@ def execution_plan(
             warnings.append(
                 "Per diversificare dopo il reranking, conviene dare a MMR più candidati del suo top-k"
             )
-    cap_warnings, provider_ready = validate_provider_capabilities(graph, store, active_ids=set(order))
+    order_set = set(order)
+    cap_warnings, provider_ready = validate_provider_capabilities(
+        graph,
+        store,
+        active_ids=order_set,
+        generate=generate,
+        llm_injected=effective_llm_injected,
+        check_credentials=check_credentials,
+    )
     warnings.extend(cap_warnings)
     valid = len(errors) == 0
     return {
@@ -535,6 +556,15 @@ def execution_plan(
         "order": order,
         "index_id": index.id if index is not None else None,
         "requires_dense_index": requires_dense,
+        "requires_llm": any(
+            n.id in order_set
+            and (
+                n.type in {*AGENTS, "multi_query", "hyde", "rerank", "graph_agent", "rewrite"}
+                or (n.type == "generate" and generate)
+                or (n.type in {"router", "complexity_router"} and n.parameters.get("mode", "llm") == "llm")
+            )
+            for n in graph.nodes
+        ),
         "dense_ready": dense_ready,
         "max_search_queries": variants,
         "max_api_calls_estimate": calls,

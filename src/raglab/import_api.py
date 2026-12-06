@@ -372,7 +372,9 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
                     if previous:
                         names = {d.name for d in documents}
                         documents = [d for d in previous.documents if d.name not in names] + documents
-                actual_embedder = OpenRouterEmbedder() if body.chunking.strategy == "semantic" else None
+                actual_embedder = (
+                    OpenRouterEmbedder(store=store) if body.chunking.strategy == "semantic" else None
+                )
                 budget = {"max_calls": body.max_embedding_calls, "max_tokens": body.max_embedding_tokens}
                 audit = {"calls": [], "evidence": [], "import_id": identifier}
                 if actual_embedder:

@@ -28,6 +28,7 @@ export function SetupPanel({
   onLogout,
   advisorBetaEnabled,
   onToggleAdvisorBeta,
+  allowLocalExecution,
 }: {
   account: Account | null;
   onChanged: () => Promise<void>;
@@ -36,6 +37,7 @@ export function SetupPanel({
   onLogout: () => void;
   advisorBetaEnabled: boolean;
   onToggleAdvisorBeta: (enabled: boolean) => void;
+  allowLocalExecution?: boolean;
 }) {
   const { tr } = useUIPreferences();
   const [user, setUser] = useState(account);
@@ -618,10 +620,11 @@ export function SetupPanel({
               value={mcpSelection}
               onChange={(key, val) => setMcpSelection(prev => ({ ...prev, [key]: val }))}
               disabled={disabled}
+              allowLocalExecution={allowLocalExecution}
             />
           </div>
           <div className="setup-subpanel">
-            <PythonToolsPanel disabled={disabled} />
+            <PythonToolsPanel disabled={disabled} allowLocalExecution={allowLocalExecution} />
           </div>
           <div className="setup-subpanel">
             <SkillsPanel disabled={disabled} />

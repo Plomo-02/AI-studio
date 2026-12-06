@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import Field, ValidationError, model_validator
 
-from raglab.agent_models import NEW_PARAMETERS, NEW_PORTS, OPTIONAL_INPUTS, is_composable, output_node
+from raglab.agent_models import AGENTS, NEW_PARAMETERS, NEW_PORTS, OPTIONAL_INPUTS, is_composable, output_node
 from raglab.knowledge.agent import GraphAgentConfig
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.models import ChunkConfig, Contract, RetrievalConfig, digest
@@ -406,52 +406,132 @@ def validate_provider_capabilities(
     store,
     *,
     active_ids: set[str] | None = None,
+    generate: bool = True,
+    llm_injected: bool = False,
+    check_credentials: bool = True,
 ) -> tuple[list[str], bool]:
-    """Validate node AI provider capabilities against workspace profiles and suggest local alternatives."""
+    """Validate node AI provider capabilities and chat credentials against workspace profiles."""
     if store is None:
         return [], True
+    from raglab.generation import ConfigurationError
     from raglab.pipeline_models import RerankConfig
-    from raglab.providers import resolve_provider_profile
+    from raglab.providers import resolve_client_config, resolve_provider_profile
 
+    by_id = {n.id: n for n in graph.nodes}
     warnings: list[str] = []
     ready = True
     for node in graph.nodes:
         if active_ids is not None and node.id not in active_ids:
             continue
-        if node.type != "rerank":
-            continue
-        try:
-            configured = RerankConfig.model_validate(node.parameters)
-        except ValidationError:
-            continue
-        if configured.mode == "cross_encoder_local":
-            from raglab.late_chunking import is_local_ml_available
+        if node.type == "rerank":
+            try:
+                configured = RerankConfig.model_validate(node.parameters)
+            except ValidationError:
+                continue
+            if configured.mode == "cross_encoder_local":
+                from raglab.late_chunking import is_local_ml_available
 
-            if not is_local_ml_available():
+                if not is_local_ml_available():
+                    ready = False
+                    warnings.append(
+                        f"{node.id}: La modalità cross_encoder_local richiede l'extra opzionale .[local-ml]; "
+                        "usa api_rerank, llm_rerank o il nodo mmr."
+                    )
+                continue
+            try:
+                profile = resolve_provider_profile(store, role="rerank", provider_id=configured.provider_id)
+            except ValueError as err:
+                ready = False
+                warnings.append(f"{node.id}: {err}")
+                continue
+            if configured.mode == "api_rerank" and not profile.capabilities.rerank:
                 ready = False
                 warnings.append(
-                    f"{node.id}: La modalità cross_encoder_local richiede l'extra opzionale .[local-ml]; "
-                    "usa api_rerank, llm_rerank o il nodo mmr."
+                    f"{node.id}: Il profilo AI «{profile.name}» non supporta l'endpoint /rerank; "
+                    "usa la modalità locale llm_rerank oppure il nodo mmr."
                 )
+            elif configured.mode == "llm_rerank":
+                if not profile.capabilities.chat:
+                    ready = False
+                    warnings.append(
+                        f"{node.id}: Il profilo AI «{profile.name}» non supporta la capacità Chat "
+                        "richiesta da llm_rerank; seleziona un profilo chat oppure usa il nodo mmr."
+                    )
+                elif check_credentials and not llm_injected:
+                    try:
+                        resolve_client_config(
+                            store,
+                            role="rerank",
+                            provider_id=configured.provider_id,
+                            model=configured.model,
+                        )
+                    except (ConfigurationError, ValueError) as err:
+                        ready = False
+                        warnings.append(f"{node.id}: {err}")
             continue
+
+        if llm_injected or not check_credentials:
+            continue
+
         try:
-            profile = resolve_provider_profile(store, role="rerank", provider_id=configured.provider_id)
-        except ValueError as err:
+            node_provider_id, clean_params = split_provider_override(node.parameters)
+        except ValidationError:
+            continue
+
+        requires_chat = False
+        if node.type == "generate":
+            requires_chat = bool(generate)
+        elif node.type in {*AGENTS, "multi_query", "hyde", "graph_agent", "rewrite"}:
+            requires_chat = True
+        elif node.type in {"router", "complexity_router"}:
+            requires_chat = clean_params.get("mode", "llm") == "llm"
+
+        if not requires_chat:
+            continue
+
+        node_model = clean_params.get("model") or clean_params.get("easy_model")
+        if node.type == "generate" and node_provider_id is None:
+            model_edge = next(
+                (e for e in graph.edges if e.target == node.id and e.target_port == "model"),
+                None,
+            )
+            if model_edge and model_edge.source in by_id:
+                src_node = by_id[model_edge.source]
+                if active_ids is None or src_node.id in active_ids:
+                    try:
+                        src_pid, src_params = split_provider_override(src_node.parameters)
+                    except ValidationError:
+                        src_pid, src_params = None, {}
+                    if src_pid is not None:
+                        node_provider_id = src_pid
+                    if node_model is None:
+                        node_model = src_params.get("easy_model") or src_params.get("model")
+
+        try:
+            resolve_client_config(
+                store,
+                role="generation",
+                provider_id=node_provider_id,
+                model=node_model if isinstance(node_model, str) and node_model.strip() else None,
+            )
+        except (ConfigurationError, ValueError) as err:
             ready = False
             warnings.append(f"{node.id}: {err}")
             continue
-        if configured.mode == "api_rerank" and not profile.capabilities.rerank:
-            ready = False
-            warnings.append(
-                f"{node.id}: Il profilo AI «{profile.name}» non supporta l'endpoint /rerank; "
-                "usa la modalità locale llm_rerank oppure il nodo mmr."
-            )
-        elif configured.mode == "llm_rerank" and not profile.capabilities.chat:
-            ready = False
-            warnings.append(
-                f"{node.id}: Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta da "
-                "llm_rerank; seleziona un profilo chat oppure usa il nodo mmr."
-            )
+
+        if node.type == "agent_loop" and clean_params.get("reviewer_provider_id"):
+            rev_model = clean_params.get("reviewer_model") or node_model
+            try:
+                resolve_client_config(
+                    store,
+                    role="generation",
+                    provider_id=clean_params.get("reviewer_provider_id"),
+                    model=rev_model if isinstance(rev_model, str) and rev_model.strip() else None,
+                )
+            except (ConfigurationError, ValueError) as err:
+                ready = False
+                warnings.append(f"{node.id}: {err}")
+
     return warnings, ready
 
 

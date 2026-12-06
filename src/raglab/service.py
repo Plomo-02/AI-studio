@@ -704,6 +704,7 @@ def query(
             max_api_calls=max_api_calls,
             conversation_id=conversation_id,
             task_generator=task_generator,
+            generator=generator,
         )
         report["execution_plan"] = plan
         if not plan["can_run"]:

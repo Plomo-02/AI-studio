@@ -184,7 +184,7 @@ def chunk_job(
         documents = [d for d in documents if d.name == document_name]
         if not documents:
             raise ValueError("Scegli un documento presente nell'indice per l'anteprima")
-    actual_embedder = (embedder or OpenRouterEmbedder()) if config.strategy == "semantic" else None
+    actual_embedder = (embedder or OpenRouterEmbedder(store=store)) if config.strategy == "semantic" else None
     job_id = uuid4().hex
     audit = {
         "job_id": job_id,

@@ -16,7 +16,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from raglab.config import PlatformConfig, is_local_execution_enabled, platform_config_var
 from raglab.embeddings import (
-    EmbeddingConfig,
     OpenRouterEmbedder,
     indexing_plan,
     prepare_vectors,
@@ -391,7 +390,7 @@ def create_app(
             except ValueError:
                 index = None
         try:
-            embedding_config = embedder.config if embedder else EmbeddingConfig.from_env()
+            embedding_config = embedder.config if embedder else resolve_embedding_config(store)
             return execution_plan(
                 body.graph,
                 index,
@@ -401,6 +400,8 @@ def create_app(
                 max_api_calls=body.max_api_calls,
                 conversation_id=body.conversation_id,
                 task_generator=task_generator,
+                generator=generator,
+                check_credentials=True,
                 allow_invalid=True,
             )
         except ValueError as error:
@@ -513,7 +514,9 @@ def create_app(
         base = current_index(body.source_index_id)
         budget = {"max_calls": body.max_calls, "max_tokens": body.max_tokens}
         actual_counter = counter or load_counter(tokenizer_dir)
-        actual_embedder = (embedder or OpenRouterEmbedder()) if body.config.strategy == "semantic" else None
+        actual_embedder = (
+            (embedder or OpenRouterEmbedder(store=store)) if body.config.strategy == "semantic" else None
+        )
         try:
             corpus = preflight(base, body.config, actual_counter, store, actual_embedder, budget)
             selected = [d for d in base.documents if d.name == body.document_name]
@@ -767,11 +770,13 @@ def create_app(
                         body.graph,
                         index,
                         store,
-                        embedder.config if embedder else EmbeddingConfig.from_env(),
+                        embedder.config if embedder else resolve_embedding_config(store),
                         generate=body.generate,
                         max_api_calls=body.max_api_calls,
                         conversation_id=body.conversation_id,
                         task_generator=task_generator,
+                        generator=generator,
+                        check_credentials=True,
                     )
                     if not plan["can_run"]:
                         raise ValueError("; ".join(plan["warnings"]))

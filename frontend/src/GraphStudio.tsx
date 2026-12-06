@@ -1237,8 +1237,7 @@ export function GraphStudio({
     !!index &&
     Boolean(question.trim()) &&
     !disabled &&
-    Boolean(activePlan?.can_run) &&
-    !((activePlan?.requires_llm ?? (activePlan?.max_api_calls_estimate ?? 0) > 0) && !status.llm_configured);
+    Boolean(activePlan?.can_run);
 
   const applyExecutionOutcome = useCallback(
     async (update: ExecutionPollUpdate) => {
@@ -1356,7 +1355,6 @@ export function GraphStudio({
       return;
     }
     if (!question.trim() || disabled || !activePlan?.can_run) return;
-    if ((activePlan.requires_llm ?? activePlan.max_api_calls_estimate > 0) && !status.llm_configured) return;
     historyRef.current?.commitPending(false);
     setError('');
     setMessage('');
@@ -1407,7 +1405,6 @@ export function GraphStudio({
     question,
     disabled,
     activePlan,
-    status.llm_configured,
     exampleId,
     generate,
     maxCalls,
@@ -2223,6 +2220,7 @@ export function GraphStudio({
                         setToolRevision(v => v + 1);
                       }}
                       disabled={disabled}
+                      allowLocalExecution={status.allow_local_execution}
                     />
                   )}
 

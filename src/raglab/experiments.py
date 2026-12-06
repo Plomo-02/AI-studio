@@ -17,7 +17,7 @@ from pydantic import Field
 from raglab.budgets import RequestBudget, current_budget
 from raglab.datasets import Item
 from raglab.datasets import load as load_dataset
-from raglab.embeddings import EmbeddingConfig
+from raglab.embeddings import resolve_embedding_config
 from raglab.generation import ConfigurationError
 from raglab.graph_studio import execution_plan
 from raglab.graphs import Graph
@@ -567,7 +567,7 @@ def install(
             )
 
     def config():
-        return embedder.config if embedder else EmbeddingConfig.from_env()
+        return embedder.config if embedder else resolve_embedding_config(store)
 
     @app.post("/api/experiments/plan")
     def preflight(body: SearchRequest):

@@ -28,9 +28,11 @@ const DEFAULT_CODE = `def run(args: dict, context: dict):
 export function PythonToolsPanel({
   disabled,
   onRegistryChange,
+  allowLocalExecution = false,
 }: {
   disabled: boolean;
   onRegistryChange?: () => void;
+  allowLocalExecution?: boolean;
 }) {
   const [tools, setTools] = useState<PythonTool[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -231,6 +233,12 @@ export function PythonToolsPanel({
           <p className="muted-text">
             Strumenti Python isolati (<code>python -I</code>, env ripulito, directory temporanea).
           </p>
+          {allowLocalExecution !== true && (
+            <p className="muted-text" role="note">
+              Esecuzione locale disabilitata di default sulla piattaforma. Per eseguire o testare script Python custom, avvia il server con{' '}
+              <code>RAG_ALLOW_LOCAL_EXECUTION=1</code>.
+            </p>
+          )}
         </div>
         <div className="integration-actions">
           <button

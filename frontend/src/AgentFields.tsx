@@ -852,15 +852,25 @@ export function ToolFields({
   onChange,
   disabled,
   onRegistryChange,
+  allowLocalExecution,
 }: {
   kind: string;
   value: Record<string, unknown>;
   onChange: (key: string, value: unknown) => void;
   disabled: boolean;
   onRegistryChange?: () => void;
+  allowLocalExecution?: boolean;
 }) {
   if (kind === 'mcp_tools') {
-    return <MCPConnections value={value} onChange={onChange} disabled={disabled} onRegistryChange={onRegistryChange} />;
+    return (
+      <MCPConnections
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+        onRegistryChange={onRegistryChange}
+        allowLocalExecution={allowLocalExecution}
+      />
+    );
   }
   if (kind !== 'tools') {
     return <small>Collega i due gruppi alle porte A e B. L’uscita contiene gli strumenti di entrambi.</small>;

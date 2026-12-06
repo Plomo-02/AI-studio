@@ -14,7 +14,7 @@ from raglab.agent_models import (
     output_node,
 )
 from raglab.agent_tools import connection
-from raglab.embeddings import EmbeddingConfig, read_vectors
+from raglab.embeddings import read_vectors
 from raglab.endpoint_tools import endpoint
 from raglab.engine import execute_graph
 from raglab.generation import ConfigurationError, GenerationError, OpenRouterGenerator
@@ -118,6 +118,9 @@ def execution_plan(
     max_api_calls=12,
     conversation_id=None,
     task_generator=None,
+    generator=None,
+    llm_injected: bool | None = None,
+    check_credentials: bool = False,
     allow_invalid=False,
 ):
     from pydantic import ValidationError
@@ -575,8 +578,18 @@ def execution_plan(
                     warnings.append(f"{node.id}: {error}")
     from raglab.graphs import validate_provider_capabilities
 
+    effective_llm_injected = (
+        bool(task_generator is not None or generator is not None)
+        if llm_injected is None
+        else bool(llm_injected)
+    )
     cap_warnings, cap_ready = validate_provider_capabilities(
-        graph, store, active_ids={n.id for n in check_nodes}
+        graph,
+        store,
+        active_ids={n.id for n in check_nodes},
+        generate=generate,
+        llm_injected=effective_llm_injected,
+        check_credentials=check_credentials,
     )
     warnings.extend(cap_warnings)
     if not cap_ready:
@@ -680,6 +693,7 @@ def query(
         max_api_calls=max_api_calls,
         conversation_id=conversation_id,
         task_generator=task_generator,
+        generator=generator,
     )
     started = time.perf_counter()
     report = {
@@ -834,7 +848,7 @@ def query(
                 knowledge,
                 selected,
                 store,
-                embedder.config if embedder else EmbeddingConfig.from_env(),
+                embedder.config if embedder else resolve_embedding_config(store),
                 configured,
                 GraphAgentConfig.model_validate(agent_params),
                 ledger,

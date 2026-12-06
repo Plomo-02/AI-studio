@@ -801,6 +801,7 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
                 onLogout={onLogout}
                 advisorBetaEnabled={advisorBetaEnabled}
                 onToggleAdvisorBeta={toggleAdvisorBeta}
+                allowLocalExecution={status?.allow_local_execution}
               />
             )}
 

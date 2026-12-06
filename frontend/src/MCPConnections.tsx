@@ -55,11 +55,13 @@ export function MCPConnections({
   onChange,
   disabled,
   onRegistryChange,
+  allowLocalExecution = false,
 }: {
   value: Record<string, unknown>;
   onChange: (key: string, value: unknown) => void;
   disabled: boolean;
   onRegistryChange?: () => void;
+  allowLocalExecution?: boolean;
 }) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [catalog, setCatalog] = useState<Provider[]>([]);
@@ -394,6 +396,12 @@ export function MCPConnections({
                 (selected.cwd ? ` (cwd: ${selected.cwd})` : '')
               : selected.url}
           </small>
+          {selected.transport === 'stdio' && allowLocalExecution !== true && (
+            <small role="note">
+              Sottoprocessi MCP <code>stdio</code> disabilitati di default: avvia il server con{' '}
+              <code>RAG_ALLOW_LOCAL_EXECUTION=1</code> per eseguire o ispezionare questa connessione.
+            </small>
+          )}
           <button
             type="button"
             className="secondary-button"
@@ -606,7 +614,9 @@ export function MCPConnections({
                 />
               </label>
               <small>
-                Richiede il flag piattaforma <code>RAG_ALLOW_LOCAL_EXECUTION</code> attivo sul server.
+                {allowLocalExecution === true
+                  ? 'Esecuzione locale stdio abilitata sul server (RAG_ALLOW_LOCAL_EXECUTION=1). '
+                  : 'Esecuzione locale stdio disabilitata di default: avvia il server con RAG_ALLOW_LOCAL_EXECUTION=1 per abilitarla. '}
                 Le variabili ambiente sono cifrate in SecretStore.
               </small>
             </>

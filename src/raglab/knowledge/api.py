@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from raglab.embeddings import EmbeddingConfig, OpenRouterEmbedder
+from raglab.embeddings import OpenRouterEmbedder, resolve_embedding_config
 from raglab.jobs import JobCancelledResult, JobError, JobManager, respond
 from raglab.knowledge.building import Cancelled, build_knowledge, build_plan
 from raglab.knowledge.models import BuildConfig, GraphRetrievalConfig
@@ -83,7 +83,7 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
     boot_id = jobs.boot_id
 
     def embedding_config():
-        return embedder.config if embedder else EmbeddingConfig.from_env()
+        return embedder.config if embedder else resolve_embedding_config(store)
 
     def knowledge(identifier):
         try:
@@ -378,7 +378,7 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
                 result = prepare_vectors(
                     graph,
                     store,
-                    embedder or OpenRouterEmbedder(),
+                    embedder or OpenRouterEmbedder(store=store),
                     max_calls=body.max_api_calls,
                     max_tokens=body.max_estimated_tokens,
                     max_seconds=body.max_seconds,
