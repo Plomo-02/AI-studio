@@ -401,6 +401,19 @@ class Graph(Contract):
         return active_order, errors
 
 
+def node_requires_llm(node: Node, *, generate: bool = True) -> bool:
+    """Return True if evaluating this node requires a configured chat/LLM model."""
+    if node.type == "generate":
+        return bool(generate)
+    if node.type in {*AGENTS, "multi_query", "hyde", "graph_agent", "rewrite"}:
+        return True
+    if node.type in {"router", "complexity_router"}:
+        return (node.parameters or {}).get("mode", "llm") == "llm"
+    if node.type == "rerank":
+        return (node.parameters or {}).get("mode") == "llm_rerank"
+    return False
+
+
 def validate_provider_capabilities(
     graph: Graph,
     store,
@@ -478,15 +491,7 @@ def validate_provider_capabilities(
         except ValidationError:
             continue
 
-        requires_chat = False
-        if node.type == "generate":
-            requires_chat = bool(generate)
-        elif node.type in {*AGENTS, "multi_query", "hyde", "graph_agent", "rewrite"}:
-            requires_chat = True
-        elif node.type in {"router", "complexity_router"}:
-            requires_chat = clean_params.get("mode", "llm") == "llm"
-
-        if not requires_chat:
+        if not node_requires_llm(node, generate=generate):
             continue
 
         node_model = clean_params.get("model") or clean_params.get("easy_model")

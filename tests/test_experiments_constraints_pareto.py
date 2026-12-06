@@ -347,3 +347,123 @@ def test_all_violate_constraints_returns_no_winner_and_pareto_frontier(lab):
     assert baseline["pareto"] is True
     assert fast["pareto"] is True
     assert slow_low["pareto"] is False
+
+
+def test_max_error_rate_constraint_excludes_when_zero_and_admits_when_relaxed(lab):
+    index, store, counter, _ = lab
+    doc = next(d for d in index.documents if d.name == "errors.md")
+    quote = doc.text[doc.text.index("Raise HTTPException") :].strip()
+    dataset = save_dataset(
+        store,
+        DatasetRequest(
+            name="Error Rate DS",
+            index_id=index.id,
+            questions=[
+                Item(
+                    id="q-ok",
+                    question="HTTPException ok",
+                    expected_answer="Raise HTTPException.",
+                    split="dev",
+                    sources=[{"document_name": doc.name, "quote": quote}],
+                ),
+                Item(
+                    id="q-fail",
+                    question="FAIL_JUDGE_CALL",
+                    expected_answer="Raise HTTPException.",
+                    split="dev",
+                    sources=[{"document_name": doc.name, "quote": quote}],
+                ),
+            ],
+        ),
+    )
+
+    class _StubGen:
+        config = SimpleNamespace(model="stub/gen", provider_id="ollama")
+
+        def generate(self, question, context, citations):
+            return GenerationResult(
+                answer=Answer(text="Raise HTTPException [S1].", citations=citations[:1], abstained=False),
+                usage={},
+                provider_id="ollama",
+                response_model="stub/gen",
+                request={},
+                raw_content="{}",
+                diagnostics={"requests_attempted": 1, "cost": 0.0, "request": {}, "usage": {}},
+            )
+
+    class _PartialFailJudge:
+        def __init__(self):
+            self.config = SimpleNamespace(
+                provider_id="local",
+                base_url="http://127.0.0.1:11434/v1",
+                model="stub",
+            )
+
+        def complete_json(self, system_prompt, payload):
+            question_text = str(payload)
+            if "FAIL_JUDGE_CALL" in question_text:
+                # Return invalid JSON payload so judge_answer marks status="failed" and score=None
+                return "{invalid-json", {"requests_attempted": 1, "cost": 0.0}
+            grade = {"score": 1.0, "explanation": "ok"}
+            return json.dumps(
+                {
+                    "faithfulness": grade,
+                    "answer_relevance": grade,
+                    "answer_correctness": grade,
+                }
+            ), {"requests_attempted": 1, "cost": 0.0}
+
+    graph = Graph(
+        kind="query",
+        nodes=(
+            Node(id="query", type="query"),
+            Node(id="index", type="index_ref"),
+            Node(id="retrieve", type="retrieve", parameters={"mode": "bm25", "top_k": 5}),
+            Node(id="context", type="context", parameters={"context_tokens": 1200}),
+            Node(id="generate", type="generate"),
+        ),
+        edges=(
+            Edge(source="query", source_port="query", target="retrieve", target_port="query"),
+            Edge(source="index", source_port="index", target="retrieve", target_port="index"),
+            Edge(source="retrieve", source_port="evidence", target="context", target_port="evidence"),
+            Edge(source="context", source_port="context", target="generate", target_port="context"),
+            Edge(source="query", source_port="query", target="generate", target_port="query"),
+        ),
+    )
+    app = create_app(
+        store.root,
+        counter=counter,
+        generator=_StubGen(),
+        judge_generator=_PartialFailJudge(),
+    )
+    client = TestClient(app)
+
+    strict_payload = {
+        "name": "Error rate 0.0",
+        "index_id": index.id,
+        "dataset_id": dataset["id"],
+        "graph": graph.model_dump(mode="json"),
+        "axes": [{"node_id": "retrieve", "field": "top_k", "values": [4]}],
+        "objective": "answer_correctness",
+        "constraints": {"max_error_rate": 0.0},
+        "validate_test": False,
+        "ignore_cache": True,
+    }
+    strict_res = _poll_experiment(client, client.post("/api/experiments", json=strict_payload).json()["id"])
+    assert strict_res["status"] == "completed", strict_res
+    assert strict_res["best"] is None
+    assert strict_res["constraint_summary"]["excluded_by"]["max_error_rate"] >= 2
+    assert all(
+        v["summary"]["error_rate"] == 0.5 and "max_error_rate" in v["constraint_violations"]
+        for v in strict_res["variants"]
+    )
+
+    relaxed_payload = {
+        **strict_payload,
+        "name": "Error rate 0.5",
+        "constraints": {"max_error_rate": 0.5},
+    }
+    relaxed_res = _poll_experiment(client, client.post("/api/experiments", json=relaxed_payload).json()["id"])
+    assert relaxed_res["status"] == "completed", relaxed_res
+    assert relaxed_res["best"] is not None
+    assert relaxed_res["constraint_summary"]["excluded_by"]["max_error_rate"] == 0

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from raglab.agent_models import AGENTS, OPTIONAL_INPUTS, is_composable
+from raglab.agent_models import OPTIONAL_INPUTS, is_composable
 from raglab.graphs import (
     QUERY,
     Edge,
@@ -8,6 +8,7 @@ from raglab.graphs import (
     Node,
     default_graphs,
     node_parameter_model,
+    node_requires_llm,
     validate_provider_capabilities,
 )
 from raglab.knowledge.agent import GraphAgentConfig, capabilities
@@ -557,13 +558,7 @@ def execution_plan(
         "index_id": index.id if index is not None else None,
         "requires_dense_index": requires_dense,
         "requires_llm": any(
-            n.id in order_set
-            and (
-                n.type in {*AGENTS, "multi_query", "hyde", "rerank", "graph_agent", "rewrite"}
-                or (n.type == "generate" and generate)
-                or (n.type in {"router", "complexity_router"} and n.parameters.get("mode", "llm") == "llm")
-            )
-            for n in graph.nodes
+            n.id in order_set and node_requires_llm(n, generate=generate) for n in graph.nodes
         ),
         "dense_ready": dense_ready,
         "max_search_queries": variants,

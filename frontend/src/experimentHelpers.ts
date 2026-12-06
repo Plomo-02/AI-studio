@@ -171,6 +171,70 @@ export function estimateVariantCount(
   return total + 1;
 }
 
+/** Estimate remaining wall-clock duration for uncached sequential trials. */
+export function estimateDurationLabel(
+  maxRuns: number,
+  estimatedCacheHits: number,
+  isJudged: boolean,
+  locale: 'it' | 'en' = 'it',
+): string {
+  const uncached = Math.max(0, maxRuns - Math.max(0, estimatedCacheHits));
+  if (uncached === 0) {
+    return locale === 'en' ? '< 1s (cached)' : '< 1s (in cache)';
+  }
+  const seconds = Math.max(1, Math.round(uncached * (isJudged ? 3.5 : 0.4)));
+  if (seconds < 60) {
+    return `~${seconds}s`;
+  }
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `~${minutes} min`;
+}
+
+/** Decide whether applying an experiment variant can proceed immediately or requires drift confirmation. */
+export function resolveApplyOutcome(
+  response: ApplyVariantResponse,
+): { kind: 'apply'; graph: Graph } | { kind: 'confirm_drift'; pending: ApplyVariantResponse } {
+  if (response.drifted) {
+    return { kind: 'confirm_drift', pending: response };
+  }
+  return { kind: 'apply', graph: response.graph };
+}
+
+export type NoWinnerReportInput = {
+  status: string;
+  best?: unknown | null;
+  no_winner_reason?: string | null;
+  constraint_summary?: {
+    active?: boolean;
+    evaluated?: number;
+    passed?: number;
+    excluded_by?: Record<string, number>;
+  } | null;
+};
+
+/** Format a clear banner when a completed experiment yields best = null (e.g. constraints excluded all variants). */
+export function describeNoWinnerBanner(
+  report: NoWinnerReportInput,
+  locale: 'it' | 'en' = 'it',
+): { title: string; body: string } | null {
+  if (report.status !== 'completed' || report.best || !report.no_winner_reason) {
+    return null;
+  }
+  const excluded = report.constraint_summary?.excluded_by ?? {};
+  const parts = Object.entries(excluded)
+    .filter(([, count]) => count > 0)
+    .map(([key, count]) => `${key}: ${count}`);
+  const summarySuffix = parts.length
+    ? locale === 'en'
+      ? ` (Excluded by: ${parts.join(', ')})`
+      : ` (Escluse per: ${parts.join(', ')})`
+    : '';
+  return {
+    title: locale === 'en' ? 'No automatic winner' : 'Nessun vincitore automatico',
+    body: `${report.no_winner_reason}${summarySuffix}`,
+  };
+}
+
 export type ExperimentRequestInput = {
   name: string;
   mode?: ExperimentMode;

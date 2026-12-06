@@ -291,3 +291,67 @@ def test_two_stage_pruning_and_pregen_screening_vs_exhaustive(lab, monkeypatch):
         assert all(not v.get("pruned") and len(v["rows"]) == 8 for v in exh_report["variants"])
     finally:
         server.shutdown()
+
+
+def test_cache_key_separates_index_id_and_pregen_chat_provider_and_caps_stage1_at_10(lab):
+    from raglab.embeddings import EmbeddingConfig
+    from raglab.experiments import (
+        _resolved_provider_signature,
+        _select_stage1_questions,
+        _trial_cache_key,
+    )
+    from raglab.graphs import Edge, Graph, Node
+
+    index, store, _, _ = lab
+    base_graph = default_graphs(index.chunk_config, RetrievalConfig())[0].model_dump(mode="json")
+    q = Item(id="q-1", question="HTTPException?", expected_answer="Raise HTTPException.", split="dev")
+    emb_cfg = EmbeddingConfig()
+
+    sig = _resolved_provider_signature(
+        base_graph,
+        store,
+        emb_cfg,
+        "evidence_recall_at_5",
+        False,
+        None,
+    )
+    k1 = _trial_cache_key(base_graph, index.id, q, False, "evidence_recall_at_5", 5, sig)
+    k2 = _trial_cache_key(base_graph, f"{index.id}-other", q, False, "evidence_recall_at_5", 5, sig)
+    assert k1 != k2
+
+    # Even with generate_flag=False, a graph using an LLM rewrite node includes generation provider in sig
+    rewrite_graph = Graph(
+        kind="query",
+        nodes=(
+            Node(id="query", type="query"),
+            Node(id="rewrite", type="rewrite"),
+            Node(id="index", type="index_ref"),
+            Node(id="retrieve", type="retrieve", parameters={"mode": "bm25", "top_k": 5}),
+            Node(id="context", type="context", parameters={"context_tokens": 1200}),
+            Node(id="generate", type="generate"),
+        ),
+        edges=(
+            Edge(source="query", source_port="query", target="rewrite", target_port="query"),
+            Edge(source="rewrite", source_port="query", target="retrieve", target_port="query"),
+            Edge(source="index", source_port="index", target="retrieve", target_port="index"),
+            Edge(source="retrieve", source_port="evidence", target="context", target_port="evidence"),
+            Edge(source="context", source_port="context", target="generate", target_port="context"),
+            Edge(source="query", source_port="query", target="generate", target_port="query"),
+        ),
+    ).model_dump(mode="json")
+    sig_rewrite = _resolved_provider_signature(
+        rewrite_graph,
+        store,
+        emb_cfg,
+        "evidence_recall_at_5",
+        False,
+        None,
+    )
+    assert "generation" in sig_rewrite
+
+    fifty_questions = [
+        Item(id=f"q-{i}", question=f"Question {i}?", expected_answer="A", split="dev")
+        for i in range(50)
+    ]
+    selected = _select_stage1_questions(fifty_questions)
+    assert len(selected) == 10

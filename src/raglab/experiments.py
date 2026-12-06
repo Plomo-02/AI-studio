@@ -20,7 +20,7 @@ from raglab.datasets import load as load_dataset
 from raglab.embeddings import resolve_embedding_config
 from raglab.generation import ConfigurationError
 from raglab.graph_studio import execution_plan
-from raglab.graphs import Graph
+from raglab.graphs import Graph, node_requires_llm
 from raglab.judging import JUDGE_VERSION, judge_answer
 from raglab.metrics import retrieval_quality, run_metrics
 from raglab.models import ChunkConfig, Contract, Hit, RetrievalConfig, digest
@@ -226,7 +226,9 @@ def _multi_graph_variants(body):
     return result
 
 
-def _count_grid_combinations(axes_list: list[dict], toggles_list: list[dict]) -> int:
+def _count_grid_combinations(
+    axes_list: list[dict], toggles_list: list[dict]
+) -> tuple[int, list[tuple[bool, ...]]]:
     t_vals = [list(dict.fromkeys(bool(v) for v in t["values"])) for t in toggles_list]
     t_combos = list(itertools.product(*t_vals)) if toggles_list else [()]
     total = 0
@@ -234,7 +236,7 @@ def _count_grid_combinations(axes_list: list[dict], toggles_list: list[dict]) ->
         off_nodes = {t["node_id"] for t, on in zip(toggles_list, combo, strict=True) if not on}
         active_axes = [a for a in axes_list if a["node_id"] not in off_nodes]
         total += math.prod(len(a["values"]) for a in active_axes) if active_axes else 1
-    return total
+    return total, t_combos
 
 
 def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
@@ -295,7 +297,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
     compatible_indexes = compatible_indexes[:8]
 
     preset_limits = {
-        "fast": {"max_variants": 12, "stage2_top_k": 5, "exhaustive": False, "validate_test": True},
+        "fast": {"max_variants": 12, "stage2_top_k": 5, "exhaustive": True, "validate_test": True},
         "balanced": {"max_variants": 36, "stage2_top_k": 5, "exhaustive": False, "validate_test": True},
         "thorough": {"max_variants": 96, "stage2_top_k": 8, "exhaustive": False, "validate_test": True},
     }[body.preset]
@@ -328,13 +330,21 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
         if current_k not in k_vals and len(k_vals) < 4:
             k_vals = sorted({*k_vals, current_k})
         add_axis(first_retrieve.id, "top_k", "Retrieval top-k", k_vals, [2, 3, 4, 5, 6, 8, 10, 12])
-        if body.preset in {"balanced", "thorough"} and dense_ready:
+        if dense_ready:
             add_axis(
                 first_retrieve.id,
                 "mode",
                 "Modalità retrieval",
                 ["bm25", "hybrid"],
                 ["bm25", "dense", "hybrid"],
+            )
+        if body.preset == "thorough" and first_retrieve.parameters.get("mode") == "hybrid":
+            add_axis(
+                first_retrieve.id,
+                "rrf_k",
+                "Fusione ibrida (RRF k)",
+                [30, 60],
+                [20, 30, 60, 100],
             )
         if body.preset == "thorough":
             add_axis(first_retrieve.id, "candidate_k", "Candidate pool", [15, 25], [10, 15, 20, 25, 40])
@@ -344,7 +354,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
         add_axis(first_rerank.id, "top_k", "Rerank top-k", [3, 5], [2, 3, 5, 8, 10])
 
     first_mmr = next((n for n in active_nodes if n.type == "mmr"), None)
-    if first_mmr is not None:
+    if first_mmr is not None and (body.preset in {"balanced", "thorough"} or not axes_list):
         lam_vals = [0.5, 0.7] if body.preset == "fast" else [0.3, 0.6, 0.8]
         add_axis(
             first_mmr.id,
@@ -404,7 +414,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
             )
 
     first_context = next((n for n in active_nodes if n.type == "context"), None)
-    if first_context is not None and (body.preset != "fast" or not axes_list):
+    if first_context is not None:
         ctx_vals = [1200, 2400] if body.preset != "thorough" else [1200, 2400, 3600]
         add_axis(
             first_context.id,
@@ -422,7 +432,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
                 toggles_list.append({"node_id": node.id, "node_type": node.type, "values": [True, False]})
 
     max_variants = preset_limits["max_variants"]
-    while _count_grid_combinations(axes_list, toggles_list) + 1 > max_variants:
+    while _count_grid_combinations(axes_list, toggles_list)[0] + 1 > max_variants:
         trimmed = False
         for axis in reversed(axes_list):
             if len(axis["values"]) > 2:
@@ -438,7 +448,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
         else:
             break
 
-    estimated_variants = min(max_variants, _count_grid_combinations(axes_list, toggles_list) + 1)
+    estimated_variants = min(max_variants, _count_grid_combinations(axes_list, toggles_list)[0] + 1)
     return {
         "preset": body.preset,
         "is_pure_bm25": is_pure_bm25,
@@ -479,15 +489,10 @@ def variants(body, base, store):
             raise ValueError("I parametri chunking appartengono a un nodo Indice")
         json.dumps(axis.values, allow_nan=False)
 
-    toggle_values = [list(dict.fromkeys(bool(v) for v in t.values)) for t in body.structural_toggles]
-    toggle_combos = list(itertools.product(*toggle_values)) if body.structural_toggles else [()]
-    size = 0
-    for t_vals in toggle_combos:
-        off_nodes = {
-            t.node_id for t, on in zip(body.structural_toggles, t_vals, strict=True) if not on
-        }
-        active_axes = [a for a in body.axes if a.node_id not in off_nodes]
-        size += math.prod(len(a.values) for a in active_axes) if active_axes else 1
+    size, toggle_combos = _count_grid_combinations(
+        [{"node_id": a.node_id, "values": a.values} for a in body.axes],
+        [{"node_id": t.node_id, "values": t.values} for t in body.structural_toggles],
+    )
     if size + 1 > body.max_variants:
         raise ValueError(
             f"La griglia contiene {size} combinazioni più la baseline: "
@@ -620,7 +625,11 @@ def _resolved_provider_signature(
         },
         "nodes": {},
     }
-    if generate_flag:
+    graph_obj = Graph.model_validate(graph_raw)
+    uses_chat = generate_flag or any(
+        node_requires_llm(n, generate=generate_flag) for n in graph_obj.nodes
+    )
+    if uses_chat:
         if generator is not None:
             cfg = getattr(generator, "config", None)
             sig["generation"] = {
@@ -699,6 +708,7 @@ def _resolved_provider_signature(
 
 def _trial_cache_key(
     graph_raw: dict,
+    index_id: str,
     question: Item,
     generate_flag: bool,
     objective: str,
@@ -707,8 +717,9 @@ def _trial_cache_key(
 ) -> str:
     return digest(
         {
-            "v": 1,
+            "v": 2,
             "graph_hash": Graph.model_validate(graph_raw).semantic_hash(),
+            "index_id": index_id,
             "question_id": question.id,
             "question_hash": digest(question.model_dump(mode="json")),
             "generate": generate_flag,
@@ -743,7 +754,7 @@ def _write_cached_trial(store, key: str, row: dict) -> None:
 def _select_stage1_questions(dev: list[Item]) -> list[Item]:
     if len(dev) <= 5:
         return list(dev)
-    k = min(len(dev), max(5, round(len(dev) * 0.3)))
+    k = min(len(dev), 10, max(5, round(len(dev) * 0.3)))
     return [dev[int(i * len(dev) / k)] for i in range(k)]
 
 
@@ -768,25 +779,26 @@ def _is_pre_generation_only_sweep(body: SearchRequest, stage1_questions: list[It
 
 def _resolve_judge_info(body, store, *, judge_generator=None) -> dict[str, str | None] | None:
     """Validate optional judge provider/model overrides and resolve effective judge metadata."""
-    if body.judge_provider_id is not None:
-        profile = resolve_provider_profile(store, role="generation", provider_id=body.judge_provider_id)
-        if not profile.capabilities.chat:
-            raise ValueError(
-                f"Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta dal giudice"
-            )
-    if body.objective not in JUDGED:
-        return None
-    if judge_generator is not None and body.judge_provider_id is None and body.judge_model is None:
+    if (
+        judge_generator is not None
+        and body.judge_provider_id is None
+        and body.judge_model is None
+        and body.objective in JUDGED
+    ):
         cfg = getattr(judge_generator, "config", None)
         return {
             "provider_id": getattr(cfg, "provider_id", None),
             "model": getattr(cfg, "model", None),
         }
+    if body.judge_provider_id is None and body.objective not in JUDGED:
+        return None
     profile = resolve_provider_profile(store, role="generation", provider_id=body.judge_provider_id)
     if not profile.capabilities.chat:
         raise ValueError(
             f"Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta dal giudice"
         )
+    if body.objective not in JUDGED:
+        return None
     try:
         cfg = resolve_client_config(
             store,
@@ -824,7 +836,7 @@ def _stage1_rank_eligible(records, objective, stage1_expected):
     return [item[0] for item in eligible]
 
 
-def _pruning_plan_for(body, candidates, dev, details, *, pruning_generate_calls=None):
+def _pruning_plan_for(body, candidates, dev):
     should_prune = (
         not body.exhaustive
         and len(dev) > 5
@@ -895,7 +907,7 @@ def plan(
     ):
         raise ValueError("La correttezza richiede una risposta di riferimento per ogni domanda rispondibile")
     candidates = variants(body, base, store)
-    calls, pregen_s1_calls, details = 0, 0, []
+    calls, details = 0, []
     for candidate in candidates:
         estimate = None
         pregen_est = None
@@ -927,7 +939,6 @@ def plan(
                     candidate, base, store, task_generator, counter
                 )
                 calls += contextual_calls
-                pregen_s1_calls += contextual_calls
                 if ctx_error and not candidate.get("error"):
                     candidate["error"] = ctx_error
             except ValueError as error:
@@ -948,7 +959,7 @@ def plan(
             }
         )
 
-    pruning, stage1_questions = _pruning_plan_for(body, candidates, dev, details)
+    pruning, stage1_questions = _pruning_plan_for(body, candidates, dev)
     if pruning["active"]:
         s1_count = pruning["stage1_questions"]
         s2_candidates = min(len(candidates), body.stage2_top_k + 1)
@@ -1003,6 +1014,7 @@ def plan(
             for question in check_questions:
                 key = _trial_cache_key(
                     candidate["graph"],
+                    body.index_id,
                     question,
                     check_gen,
                     check_obj,
@@ -1052,7 +1064,7 @@ def plan(
 
 def aggregate(rows, objective, expected):
     valid = [r for r in rows if r.get("status") == "completed" and r.get("score") is not None]
-    failed = len(rows) - len(valid)
+    failed = max(0, expected - len(valid)) if expected > 0 else (len(rows) - len(valid))
     complete = len(valid) == expected
     costs = [r.get("cost_usd") for r in rows]
     total_cost = sum(costs) if rows and all(c is not None for c in costs) else None
@@ -1061,8 +1073,8 @@ def aggregate(rows, objective, expected):
         "scored_questions": len(valid),
         "failed_questions": failed,
         "expected_questions": expected,
-        "error_rate": (failed / len(rows)) if rows else 0.0,
-        "score": statistics.mean(r["score"] for r in valid) if complete else None,
+        "error_rate": (failed / expected) if expected > 0 else 0.0,
+        "score": statistics.mean(r["score"] for r in valid) if valid else None,
         "mean_ms": statistics.mean(r["duration_ms"] for r in rows) if rows else None,
         "cost_usd": total_cost,
         "mean_cost_usd": (total_cost / len(rows)) if total_cost is not None and rows else None,
@@ -1192,6 +1204,7 @@ def search(
         )
         cache_key = _trial_cache_key(
             candidate["graph"],
+            body.index_id,
             question,
             effective_generate,
             effective_objective,
@@ -1456,11 +1469,16 @@ def search(
                     record["stage"] = 2
 
         compute_pareto_frontier(report["variants"])
-        ranked = [v for v in report["variants"] if not v.get("pruned") and v["summary"]["complete"]]
+        evaluated = [
+            v for v in report["variants"] if not v.get("pruned") and not v.get("error")
+        ]
+        ranked = [v for v in evaluated if v["summary"]["score"] is not None]
         ranked.sort(
             key=lambda v: (
                 -v["summary"]["score"],
-                v["summary"]["cost_usd"] if v["summary"]["cost_usd"] is not None else math.inf,
+                v["summary"]["mean_cost_usd"]
+                if v["summary"]["mean_cost_usd"] is not None
+                else math.inf,
                 v["id"] != "baseline",
                 v["id"],
             )
@@ -1469,24 +1487,27 @@ def search(
             candidate["rank"] = position
 
         excluded_by = {"max_mean_ms": 0, "max_cost_usd": 0, "max_error_rate": 0}
-        eligible = []
-        for candidate in ranked:
+        for candidate in evaluated:
             violations = _evaluate_constraints(candidate["summary"], body.constraints)
+            if candidate["summary"]["score"] is None and "max_error_rate" not in violations:
+                violations.append("max_error_rate")
             candidate["constraint_violations"] = violations
-            candidate["constraints_passed"] = len(violations) == 0
+            candidate["constraints_passed"] = (
+                len(violations) == 0 and candidate["summary"]["score"] is not None
+            )
             for key in violations:
                 excluded_by[key] += 1
-            if not violations:
-                eligible.append(candidate)
+        eligible = [candidate for candidate in ranked if candidate.get("constraints_passed")]
 
         constraints_active = (
             body.constraints.max_mean_ms is not None
             or body.constraints.max_cost_usd is not None
             or body.constraints.max_error_rate > 0.0
+            or excluded_by["max_error_rate"] > 0
         )
         report["constraint_summary"] = {
             "active": constraints_active,
-            "evaluated": len(ranked),
+            "evaluated": len(evaluated),
             "passed": len(eligible),
             "excluded_by": excluded_by,
         }
@@ -1533,7 +1554,7 @@ def search(
                         checkpoint()
                         if row.get("error") and "Budget complessivo" in row["error"]:
                             raise ConfigurationError(row["error"])
-        elif ranked:
+        elif evaluated:
             reasons = []
             if excluded_by["max_mean_ms"]:
                 reasons.append(
@@ -1549,8 +1570,8 @@ def search(
                     f"error rate > {body.constraints.max_error_rate} ({excluded_by['max_error_rate']})"
                 )
             report["no_winner_reason"] = (
-                "Nessuna configurazione completa rispetta tutti i vincoli impostati: "
-                + ", ".join(reasons)
+                "Nessuna configurazione rispetta tutti i vincoli impostati: "
+                + ", ".join(reasons or ["nessuna variante valutata valida"])
                 + ". Puoi comunque applicare manualmente una variante Pareto dalla tabella."
             )
         report["status"] = "completed"
