@@ -4,6 +4,8 @@
 
 AI Studio combines a visual **Flowgraph Studio** (25+ composable query/agent nodes) with reproducible indexing, document parsing, experiments, and live trace observability — running **100% locally** (Ollama, vLLM, LM Studio, or any OpenAI-compatible server) or via **OpenRouter**, with strict citation provenance and cost/token accounting.
 
+> **New here?** Jump straight to [Quick Start](#quick-start) or read the full [**User Guide (`docs/USER_GUIDE.md`)**](docs/USER_GUIDE.md) covering local AI setup, ingestion, FlowGraph Studio, Agents/MCP, Auto-Tune presets & constraints, and the `raglab` CLI.
+
 ---
 
 ## Key Capabilities
@@ -131,10 +133,13 @@ AI Studio is dual-licensed:
 
 ---
 
-## Additional Documentation (Italian)
+## Documentation
 
-- [Setup macOS](documentazione/SETUP_MACOS.md)
-- [Langfuse locale e Docker](documentazione/LANGFUSE_LOCALE.md)
-- [Valutazioni macOS Dev (Novera / MultiHop-RAG)](documentazione/VALUTAZIONE_MACOS_DEV.md)
-- [Progetto teorico Flowgraph](documentazione/PROGETTO_TEORICO_FLOWGRAPH.md)
-- [Analisi errori consulente](documentazione/ANALISI_ERRORI_CONSULENTE.md)
+- [**User Guide (`docs/USER_GUIDE.md`)**](docs/USER_GUIDE.md) — complete walkthrough: installation, `RAG_ALLOW_LOCAL_EXECUTION` & env flags, Ollama/local setup, ingestion, FlowGraph, Agents/MCP, Auto-Tune, and CLI reference.
+- [Roadmap (`ROADMAP.md`)](ROADMAP.md) — upcoming `v0.2.0+` milestones (Unified Project CLI).
+- **Technical Notes (Italian):**
+  - [Setup macOS](documentazione/SETUP_MACOS.md)
+  - [Langfuse locale e Docker](documentazione/LANGFUSE_LOCALE.md)
+  - [Valutazioni macOS Dev (Novera / MultiHop-RAG)](documentazione/VALUTAZIONE_MACOS_DEV.md)
+  - [Progetto teorico Flowgraph](documentazione/PROGETTO_TEORICO_FLOWGRAPH.md)
+  - [Analisi errori consulente](documentazione/ANALISI_ERRORI_CONSULENTE.md)
