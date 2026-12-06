@@ -35,6 +35,11 @@ jobs:
       - name: Ruff lint
         run: uv run --locked ruff check src tests scripts
 
+      - name: Prepare cache & E5 tokenizer
+        run: |
+          mkdir -p .cache
+          uv run --locked python -m raglab prepare --corpus .cache/fastapi-pilot
+
       - name: Pytest suite
         run: uv run --locked python -m pytest
 

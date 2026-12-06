@@ -299,6 +299,8 @@ def test_novera_answer_to_an_answer_does_not_hide_a_required_question(lab, monke
     from raglab import observability
 
     run_dir = Path("documentazione/valutazioni/novera-counselor-runs/20261116T092845Z-9125cb")
+    if not (run_dir / "result.json").is_file() or not (run_dir / "provider-calls.json").is_file():
+        pytest.skip("Archivio valutazioni locale assente")
     original_question, original_answer = json.loads((run_dir / "result.json").read_text())["report"][
         "messages"
     ]

@@ -186,6 +186,8 @@ def test_proof_rejects_lost_choices(lab, change):
 
 def test_recorded_glm_design_is_rejected_instead_of_silently_simplified():
     path = Path("documentazione/valutazioni/consulente-specialisti-2026-11-10/glm-full-1/result.json")
+    if not path.is_file():
+        pytest.skip("Archivio valutazioni locale assente")
     report = json.loads(path.read_text())["report"]
     design = PipelineDesign.model_validate(report["pipeline_design"])
     assert design.flowgraph_recipe.schema_version == 1

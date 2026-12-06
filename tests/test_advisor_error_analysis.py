@@ -30,6 +30,8 @@ def review_for(case, verdict="coherent"):
 
 
 def test_archive_reconstruction_preserves_calls_cost_unknowns_and_recovered_errors(monkeypatch):
+    if not (ARCHIVE / "provider-calls.json").is_file():
+        pytest.skip("Archivio valutazioni locale assente")
     import httpx
 
     def forbidden(*args, **kwargs):
@@ -50,6 +52,8 @@ def test_archive_reconstruction_preserves_calls_cost_unknowns_and_recovered_erro
 
 
 def test_historical_failed_tool_arguments_are_replayed_without_executing_tool():
+    if not (ARCHIVE / "provider-calls.json").is_file():
+        pytest.skip("Archivio valutazioni locale assente")
     calls = read_json(ARCHIVE / "provider-calls.json")["calls"]
     failure = next(
         call
