@@ -130,6 +130,7 @@ AI Studio is dual-licensed:
 
 - **Open Source / Community:** Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0`)** — see [`LICENSE`](LICENSE). Free for personal, academic, research, community, and AGPL-compliant deployments.
 - **Commercial License:** Available for companies that wish to use, embed, or offer AI Studio in proprietary products or hosted services without AGPL-3.0 obligations — see [`COMMERCIAL.md`](COMMERCIAL.md).
+- **Contributions & CLA:** By submitting a contribution, you agree to the **Contributor License Agreement** in [`CONTRIBUTING.md`](CONTRIBUTING.md#contributor-license-agreement-cla), allowing the project to distribute contributions under both AGPL-3.0 and the Commercial License.
 
 ---
 
