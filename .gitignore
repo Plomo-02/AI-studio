@@ -8,6 +8,7 @@ __pycache__/
 *.egg-info/
 .DS_Store
 *.tsbuildinfo
+.scratch/
 .env
 .env.*
 !.env.example

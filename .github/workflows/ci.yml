@@ -40,7 +40,8 @@ jobs:
 
       - name: Graph helpers check
         run: |
-          uv run python -c "from raglab.graphs import ChunkConfig, RetrievalConfig, default_graphs, migrate_graph; g = default_graphs(ChunkConfig(), RetrievalConfig())[1]; assert len(g.validate_graph()) >= 5; print('Graph helpers OK')"
+          node scripts/check_graph_helpers.mjs
+          uv run --locked python -c "from raglab.models import ChunkConfig, RetrievalConfig; from raglab.graphs import default_graphs; g = default_graphs(ChunkConfig(), RetrievalConfig())[1]; assert len(g.validate_graph()) >= 5; print('Graph helpers OK')"
 
       - name: Frontend tests (Vitest)
         run: npm --prefix frontend test
