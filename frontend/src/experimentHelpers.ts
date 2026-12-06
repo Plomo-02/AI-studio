@@ -72,6 +72,12 @@ export type ExperimentAxisInput = {
   values: unknown[];
 };
 
+export type ConstraintsInput = {
+  maxMeanMs?: number | null;
+  maxCostUsd?: number | null;
+  maxErrorRate?: number;
+};
+
 export type ExperimentRequestInput = {
   name: string;
   mode?: ExperimentMode;
@@ -94,6 +100,7 @@ export type ExperimentRequestInput = {
   ignoreCache?: boolean;
   exhaustive?: boolean;
   stage2TopK?: number;
+  constraints?: ConstraintsInput;
 };
 
 /** Build the payload sent to POST /api/experiments/plan and POST /api/experiments. */
@@ -124,5 +131,16 @@ export function buildExperimentRequest(input: ExperimentRequestInput) {
     ignore_cache: input.ignoreCache ?? false,
     exhaustive: input.exhaustive ?? false,
     stage2_top_k: input.stage2TopK ?? 5,
+    constraints: {
+      max_mean_ms:
+        input.constraints?.maxMeanMs != null && input.constraints.maxMeanMs > 0
+          ? input.constraints.maxMeanMs
+          : null,
+      max_cost_usd:
+        input.constraints?.maxCostUsd != null && input.constraints.maxCostUsd >= 0
+          ? input.constraints.maxCostUsd
+          : null,
+      max_error_rate: input.constraints?.maxErrorRate ?? 0,
+    },
   };
 }

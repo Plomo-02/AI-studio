@@ -78,6 +78,12 @@ class ApplyVariantRequest(Contract):
     variant_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
+class Constraints(Contract):
+    max_mean_ms: float | None = Field(default=None, gt=0)
+    max_cost_usd: float | None = Field(default=None, ge=0)
+    max_error_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
 class SearchRequest(Contract):
     name: str = Field(default="Confronto parametri", min_length=1, max_length=100)
     mode: Literal["single_graph", "multi_graph"] = "single_graph"
@@ -109,6 +115,7 @@ class SearchRequest(Contract):
     ignore_cache: bool = False
     exhaustive: bool = False
     stage2_top_k: int = Field(default=5, ge=1, le=20)
+    constraints: Constraints = Field(default_factory=Constraints)
 
 
 PRUNING_VARIANTS_THRESHOLD = 12
@@ -814,17 +821,76 @@ def plan(
 
 def aggregate(rows, objective, expected):
     valid = [r for r in rows if r.get("status") == "completed" and r.get("score") is not None]
+    failed = len(rows) - len(valid)
     complete = len(valid) == expected
     costs = [r.get("cost_usd") for r in rows]
+    total_cost = sum(costs) if rows and all(c is not None for c in costs) else None
     return {
         "complete": complete,
         "scored_questions": len(valid),
+        "failed_questions": failed,
         "expected_questions": expected,
+        "error_rate": (failed / len(rows)) if rows else 0.0,
         "score": statistics.mean(r["score"] for r in valid) if complete else None,
         "mean_ms": statistics.mean(r["duration_ms"] for r in rows) if rows else None,
-        "cost_usd": sum(costs) if all(c is not None for c in costs) else None,
+        "cost_usd": total_cost,
+        "mean_cost_usd": (total_cost / len(rows)) if total_cost is not None and rows else None,
         "objective": objective,
     }
+
+
+def _evaluate_constraints(summary: dict, constraints: Constraints) -> list[str]:
+    violations: list[str] = []
+    if constraints.max_mean_ms is not None:
+        mean_ms = summary.get("mean_ms")
+        if mean_ms is None or mean_ms > constraints.max_mean_ms:
+            violations.append("max_mean_ms")
+    if constraints.max_cost_usd is not None:
+        mean_cost = summary.get("mean_cost_usd")
+        if mean_cost is None or mean_cost > constraints.max_cost_usd:
+            violations.append("max_cost_usd")
+    error_rate = summary.get("error_rate", 0.0)
+    if error_rate > constraints.max_error_rate:
+        violations.append("max_error_rate")
+    return violations
+
+
+def compute_pareto_frontier(variants_list: list[dict]) -> None:
+    """Annotate every variant with `pareto: bool` across (score desc, mean_ms asc, mean_cost_usd asc)."""
+    candidates = []
+    for variant in variants_list:
+        variant["pareto"] = False
+        summary = variant.get("summary") or {}
+        if (
+            not variant.get("pruned")
+            and not variant.get("error")
+            and summary.get("score") is not None
+            and summary.get("mean_ms") is not None
+        ):
+            candidates.append(variant)
+    for a in candidates:
+        sa = a["summary"]["score"]
+        ma = a["summary"]["mean_ms"]
+        ca = a["summary"].get("mean_cost_usd")
+        dominated = False
+        for b in candidates:
+            if b is a:
+                continue
+            sb = b["summary"]["score"]
+            mb = b["summary"]["mean_ms"]
+            cb = b["summary"].get("mean_cost_usd")
+            if sb < sa or mb > ma:
+                continue
+            cost_ok = (cb is None and ca is None) or (cb is not None and (ca is None or cb <= ca))
+            if not cost_ok:
+                continue
+            strictly_better = (
+                sb > sa or mb < ma or (cb is not None and (ca is None or cb < ca))
+            )
+            if strictly_better:
+                dominated = True
+                break
+        a["pareto"] = not dominated
 
 
 def search(
@@ -865,6 +931,8 @@ def search(
         "cache_misses": 0,
         "variants": [],
         "best": None,
+        "no_winner_reason": None,
+        "constraint_summary": None,
         "holdout": [],
         "warnings": list(overview["warnings"]),
     }
@@ -1156,6 +1224,7 @@ def search(
                 if not record.get("error"):
                     record["stage"] = 2
 
+        compute_pareto_frontier(report["variants"])
         ranked = [v for v in report["variants"] if not v.get("pruned") and v["summary"]["complete"]]
         ranked.sort(
             key=lambda v: (
@@ -1167,28 +1236,54 @@ def search(
         )
         for position, candidate in enumerate(ranked, 1):
             candidate["rank"] = position
-        if ranked:
-            winner = ranked[0]
-            baseline = next((v for v in ranked if v["id"] == "baseline"), None)
+
+        excluded_by = {"max_mean_ms": 0, "max_cost_usd": 0, "max_error_rate": 0}
+        eligible = []
+        for candidate in ranked:
+            violations = _evaluate_constraints(candidate["summary"], body.constraints)
+            candidate["constraint_violations"] = violations
+            candidate["constraints_passed"] = len(violations) == 0
+            for key in violations:
+                excluded_by[key] += 1
+            if not violations:
+                eligible.append(candidate)
+
+        constraints_active = (
+            body.constraints.max_mean_ms is not None
+            or body.constraints.max_cost_usd is not None
+            or body.constraints.max_error_rate > 0.0
+        )
+        report["constraint_summary"] = {
+            "active": constraints_active,
+            "evaluated": len(ranked),
+            "passed": len(eligible),
+            "excluded_by": excluded_by,
+        }
+
+        if eligible:
+            winner = eligible[0]
+            baseline = next((v for v in eligible if v["id"] == "baseline"), None)
+            all_baseline = next((v for v in ranked if v["id"] == "baseline"), None)
+            ref_baseline = baseline or all_baseline
             report["best"] = {
                 "variant_id": winner["id"],
                 "graph": winner["graph"],
                 "changes": winner["changes"],
                 "score": winner["summary"]["score"],
-                "baseline_score": baseline["summary"]["score"] if baseline else None,
-                "improvement": winner["summary"]["score"] - baseline["summary"]["score"]
-                if baseline
+                "baseline_score": ref_baseline["summary"]["score"] if ref_baseline else None,
+                "improvement": winner["summary"]["score"] - ref_baseline["summary"]["score"]
+                if ref_baseline
                 else None,
                 "basis": "dev",
                 "reason": (
-                    "Migliore media sulla metrica scelta; a parità preferisce il costo noto minore e "
-                    "la configurazione attuale."
+                    "Migliore media sulla metrica scelta tra le varianti conformi ai vincoli; "
+                    "a parità preferisce il costo noto minore e la configurazione attuale."
                 ),
             }
             if body.validate_test and test:
                 for candidate in [
                     winner,
-                    *([baseline] if baseline and baseline["id"] != winner["id"] else []),
+                    *([all_baseline] if all_baseline and all_baseline["id"] != winner["id"] else []),
                 ]:
                     holdout_record = {
                         "variant_id": candidate["id"],
@@ -1207,6 +1302,26 @@ def search(
                         checkpoint()
                         if row.get("error") and "Budget complessivo" in row["error"]:
                             raise ConfigurationError(row["error"])
+        elif ranked:
+            reasons = []
+            if excluded_by["max_mean_ms"]:
+                reasons.append(
+                    f"latenza media > {body.constraints.max_mean_ms} ms ({excluded_by['max_mean_ms']})"
+                )
+            if excluded_by["max_cost_usd"]:
+                reasons.append(
+                    f"costo medio > ${body.constraints.max_cost_usd} o sconosciuto "
+                    f"({excluded_by['max_cost_usd']})"
+                )
+            if excluded_by["max_error_rate"]:
+                reasons.append(
+                    f"error rate > {body.constraints.max_error_rate} ({excluded_by['max_error_rate']})"
+                )
+            report["no_winner_reason"] = (
+                "Nessuna configurazione completa rispetta tutti i vincoli impostati: "
+                + ", ".join(reasons)
+                + ". Puoi comunque applicare manualmente una variante Pareto dalla tabella."
+            )
         report["status"] = "completed"
     except ExecutionCancelledError as error:
         report["status"] = "cancelled"
