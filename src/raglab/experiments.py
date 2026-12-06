@@ -21,7 +21,7 @@ from raglab.embeddings import resolve_embedding_config
 from raglab.generation import ConfigurationError
 from raglab.graph_studio import execution_plan
 from raglab.graphs import Graph
-from raglab.judging import judge_answer
+from raglab.judging import JUDGE_VERSION, judge_answer
 from raglab.metrics import retrieval_quality, run_metrics
 from raglab.models import ChunkConfig, Contract, Hit, RetrievalConfig, digest
 from raglab.pipeline import Ledger
@@ -106,6 +106,24 @@ class SearchRequest(Contract):
     validate_test: bool = True
     judge_provider_id: ProviderId | None = None
     judge_model: ModelName | None = None
+    ignore_cache: bool = False
+    exhaustive: bool = False
+    stage2_top_k: int = Field(default=5, ge=1, le=20)
+
+
+PRUNING_VARIANTS_THRESHOLD = 12
+PRUNING_RUNS_THRESHOLD = 120
+_PREGEN_NODE_TYPES = {
+    "index_ref",
+    "retrieve",
+    "mmr",
+    "rerank",
+    "context",
+    "graph_retrieve",
+    "hyde",
+    "multi_query",
+    "rewrite",
+}
 
 
 def bypass_node(raw_graph: dict, node_id: str) -> dict:
@@ -339,6 +357,177 @@ def _estimate_candidate_contextual_calls(
     return total_calls, None
 
 
+def _resolved_provider_signature(
+    graph_raw: dict,
+    store,
+    embedding_config,
+    objective: str,
+    generate_flag: bool,
+    judge_info: dict | None,
+    *,
+    generator=None,
+    task_generator=None,
+    judge_generator=None,
+    embedder=None,
+    reranker=None,
+) -> dict:
+    """Build deterministic signature of effective providers/models so cache invalidates cleanly."""
+    eff_emb = embedder.config if embedder is not None else embedding_config
+    sig: dict[str, Any] = {
+        "embedding": {
+            "provider_id": getattr(eff_emb, "provider_id", None),
+            "base_url": getattr(eff_emb, "base_url", None),
+            "model": getattr(eff_emb, "model", None),
+            "dimensions": getattr(eff_emb, "dimensions", None),
+        },
+        "nodes": {},
+    }
+    if generate_flag:
+        if generator is not None:
+            cfg = getattr(generator, "config", None)
+            sig["generation"] = {
+                "provider_id": getattr(cfg, "provider_id", "injected"),
+                "base_url": getattr(cfg, "base_url", None),
+                "model": getattr(cfg, "model", None),
+            }
+        else:
+            try:
+                cfg = resolve_client_config(store, role="generation")
+                sig["generation"] = {
+                    "provider_id": cfg.provider_id,
+                    "base_url": cfg.base_url,
+                    "model": cfg.model,
+                }
+            except ConfigurationError:
+                sig["generation"] = {"unconfigured": True}
+    if task_generator is not None:
+        tcfg = getattr(task_generator, "config", None)
+        sig["task"] = {
+            "provider_id": getattr(tcfg, "provider_id", "injected"),
+            "base_url": getattr(tcfg, "base_url", None),
+            "model": getattr(tcfg, "model", None),
+        }
+    for node in graph_raw.get("nodes", []):
+        params = node.get("parameters") or {}
+        node_pid = params.get("provider_id")
+        node_model = params.get("model")
+        node_type = node.get("type")
+        role: Literal["generation", "rerank"] = "rerank" if node_type == "rerank" else "generation"
+        if node_type == "rerank" and params.get("mode") == "llm_rerank":
+            role = "generation"
+        if node_pid is not None or node_model is not None or node_type == "rerank":
+            if node_type == "rerank" and reranker is not None:
+                rcfg = getattr(reranker, "config", None)
+                sig["nodes"][node["id"]] = {
+                    "provider_id": getattr(rcfg, "provider_id", "injected"),
+                    "model": getattr(rcfg, "model", node_model),
+                }
+            elif node_type == "rerank" and params.get("mode") == "cross_encoder_local":
+                sig["nodes"][node["id"]] = {"mode": "cross_encoder_local", "model": node_model}
+            else:
+                try:
+                    rcfg = resolve_client_config(store, role=role, provider_id=node_pid, model=node_model)
+                    sig["nodes"][node["id"]] = {
+                        "provider_id": rcfg.provider_id,
+                        "base_url": rcfg.base_url,
+                        "model": rcfg.model,
+                    }
+                except ConfigurationError:
+                    sig["nodes"][node["id"]] = {"provider_id": node_pid, "model": node_model}
+    if objective in JUDGED:
+        if judge_generator is not None and not (judge_info or {}).get("provider_id"):
+            jcfg = getattr(judge_generator, "config", None)
+            sig["judge"] = {
+                "provider_id": getattr(jcfg, "provider_id", "injected"),
+                "base_url": getattr(jcfg, "base_url", None),
+                "model": getattr(jcfg, "model", None),
+                "rubric": JUDGE_VERSION,
+            }
+        else:
+            j_pid = (judge_info or {}).get("provider_id")
+            j_model = (judge_info or {}).get("model")
+            try:
+                jcfg = resolve_client_config(store, role="generation", provider_id=j_pid, model=j_model)
+                sig["judge"] = {
+                    "provider_id": jcfg.provider_id,
+                    "base_url": jcfg.base_url,
+                    "model": jcfg.model,
+                    "rubric": JUDGE_VERSION,
+                }
+            except ConfigurationError:
+                sig["judge"] = {"provider_id": j_pid, "model": j_model, "rubric": JUDGE_VERSION}
+    return sig
+
+
+def _trial_cache_key(
+    graph_raw: dict,
+    question: Item,
+    generate_flag: bool,
+    objective: str,
+    evaluation_k: int,
+    provider_signature: dict,
+) -> str:
+    return digest(
+        {
+            "v": 1,
+            "graph_hash": Graph.model_validate(graph_raw).semantic_hash(),
+            "question_id": question.id,
+            "question_hash": digest(question.model_dump(mode="json")),
+            "generate": generate_flag,
+            "objective": objective,
+            "evaluation_k": evaluation_k,
+            "provider_signature": provider_signature,
+        }
+    )
+
+
+def _read_cached_trial(store, key: str) -> dict | None:
+    path = store.root / "experiment-cache" / f"{key}.json"
+    if not path.is_file():
+        return None
+    try:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(cached, dict) or cached.get("status") != "completed" or cached.get("score") is None:
+        return None
+    return cached
+
+
+def _write_cached_trial(store, key: str, row: dict) -> None:
+    if row.get("status") != "completed" or row.get("score") is None:
+        return
+    cache_dir = store.root / "experiment-cache"
+    cache_dir.mkdir(exist_ok=True)
+    write_json(cache_dir / f"{key}.json", row)
+
+
+def _select_stage1_questions(dev: list[Item]) -> list[Item]:
+    if len(dev) <= 5:
+        return list(dev)
+    k = min(len(dev), max(5, round(len(dev) * 0.3)))
+    return [dev[int(i * len(dev) / k)] for i in range(k)]
+
+
+def _is_pre_generation_only_sweep(body: SearchRequest, stage1_questions: list[Item]) -> bool:
+    if body.objective not in JUDGED or body.mode != "single_graph":
+        return False
+    if not stage1_questions or not all(q.answerable and q.evidence_sets for q in stage1_questions):
+        return False
+    by_id = {n.id: n for n in body.graph.nodes}
+    for axis in body.axes:
+        node = by_id.get(axis.node_id)
+        if node is None or node.type not in _PREGEN_NODE_TYPES:
+            return False
+        if not axis.field.startswith("chunking.") and axis.field.endswith(("model", "provider_id", "prompt")):
+            return False
+    for toggle in body.structural_toggles:
+        node = by_id.get(toggle.node_id)
+        if node is None or node.type not in PASSTHROUGH_PORTS:
+            return False
+    return True
+
+
 def _resolve_judge_info(body, store, *, judge_generator=None) -> dict[str, str | None] | None:
     """Validate optional judge provider/model overrides and resolve effective judge metadata."""
     if body.judge_provider_id is not None:
@@ -378,7 +567,75 @@ def _resolve_judge_info(body, store, *, judge_generator=None) -> dict[str, str |
         }
 
 
-def plan(body, store, embedding_config, task_generator=None, *, counter=None, judge_generator=None):
+def _stage1_rank_eligible(records, objective, stage1_expected):
+    eligible = []
+    for record in records:
+        s1_summary = record.get("stage1_summary") or aggregate(
+            record.get("rows", []), objective, stage1_expected
+        )
+        if not record.get("error") and s1_summary["complete"]:
+            eligible.append((record, s1_summary))
+    eligible.sort(
+        key=lambda item: (
+            -item[1]["score"],
+            item[1]["cost_usd"] if item[1]["cost_usd"] is not None else math.inf,
+            item[0]["id"] != "baseline",
+            item[0]["id"],
+        )
+    )
+    return [item[0] for item in eligible]
+
+
+def _pruning_plan_for(body, candidates, dev, details, *, pruning_generate_calls=None):
+    should_prune = (
+        not body.exhaustive
+        and len(dev) > 5
+        and (
+            len(candidates) > PRUNING_VARIANTS_THRESHOLD
+            or len(candidates) * len(dev) > PRUNING_RUNS_THRESHOLD
+        )
+    )
+    if not should_prune:
+        return {
+            "active": False,
+            "stage1_questions": len(dev),
+            "total_dev_questions": len(dev),
+            "finalists_limit": len(candidates),
+            "pregen_screening": False,
+            "stage1_objective": body.objective,
+            "reason": None,
+        }, []
+    stage1_questions = _select_stage1_questions(dev)
+    pregen = _is_pre_generation_only_sweep(body, stage1_questions)
+    return (
+        {
+            "active": True,
+            "stage1_questions": len(stage1_questions),
+            "total_dev_questions": len(dev),
+            "finalists_limit": body.stage2_top_k,
+            "pregen_screening": pregen,
+            "stage1_objective": "evidence_recall_at_5" if pregen else body.objective,
+            "reason": (
+                f"Potatura a 2 fasi attiva: {len(candidates)} varianti × {len(dev)} dev "
+                f"(Fase 1 su {len(stage1_questions)} domande, Fase 2 su baseline + top {body.stage2_top_k})."
+            ),
+        },
+        stage1_questions,
+    )
+
+
+def plan(
+    body,
+    store,
+    embedding_config,
+    task_generator=None,
+    *,
+    counter=None,
+    judge_generator=None,
+    generator=None,
+    embedder=None,
+    reranker=None,
+):
     judge_info = _resolve_judge_info(body, store, judge_generator=judge_generator)
     base = store.load_index(body.index_id)
     dataset = load_dataset(store, body.dataset_id, base)
@@ -400,9 +657,10 @@ def plan(body, store, embedding_config, task_generator=None, *, counter=None, ju
     ):
         raise ValueError("La correttezza richiede una risposta di riferimento per ogni domanda rispondibile")
     candidates = variants(body, base, store)
-    calls, details = 0, []
+    calls, pregen_s1_calls, details = 0, 0, []
     for candidate in candidates:
         estimate = None
+        pregen_est = None
         contextual_calls = 0
         if not candidate.get("error"):
             try:
@@ -415,34 +673,107 @@ def plan(body, store, embedding_config, task_generator=None, *, counter=None, ju
                     max_api_calls=body.per_query_calls,
                     task_generator=task_generator,
                 )
+                if body.objective in JUDGED:
+                    pregen_est = execution_plan(
+                        Graph.model_validate(candidate["graph"]),
+                        base,
+                        store,
+                        embedding_config,
+                        generate=False,
+                        max_api_calls=body.per_query_calls,
+                        task_generator=task_generator,
+                    )
                 if not estimate["can_run"]:
                     candidate["error"] = "; ".join(estimate["warnings"])
-                calls += (estimate["max_api_calls_estimate"] + int(body.objective in JUDGED)) * len(dev)
                 contextual_calls, ctx_error = _estimate_candidate_contextual_calls(
                     candidate, base, store, task_generator, counter
                 )
                 calls += contextual_calls
+                pregen_s1_calls += contextual_calls
                 if ctx_error and not candidate.get("error"):
                     candidate["error"] = ctx_error
             except ValueError as error:
                 candidate["error"] = str(error)
+        per_q_full = (
+            estimate["max_api_calls_estimate"] + int(body.objective in JUDGED) if estimate else None
+        )
+        per_q_pregen = pregen_est["max_api_calls_estimate"] if pregen_est else per_q_full
         details.append(
             {
                 "id": candidate["id"],
                 "changes": candidate["changes"],
                 "error": candidate.get("error"),
-                "max_calls_per_question": estimate["max_api_calls_estimate"] + int(body.objective in JUDGED)
-                if estimate
-                else None,
+                "max_calls_per_question": per_q_full,
+                "max_calls_pregen_per_question": per_q_pregen,
                 "contextual_calls": contextual_calls,
                 "prepares_chunking": bool(candidate["chunking"]),
             }
         )
+
+    pruning, stage1_questions = _pruning_plan_for(body, candidates, dev, details)
+    if pruning["active"]:
+        s1_count = pruning["stage1_questions"]
+        s2_candidates = min(len(candidates), body.stage2_top_k + 1)
+        if pruning["pregen_screening"]:
+            calls += sum((d["max_calls_pregen_per_question"] or 0) * s1_count for d in details)
+            max_per_q = max((d["max_calls_per_question"] or 0 for d in details), default=0)
+            calls += max_per_q * len(dev) * s2_candidates
+            runs = (
+                len(candidates) * s1_count
+                + s2_candidates * len(dev)
+                + (2 * len(test) if body.validate_test and test else 0)
+            )
+        else:
+            calls += sum((d["max_calls_per_question"] or 0) * s1_count for d in details)
+            max_per_q = max((d["max_calls_per_question"] or 0 for d in details), default=0)
+            calls += max_per_q * max(0, len(dev) - s1_count) * s2_candidates
+            runs = (
+                len(candidates) * s1_count
+                + s2_candidates * max(0, len(dev) - s1_count)
+                + (2 * len(test) if body.validate_test and test else 0)
+            )
+    else:
+        calls += sum((d["max_calls_per_question"] or 0) * len(dev) for d in details)
+        runs = len(candidates) * len(dev) + (2 * len(test) if body.validate_test else 0)
+
     if body.validate_test and test:
         calls += max((d["max_calls_per_question"] or 0 for d in details), default=0) * len(test) * 2
-    runs = len(candidates) * len(dev) + (2 * len(test) if body.validate_test else 0)
     if runs > body.max_runs:
         raise ValueError(f"Sono previste fino a {runs} run: aumenta il limite o riduci griglia e dataset")
+
+    est_cache_hits = 0
+    if not body.ignore_cache:
+        check_questions = stage1_questions if pruning["active"] else dev
+        check_obj = pruning["stage1_objective"]
+        check_gen = False if pruning["pregen_screening"] else (body.objective in JUDGED)
+        for candidate in candidates:
+            if candidate.get("error") or candidate.get("chunking"):
+                continue
+            sig = _resolved_provider_signature(
+                candidate["graph"],
+                store,
+                embedding_config,
+                check_obj,
+                check_gen,
+                judge_info,
+                generator=generator,
+                task_generator=task_generator,
+                judge_generator=judge_generator,
+                embedder=embedder,
+                reranker=reranker,
+            )
+            for question in check_questions:
+                key = _trial_cache_key(
+                    candidate["graph"],
+                    question,
+                    check_gen,
+                    check_obj,
+                    body.evaluation_k,
+                    sig,
+                )
+                if _read_cached_trial(store, key) is not None:
+                    est_cache_hits += 1
+
     warnings = []
     if len(dev) < 10:
         warnings.append("Poche domande dev: il risultato può dipendere molto dagli esempi scelti.")
@@ -468,6 +799,8 @@ def plan(body, store, embedding_config, task_generator=None, *, counter=None, ju
             "variant_count": len(candidates),
             "max_runs": runs,
             "max_api_calls_estimate": calls,
+            "estimated_cache_hits": est_cache_hits,
+            "pruning": pruning,
             "objective": body.objective,
             "judge": judge_info,
             "warnings": warnings,
@@ -514,8 +847,12 @@ def search(
         task_generator,
         counter=counter,
         judge_generator=judge_generator,
+        generator=generator,
+        embedder=embedder,
+        reranker=reranker,
     )
     original_active = store.load_index().id
+    pruning = overview["pruning"]
     report = {
         "name": body.name,
         "created_at": datetime.now(UTC).isoformat(),
@@ -523,6 +860,9 @@ def search(
         "request": body.model_dump(mode="json"),
         "plan": overview,
         "judge": overview.get("judge"),
+        "pruning": pruning,
+        "cache_hits": 0,
+        "cache_misses": 0,
         "variants": [],
         "best": None,
         "holdout": [],
@@ -531,9 +871,53 @@ def search(
     budget = RequestBudget(body.max_api_calls, body.max_estimated_tokens)
     budget_token = current_budget.set(budget)
 
-    def trial(candidate, question, split):
+    def trial(candidate, question, split, *, trial_objective=None, trial_generate=None):
         checkpoint()
         emit("trial_started", variant_id=candidate["id"], question_id=question.id, split=split)
+        effective_objective = trial_objective or body.objective
+        effective_generate = (
+            (effective_objective in JUDGED) if trial_generate is None else bool(trial_generate)
+        )
+        sig = _resolved_provider_signature(
+            candidate["graph"],
+            store,
+            embedding_config,
+            effective_objective,
+            effective_generate,
+            report.get("judge"),
+            generator=generator,
+            task_generator=task_generator,
+            judge_generator=judge_generator,
+            embedder=embedder,
+            reranker=reranker,
+        )
+        cache_key = _trial_cache_key(
+            candidate["graph"],
+            question,
+            effective_generate,
+            effective_objective,
+            body.evaluation_k,
+            sig,
+        )
+        if not body.ignore_cache:
+            cached = _read_cached_trial(store, cache_key)
+            if cached is not None:
+                report["cache_hits"] += 1
+                row = {
+                    **cached,
+                    "split": split,
+                    "cached": True,
+                }
+                emit(
+                    "trial_finished",
+                    variant_id=candidate["id"],
+                    question_id=question.id,
+                    status=row["status"],
+                    score=row["score"],
+                )
+                return row
+
+        report["cache_misses"] += 1
         index = store.load_index(body.index_id)
         result = query(
             question.question,
@@ -542,7 +926,7 @@ def search(
             counter,
             RetrievalConfig(),
             graph=Graph.model_validate(candidate["graph"]),
-            generate=body.objective in JUDGED,
+            generate=effective_generate,
             generator=generator,
             task_generator=task_generator,
             embedder=embedder,
@@ -559,12 +943,12 @@ def search(
             body.evaluation_k,
         )
         score = (
-            metrics.get(body.objective)
-            if body.objective == "context_evidence_recall"
-            else quality.get(body.objective)
+            metrics.get(effective_objective)
+            if effective_objective == "context_evidence_recall"
+            else quality.get(effective_objective)
         )
         judgment = None
-        if body.objective in JUDGED and result["status"] == "completed":
+        if effective_objective in JUDGED and effective_generate and result["status"] == "completed":
             judge_ledger = Ledger(store, result["run_id"] + "-judge", 1, body.max_estimated_tokens)
             judge_ledger.begin("evaluation_judge")
             reference = question if question.expected_answer or not question.answerable else None
@@ -601,7 +985,7 @@ def search(
             )
             store.save_judgment(result["run_id"], judgment)
             if judgment["status"] == "completed":
-                score = judgment["grades"][body.objective]["score"]
+                score = judgment["grades"][effective_objective]["score"]
         reference = question.reference()
         store.save_web_metadata(
             result["run_id"],
@@ -614,6 +998,7 @@ def search(
             "question_id": question.id,
             "run_id": result["run_id"],
             "split": split,
+            "cached": False,
             "status": "completed"
             if result["status"] in {"completed", "retrieval_only"} and score is not None
             else "failed",
@@ -626,6 +1011,7 @@ def search(
         }
         if row["score"] is None and not row["error"]:
             row["error"] = "La metrica scelta non è valutabile per questa risposta"
+        _write_cached_trial(store, cache_key, row)
         emit(
             "trial_finished",
             variant_id=candidate["id"],
@@ -635,38 +1021,63 @@ def search(
         )
         return row
 
+    def prepare_chunking(candidate, record):
+        raw = copy.deepcopy(candidate["graph"])
+        for identifier, config in candidate["chunking"].items():
+            from raglab.chunking_service import chunk_job
+
+            node = next(n for n in raw["nodes"] if n["id"] == identifier)
+            selected = store.load_index(node["parameters"].get("index_id") or body.index_id)
+            snapshot, _ = chunk_job(
+                selected,
+                ChunkConfig.model_validate(config),
+                counter,
+                store,
+                cancel_check=checkpoint,
+                generator=task_generator or generator,
+            )
+            node["parameters"]["index_id"] = snapshot.id
+        candidate["graph"] = raw
+        record["graph"] = raw
+        store.activate_index(original_active)
+
     try:
+        stage1_questions = _select_stage1_questions(dev) if pruning["active"] else list(dev)
+        stage1_objective = pruning["stage1_objective"]
+        stage1_generate = False if pruning["pregen_screening"] else (body.objective in JUDGED)
+
         for candidate in candidates:
             checkpoint()
-            record = {**copy.deepcopy(candidate), "rows": []}
+            record = {
+                **copy.deepcopy(candidate),
+                "rows": [],
+                "stage": 1,
+                "pruned": False,
+            }
             report["variants"].append(record)
             if candidate.get("error"):
                 record["summary"] = aggregate([], body.objective, len(dev))
                 update(report)
                 continue
             try:
-                raw = copy.deepcopy(candidate["graph"])
-                for identifier, config in candidate["chunking"].items():
-                    from raglab.chunking_service import chunk_job
-
-                    node = next(n for n in raw["nodes"] if n["id"] == identifier)
-                    selected = store.load_index(node["parameters"].get("index_id") or body.index_id)
-                    snapshot, _ = chunk_job(
-                        selected,
-                        ChunkConfig.model_validate(config),
-                        counter,
-                        store,
-                        cancel_check=checkpoint,
-                        generator=task_generator or generator,
+                prepare_chunking(candidate, record)
+                for question in stage1_questions:
+                    row = trial(
+                        candidate,
+                        question,
+                        "dev",
+                        trial_objective=stage1_objective,
+                        trial_generate=stage1_generate,
                     )
-                    node["parameters"]["index_id"] = snapshot.id
-                candidate["graph"] = raw
-                record["graph"] = raw
-                store.activate_index(original_active)
-                for question in dev:
-                    row = trial(candidate, question, "dev")
                     record["rows"].append(row)
-                    record["summary"] = aggregate(record["rows"], body.objective, len(dev))
+                    s1_summary = aggregate(record["rows"], stage1_objective, len(stage1_questions))
+                    record["stage1_summary"] = s1_summary
+                    record["stage1_score"] = s1_summary["score"]
+                    record["summary"] = (
+                        aggregate(record["rows"], body.objective, len(dev))
+                        if not pruning["pregen_screening"]
+                        else aggregate([], body.objective, len(dev))
+                    )
                     update(report)
                     checkpoint()
                     if row.get("error") and "Budget complessivo" in row["error"]:
@@ -675,9 +1086,77 @@ def search(
                 raise
             except (ValueError, OSError) as error:
                 record["error"] = str(error)
-            record["summary"] = aggregate(record["rows"], body.objective, len(dev))
+            s1_summary = aggregate(record["rows"], stage1_objective, len(stage1_questions))
+            record["stage1_summary"] = s1_summary
+            record["stage1_score"] = s1_summary["score"]
+            record["summary"] = (
+                aggregate(record["rows"], body.objective, len(dev))
+                if not pruning["pregen_screening"]
+                else aggregate([], body.objective, len(dev))
+            )
             update(report)
-        ranked = [v for v in report["variants"] if v["summary"]["complete"]]
+
+        if pruning["active"]:
+            stage1_ranked = _stage1_rank_eligible(
+                report["variants"], stage1_objective, len(stage1_questions)
+            )
+            finalist_ids = []
+            baseline_rec = next(
+                (r for r in report["variants"] if r["id"] == "baseline" and not r.get("error")), None
+            )
+            if baseline_rec is not None:
+                finalist_ids.append("baseline")
+            for rec in stage1_ranked:
+                if rec["id"] != "baseline" and len(finalist_ids) < (
+                    body.stage2_top_k + (1 if baseline_rec is not None else 0)
+                ):
+                    finalist_ids.append(rec["id"])
+            finalist_set = set(finalist_ids)
+            stage1_q_ids = {q.id for q in stage1_questions}
+
+            for record in report["variants"]:
+                if record["id"] not in finalist_set:
+                    if not record.get("error"):
+                        record["pruned"] = True
+                        record["prune_reason"] = "Scartata nella potatura a 2 fasi (Fase 1)"
+                    update(report)
+                    continue
+                checkpoint()
+                record["stage"] = 2
+                record["pruned"] = False
+                if pruning["pregen_screening"]:
+                    record["rows"] = []
+                    remaining_questions = list(dev)
+                else:
+                    remaining_questions = [q for q in dev if q.id not in stage1_q_ids]
+                candidate = next(c for c in candidates if c["id"] == record["id"])
+                try:
+                    for question in remaining_questions:
+                        row = trial(
+                            candidate,
+                            question,
+                            "dev",
+                            trial_objective=body.objective,
+                            trial_generate=body.objective in JUDGED,
+                        )
+                        record["rows"].append(row)
+                        record["summary"] = aggregate(record["rows"], body.objective, len(dev))
+                        update(report)
+                        checkpoint()
+                        if row.get("error") and "Budget complessivo" in row["error"]:
+                            raise ConfigurationError(row["error"])
+                except ConfigurationError:
+                    raise
+                except (ValueError, OSError) as error:
+                    record["error"] = str(error)
+                record["summary"] = aggregate(record["rows"], body.objective, len(dev))
+                update(report)
+        else:
+            for record in report["variants"]:
+                if not record.get("error"):
+                    record["stage"] = 2
+
+        ranked = [v for v in report["variants"] if not v.get("pruned") and v["summary"]["complete"]]
         ranked.sort(
             key=lambda v: (
                 -v["summary"]["score"],
@@ -797,6 +1276,9 @@ def install(
                 task_generator,
                 counter=get_counter(),
                 judge_generator=judge_generator,
+                generator=generator,
+                embedder=embedder,
+                reranker=reranker,
             )[0]
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
@@ -850,6 +1332,9 @@ def install(
                 task_generator,
                 counter=get_counter(),
                 judge_generator=judge_generator,
+                generator=generator,
+                embedder=embedder,
+                reranker=reranker,
             )[0]
             if not overview["can_run"]:
                 raise ValueError("Nessuna configurazione eseguibile nella griglia")
@@ -878,6 +1363,9 @@ def install(
             "variants": [],
             "plan": overview,
             "judge": overview.get("judge"),
+            "pruning": overview.get("pruning"),
+            "cache_hits": 0,
+            "cache_misses": 0,
         }
         job["report"] = initial
         with jobs_lock:

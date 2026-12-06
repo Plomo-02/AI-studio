@@ -91,6 +91,9 @@ export type ExperimentRequestInput = {
   validateTest: boolean;
   judgeProviderId?: string | null;
   judgeModel?: string | null;
+  ignoreCache?: boolean;
+  exhaustive?: boolean;
+  stage2TopK?: number;
 };
 
 /** Build the payload sent to POST /api/experiments/plan and POST /api/experiments. */
@@ -118,5 +121,8 @@ export function buildExperimentRequest(input: ExperimentRequestInput) {
     validate_test: input.validateTest,
     judge_provider_id: providerId,
     judge_model: model,
+    ignore_cache: input.ignoreCache ?? false,
+    exhaustive: input.exhaustive ?? false,
+    stage2_top_k: input.stage2TopK ?? 5,
   };
 }
