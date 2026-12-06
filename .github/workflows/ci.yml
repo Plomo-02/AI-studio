@@ -33,10 +33,10 @@ jobs:
         run: npm --prefix frontend ci
 
       - name: Ruff lint
-        run: uv run ruff check src tests scripts
+        run: uv run --locked ruff check src tests scripts
 
       - name: Pytest suite
-        run: uv run pytest
+        run: uv run --locked python -m pytest
 
       - name: Graph helpers check
         run: |
