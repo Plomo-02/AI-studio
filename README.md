@@ -89,7 +89,10 @@ npm --prefix frontend run dev
   uv sync --extra local-ml
   ```
 - **Security Flags:**
-  - `RAG_ALLOW_LOCAL_EXECUTION=1` — Required to execute custom Python tools (`python -I`) and local `stdio` MCP servers. Leave unset (`0`) in untrusted multi-tenant deployments.
+  - `RAG_ALLOW_LOCAL_EXECUTION=1` — **Opt-in execution guardrail** (disabled by default):
+    - **What it unlocks:** custom user-defined **Python tools** (executed via isolated `python -I` subprocesses + *"Testa script"*) and local **`stdio` MCP servers** (`npx`, `python`, etc.).
+    - **What still works when unset (`0`):** everything else runs normally — FlowGraph workflows (including local Ollama/vLLM/LM Studio), document ingestion, chunking, embeddings, reranking, Auto-Tune, local LLM-as-a-Judge, `SKILL.md` skills, HTTP endpoint tools, and remote `http` MCP servers. When disabled, only custom Python tools and `stdio` MCP servers are blocked with a UI notice.
+    - **Why opt-in:** prevents arbitrary code/command execution on the host in shared or multi-tenant deployments. Safe to enable (`=1`) on your personal workstation.
   - `RAG_ALLOW_PRIVATE_PROVIDER_HOSTS=1` — Opt-in for AI provider endpoints on private LAN IPs (`localhost` / `127.0.0.1` are allowed by default).
 - **Optional Langfuse Tracing:** `uv sync --extra observability` (see [`documentazione/LANGFUSE_LOCALE.md`](documentazione/LANGFUSE_LOCALE.md)).
 
