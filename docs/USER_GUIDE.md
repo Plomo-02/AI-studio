@@ -3,6 +3,7 @@
 A practical end-to-end manual for installing, configuring, running, and benchmarking RAG pipelines and agentic workflows in **AI Studio** (`v0.1.0`) — 100% locally or with cloud providers.
 
 > Looking for a 30-second setup? See the [Quick Start](../README.md#quick-start) in [`README.md`](../README.md).  
+> Want to contribute, inspect the architecture, or run developer test suites? See the [**Technical & Contributor Guide**](TECHNICAL_GUIDE.md).  
 > Interested in upcoming `v0.2.0+` work (including the Unified Project CLI)? See [`ROADMAP.md`](../ROADMAP.md).
 
 ---
@@ -18,7 +19,7 @@ A practical end-to-end manual for installing, configuring, running, and benchmar
 - [7. Agents, Skills, Python Tools & MCP](#7-agents-skills-python-tools--mcp)
 - [8. Golden Datasets & Auto-Tune](#8-golden-datasets--auto-tune)
 - [9. Results, A/B Comparison & Technical Export v2](#9-results-ab-comparison--technical-export-v2)
-- [10. CLI Reference, End-to-End Verification & Troubleshooting](#10-cli-reference-end-to-end-verification--troubleshooting)
+- [10. CLI Reference & Troubleshooting](#10-cli-reference--troubleshooting)
 
 ---
 
@@ -57,16 +58,6 @@ On **macOS**, three convenience scripts are also provided:
 - [`scripts/bootstrap-macos.sh`](../scripts/bootstrap-macos.sh) — syncs Python 3.12 via `uv` and downloads Node 24 locally into `.tools/`
 - [`scripts/build-ui.sh`](../scripts/build-ui.sh) — runs `npm ci` + `npm run build`
 - [`scripts/start-ui.sh`](../scripts/start-ui.sh) — starts `raglab serve` (prepend `RAG_ALLOW_LOCAL_EXECUTION=1` if you want Python tools and local `stdio` MCP enabled)
-
-### Development Mode (Hot-Reload UI + API)
-
-```bash
-# Terminal 1: FastAPI backend on :8000
-RAG_ALLOW_LOCAL_EXECUTION=1 .venv/bin/raglab serve --port 8000
-
-# Terminal 2: Vite dev server (proxies /api to :8000)
-npm --prefix frontend run dev
-```
 
 ### Optional Extras
 
@@ -262,7 +253,7 @@ Click **Auto-Tune** directly in the FlowGraph toolbar to systematically search f
 
 ---
 
-## 10. CLI Reference, End-to-End Verification & Troubleshooting
+## 10. CLI Reference & Troubleshooting
 
 ### CLI Commands (`raglab`)
 
@@ -297,19 +288,6 @@ RAG_ALLOW_LOCAL_EXECUTION=1 .venv/bin/raglab serve --port 8000
 
 # Inspect exact source excerpt cited in a run
 .venv/bin/raglab source <run_id> S1
-```
-
-### Automated Verification Suites
-
-```bash
-# Full offline verification gate: ruff, pytest, graph helpers, tsc, vitest, vite build
-bash scripts/verify.sh
-
-# Full Playwright E2E suite in headless Chrome (zero paid API calls)
-uv run --locked python scripts/check_workbench_e2e.py
-
-# Advisor contract verification in headless Chrome
-uv run --locked python scripts/check_advisor_contracts.py
 ```
 
 ### Troubleshooting

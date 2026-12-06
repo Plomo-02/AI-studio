@@ -4,7 +4,7 @@
 
 AI Studio combines a visual **Flowgraph Studio** (25+ composable query/agent nodes) with reproducible indexing, document parsing, experiments, and live trace observability — running **100% locally** (Ollama, vLLM, LM Studio, or any OpenAI-compatible server) or via **OpenRouter**, with strict citation provenance and cost/token accounting.
 
-> **New here?** Jump straight to [Quick Start](#quick-start) or read the full [**User Guide (`docs/USER_GUIDE.md`)**](docs/USER_GUIDE.md) covering local AI setup, ingestion, FlowGraph Studio, Agents/MCP, Auto-Tune presets & constraints, and the `raglab` CLI.
+> **Documentation:** Jump to [Quick Start](#quick-start), read the [**User Guide (`docs/USER_GUIDE.md`)**](docs/USER_GUIDE.md) to use AI Studio end-to-end, or check the [**Technical & Contributor Guide (`docs/TECHNICAL_GUIDE.md`)**](docs/TECHNICAL_GUIDE.md) for architecture and extension playbooks.
 
 ---
 
@@ -135,9 +135,11 @@ AI Studio is dual-licensed:
 
 ## Documentation
 
-- [**User Guide (`docs/USER_GUIDE.md`)**](docs/USER_GUIDE.md) — complete walkthrough: installation, `RAG_ALLOW_LOCAL_EXECUTION` & env flags, Ollama/local setup, ingestion, FlowGraph, Agents/MCP, Auto-Tune, and CLI reference.
-- [Roadmap (`ROADMAP.md`)](ROADMAP.md) — upcoming `v0.2.0+` milestones (Unified Project CLI).
-- **Technical Notes (Italian):**
+- [**User Guide (`docs/USER_GUIDE.md`)**](docs/USER_GUIDE.md) — product manual: installation, `RAG_ALLOW_LOCAL_EXECUTION` & env flags, Ollama/local setup, ingestion, FlowGraph, Agents/MCP, Auto-Tune, and CLI reference.
+- [**Technical & Contributor Guide (`docs/TECHNICAL_GUIDE.md`)**](docs/TECHNICAL_GUIDE.md) — architecture diagram, backend/frontend module map, extension playbooks (nodes, parsers, chunkers, providers, Auto-Tune), security/budget invariants, and CI workflow.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — PR workflow, verification gates, and Dual-License CLA.
+- [`ROADMAP.md`](ROADMAP.md) — upcoming `v0.2.0+` milestones (Unified Project CLI).
+- **Historical Technical Notes (Italian):**
   - [Setup macOS](documentazione/SETUP_MACOS.md)
   - [Langfuse locale e Docker](documentazione/LANGFUSE_LOCALE.md)
   - [Valutazioni macOS Dev (Novera / MultiHop-RAG)](documentazione/VALUTAZIONE_MACOS_DEV.md)
