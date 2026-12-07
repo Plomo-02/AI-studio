@@ -64,15 +64,15 @@ Open **`http://127.0.0.1:8000`** in your browser.
 
 ### Local AI Setup (100% Offline / Zero Paid Calls)
 
-To run Flowgraph workflows and Auto-Tune locally with **Ollama** (or LM Studio / vLLM):
+AI Studio is model-agnostic and discovers models automatically from **Ollama** (`http://127.0.0.1:11434/v1`), **LM Studio**, **vLLM**, **OpenRouter**, or any OpenAI-compatible server:
 
 ```bash
-# Example with Ollama (default endpoint: http://127.0.0.1:11434/v1)
-ollama pull llama3.2
-ollama pull nomic-embed-text
+# With Ollama, pull any local chat and embedding models you want to use:
+ollama pull <your-chat-model>
+ollama pull <your-embedding-model>
 ```
 
-Then open **Setup → AI Providers** in the UI to select your local provider profile for *Generation* and *Embedding* (or configure OpenRouter / any OpenAI-compatible server).
+Then open **Setup → AI Providers** in the UI to select your provider profiles and assign any discovered models to *Generation*, *Embedding*, *Vision*, or *Rerank*.
 
 ### Development Mode (Hot-Reload Frontend)
 

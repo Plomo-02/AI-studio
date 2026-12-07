@@ -123,10 +123,10 @@ AI Studio supports running **100% locally** (zero paid calls) as well as cloud i
 
 ### Configuring Ollama (100% Local)
 
-1. Start Ollama and pull a chat model plus an embedding model:
+1. Start Ollama (or LM Studio / vLLM / llama.cpp) and ensure you have any local chat and embedding models installed (for example via Ollama):
    ```bash
-   ollama pull llama3.2
-   ollama pull nomic-embed-text
+   ollama pull <your-chat-model>
+   ollama pull <your-embedding-model>
    ```
 2. In AI Studio, open **Setup → AI Providers** (or **Impostazioni → Provider AI**).
 3. Add or edit a profile with kind **`ollama`** (default endpoint `http://127.0.0.1:11434/v1`) or **`openai_compatible`** (for LM Studio, vLLM, or llama.cpp server).
