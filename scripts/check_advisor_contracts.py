@@ -72,7 +72,7 @@ def main():
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
                     page.get_by_role("button", name="Apri impostazioni", exact=True).click()
-                    page.get_by_role("tab", name="Account & Beta", exact=True).click()
+                    page.get_by_role("tab", name="Sperimentali & Beta", exact=True).click()
                     page.get_by_label("Abilita Consulente (Beta / In pausa)", exact=True).check()
                     page.get_by_role("button", name="Apri consulente di progetto", exact=True).click()
                     for template in ("graphrag", "baseline"):

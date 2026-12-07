@@ -20,12 +20,11 @@ Architecture, module map, extension playbooks, security/budget invariants, and t
 
 ## 1. System Architecture & Request Lifecycle
 
-AI Studio is structured as a compiled React SPA (`frontend/`) served by a two-tier FastAPI backend (`src/raglab/`):
+AI Studio is structured as a compiled React SPA (`frontend/`) served directly by the workspace FastAPI backend (`src/raglab/`):
 
 ```mermaid
 flowchart TD
-    UI["React + ReactFlow SPA (frontend/src)"] -->|"HTTP /api/*"| Platform["Platform App (src/raglab/platform.py): TrustedHost, Auth Cookie, CSRF Origin, Account Dispatch"]
-    Platform -->|"Account-scoped workspace"| WorkspaceAPI["Workspace App (src/raglab/api.py)"]
+    UI["React + ReactFlow SPA (frontend/src)"] -->|"HTTP /api/* (TrustedHost + Origin guard)"| WorkspaceAPI["Workspace App (src/raglab/api.py)"]
     WorkspaceAPI --> FlowEngine["FlowGraph Engine (graphs.py, graph_studio.py, composable.py)"]
     WorkspaceAPI --> Experiments["Auto-Tune Engine (experiments.py, judging.py, metrics.py)"]
     WorkspaceAPI --> Ingestion["Ingestion & Indexing (parsing.py, chunking_service.py, embeddings.py)"]
@@ -37,8 +36,8 @@ flowchart TD
     Knowledge --> Store
 ```
 
-- **Platform layer** ([`platform.py`](../src/raglab/platform.py)): handles user registration/login, `HttpOnly` sessions, `TrustedHostMiddleware`, Origin checks, and per-user workspace isolation. Also exposes the TTL-cached `/api/models/catalog` endpoint.
-- **Workspace layer** ([`api.py`](../src/raglab/api.py)): serves datasets, documents, indexes, FlowGraphs, runs, Auto-Tune jobs, providers, skills, Python tools, MCP connections, and Technical Export v2 within an isolated account directory.
+- **Workspace layer** ([`api.py`](../src/raglab/api.py)): mounted directly by `raglab serve` with `TrustedHostMiddleware` and CSRF Origin checks. Serves datasets, documents, indexes, FlowGraphs, runs, Auto-Tune jobs, providers, skills, Python tools, MCP connections, and Technical Export v2.
+- **Multi-user wrapper modules** ([`platform.py`](../src/raglab/platform.py), [`accounts.py`](../src/raglab/accounts.py)): optional multi-account wrapper preserved for test/library compatibility.
 - **Frozen boundary**: [`src/raglab/advisor/`](../src/raglab/advisor) is frozen behind the Beta toggle — avoid editing it unless your PR specifically targets the advisor subsystem.
 
 ---

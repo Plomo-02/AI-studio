@@ -281,7 +281,7 @@ export function MCPConnections({
       <div className="integration-intro">
         <strong>Le tue connessioni</strong>
         <p>
-          Salva un servizio MCP HTTP o locale <code>stdio</code> nel tuo account, autorizzalo e
+          Salva un servizio MCP HTTP o locale <code>stdio</code> nel tuo workspace, autorizzalo e
           scegli quali strumenti può usare l’agente.
         </p>
       </div>
@@ -297,7 +297,7 @@ export function MCPConnections({
             {connections.length ? 'Scegli una connessione…' : 'Aggiungi un servizio qui sotto'}
           </option>
           {!!value.connection_id && !selected && (
-            <option value={String(value.connection_id)}>Connessione assente in questo account</option>
+            <option value={String(value.connection_id)}>Connessione assente in questo workspace</option>
           )}
           {connections.map(c => (
             <option key={c.id} value={c.id}>
@@ -707,7 +707,7 @@ export function MCPConnections({
             </button>
           </div>
           <small>
-            Credenziali cifrate nel tuo account. Il grafo contiene solo il riferimento alla connessione.
+            Credenziali cifrate nel tuo workspace. Il grafo contiene solo il riferimento alla connessione.
           </small>
         </div>
       )}

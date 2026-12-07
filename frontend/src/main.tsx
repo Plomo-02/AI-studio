@@ -16,7 +16,6 @@ import {
   FileText,
   Layers3,
   LoaderCircle,
-  LogOut,
   MessageSquare,
   Network,
   Search,
@@ -25,7 +24,6 @@ import {
   Sparkles,
   Square,
   Terminal,
-  User,
   Workflow,
   X,
   Zap,
@@ -34,8 +32,8 @@ import '@xyflow/react/dist/style.css';
 import './style.css';
 import './retrieval.css';
 import './workspace.css';
+import './setup.css';
 import './experiments.css';
-import { AccountGate, type Account } from './AccountGate';
 import { api } from './api';
 import { shortName } from './formatters';
 import { formatLocalCostSuffix } from './providerCapabilities';
@@ -93,14 +91,12 @@ const unicodeSlice = (value: string, start: number, end?: number) =>
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : 'Si è verificato un errore.';
 
-function App({ account, onLogout }: { account: Account | null; onLogout: () => void }) {
+function App() {
   const { locale, tr } = useUIPreferences();
   const [advisorBetaEnabled, setAdvisorBetaState] = useState<boolean>(() => isAdvisorBetaEnabled());
   const [section, setSection] = useState<WorkspaceSection>(() =>
     parseSectionFromHash(window.location.hash, { advisorEnabled: isAdvisorBetaEnabled() }),
   );
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const accountMenuRef = useRef<HTMLDivElement>(null);
 
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [useRewrite, setUseRewrite] = useState(true);
@@ -199,24 +195,6 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
   useEffect(() => {
     setChunkDraft(null);
   }, [status?.index?.id]);
-
-  useEffect(() => {
-    if (!accountMenuOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAccountMenuOpen(false);
-    };
-    const onPointerDown = (event: MouseEvent) => {
-      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
-        setAccountMenuOpen(false);
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    document.addEventListener('mousedown', onPointerDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('mousedown', onPointerDown);
-    };
-  }, [accountMenuOpen]);
 
   function toggleAdvisorBeta(enabled: boolean) {
     setAdvisorBetaEnabled(enabled);
@@ -506,69 +484,6 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
             <small>{item.label}</small>
           </button>
         ))}
-
-        <div className="rail-account-wrap" ref={accountMenuRef}>
-          <button
-            type="button"
-            className={`rail-avatar ${accountMenuOpen ? 'active' : ''}`}
-            aria-label={tr('Menu account', 'Account menu')}
-            aria-expanded={accountMenuOpen}
-            title={account?.username ?? tr('Workspace locale', 'Local workspace')}
-            onClick={() => setAccountMenuOpen(prev => !prev)}
-          >
-            {(account?.username ?? 'AI').slice(0, 2).toUpperCase()}
-          </button>
-          {accountMenuOpen && (
-            <div className="rail-account-popover panel" role="dialog" aria-label={tr('Profilo utente', 'User profile')}>
-              <div className="rail-account-profile">
-                <User size={16} />
-                <div>
-                  <strong>{account?.username ?? tr('Workspace locale', 'Local workspace')}</strong>
-                  <small>
-                    {account
-                      ? account.owner
-                        ? tr('Account proprietario', 'Owner account')
-                        : tr('Account personale', 'Personal account')
-                      : tr('Modalità locale senza login', 'Local mode without login')}
-                  </small>
-                </div>
-              </div>
-              <div className="rail-account-meta">
-                <span>
-                  {status?.llm_configured
-                    ? tr('Provider AI configurato', 'AI Provider configured')
-                    : tr('Provider AI da configurare', 'Configure AI Provider')}
-                </span>
-              </div>
-              <div className="rail-account-actions">
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    navigate('settings');
-                  }}
-                >
-                  <Settings2 size={14} />
-                  {tr('Impostazioni', 'Settings')}
-                </button>
-                {account && (
-                  <button
-                    type="button"
-                    className="studio-remove"
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      onLogout();
-                    }}
-                  >
-                    <LogOut size={14} />
-                    {tr('Esci (Logout)', 'Sign out')}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
       </aside>
 
       <div className="main-shell">
@@ -694,7 +609,6 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
           <Suspense fallback={<div className="studio-loading">{tr('Caricamento sezione…', 'Loading section…')}</div>}>
             {section === 'documents' && (
               <DocumentsIngestionPanel
-                account={account}
                 status={status}
                 initialImportId={pendingImport}
                 onClearInitialImport={() => setPendingImport(null)}
@@ -795,11 +709,9 @@ function App({ account, onLogout }: { account: Account | null; onLogout: () => v
 
             {section === 'settings' && (
               <SetupPanel
-                account={account}
                 onChanged={indexChanged}
                 locked={locked}
                 onBusy={setChunkingBusy}
-                onLogout={onLogout}
                 advisorBetaEnabled={advisorBetaEnabled}
                 onToggleAdvisorBeta={toggleAdvisorBeta}
                 allowLocalExecution={status?.allow_local_execution}
@@ -1990,10 +1902,6 @@ function Score({ label, value, help }: { label: string; value: string; help: str
 
 createRoot(document.getElementById('root')!).render(
   <UIPreferencesProvider>
-    <AccountGate>
-      {(account, logout) => (
-        <App key={account?.id ?? 'legacy'} account={account} onLogout={logout} />
-      )}
-    </AccountGate>
+    <App />
   </UIPreferencesProvider>,
 );

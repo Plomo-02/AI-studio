@@ -195,8 +195,8 @@ export function TechnicalExport({
         </header>
         <p>
           {tr(
-            'Include nodi, prompt, parametri, collegamenti, indici, tool e contratti di esecuzione. Le credenziali dei servizi restano nell’account.',
-            'Includes nodes, prompts, parameters, connections, indexes, tools, and execution contracts. Service credentials stay inside your account.',
+            'Include nodi, prompt, parametri, collegamenti, indici, tool e contratti di esecuzione. Le credenziali dei servizi restano nel workspace.',
+            'Includes nodes, prompts, parameters, connections, indexes, tools, and execution contracts. Service credentials stay inside your workspace.',
           )}
         </p>
         <label className="studio-checkbox">

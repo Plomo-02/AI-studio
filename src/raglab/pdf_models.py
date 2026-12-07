@@ -57,11 +57,19 @@ class ParsingDefaults(Contract):
     max_tokens: int = Field(default=300000, ge=1000, le=5000000)
 
 
-def current_parsing_defaults():
+def current_parsing_defaults(store=None):
+    import json
+
     from raglab.runtime import settings
 
     current = settings.get()
-    return ParsingDefaults.model_validate(current.get("parsing_defaults", {}) if current else {})
+    if current and current.get("parsing_defaults"):
+        return ParsingDefaults.model_validate(current["parsing_defaults"])
+    if store is not None:
+        path = store.root / "parsing-defaults.json"
+        if path.is_file():
+            return ParsingDefaults.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    return ParsingDefaults()
 
 
 class Element(Contract):

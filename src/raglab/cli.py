@@ -97,7 +97,7 @@ def run(args: argparse.Namespace) -> dict:
     if args.command == "serve":
         import uvicorn
 
-        from raglab.platform import create_app
+        from raglab.api import create_app
 
         uvicorn.run(
             create_app(args.workspace, args.tokenizer_dir), host="127.0.0.1", port=args.port, log_level="info"

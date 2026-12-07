@@ -50,7 +50,7 @@ export function RouterFields({ kind, value, onChange, disabled, model, onRegistr
       <label>Connessione decision model
         <select aria-label="Connessione decision model" disabled={disabled || busy} value={String(value.connection_id ?? '')} onChange={e => onChange('connection_id', e.target.value || null)}>
           <option value="">Configura una connessione…</option>
-          {!!value.connection_id && !selected && <option value={String(value.connection_id)}>Connessione assente in questo account</option>}
+          {!!value.connection_id && !selected && <option value={String(value.connection_id)}>Connessione assente in questo workspace</option>}
           {providerConnections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </label>

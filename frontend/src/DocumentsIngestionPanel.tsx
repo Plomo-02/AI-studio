@@ -19,7 +19,6 @@ import {
   type DocumentFormatFilter,
 } from './documentFormats';
 import { shortName } from './formatters';
-import type { Account } from './AccountGate';
 import { ChunkingPanel, chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import type { StudioIndex } from './GraphStudio';
 import { assertJobCompleted, cancelJob, formatJobProgress, startAndPollJob, type AsyncJob } from './jobs';
@@ -135,7 +134,6 @@ const strategies: Record<string, string> = {
 const money = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed(6)}`);
 
 export function DocumentsIngestionPanel({
-  account,
   status,
   initialImportId,
   onClearInitialImport,
@@ -151,7 +149,6 @@ export function DocumentsIngestionPanel({
   onClearChunkingTarget,
   onReturnToFlowgraph,
 }: {
-  account: Account | null;
   status: Status | null;
   initialImportId?: string | null;
   onClearInitialImport: () => void;
@@ -199,7 +196,7 @@ export function DocumentsIngestionPanel({
   const showStep = (target: 1 | 2 | 3 | 4) => step === 'all' || step === target;
 
   const index = status?.index ?? null;
-  const visionModel = String(account?.settings?.vision_model ?? '');
+  const visionModel = status?.model ?? '';
   const disabled = locked || !!busy;
   const effectiveEmbedProfile = resolveEffectiveProvider(
     status?.semantic?.provider_id,
@@ -829,9 +826,9 @@ export function DocumentsIngestionPanel({
       </section>
       )}
 
-      {showStep(2) && account && (
+      {showStep(2) && (
         <details className="advanced-drawer" style={{ marginTop: 0, marginBottom: '16px' }}>
-          <summary>Predefiniti di parsing dell&apos;account</summary>
+          <summary>Predefiniti di parsing del workspace</summary>
           <ParsingDefaultsPanel
             locked={disabled}
             onBusy={onBusy}
@@ -875,10 +872,10 @@ export function DocumentsIngestionPanel({
               <button
                 type="button"
                 className="secondary-button"
-                disabled={disabled || !account}
+                disabled={disabled}
                 onClick={() =>
                   action('Caricamento predefiniti', async () => {
-                    const saved = await api<ParsingDefaults>('/api/account/parsing-defaults');
+                    const saved = await api<ParsingDefaults>('/api/parsing-defaults');
                     setParse(saved.config);
                     setMaxCalls(saved.max_calls);
                     setMaxTokens(saved.max_tokens);
@@ -979,7 +976,7 @@ export function DocumentsIngestionPanel({
                 disabled={
                   disabled ||
                   !plan?.within_budget ||
-                  (plan.max_api_calls > 0 && !(account ? account.key_configured : status?.llm_configured))
+                  (plan.max_api_calls > 0 && !status?.llm_configured)
                 }
                 onClick={runParseJob}
               >

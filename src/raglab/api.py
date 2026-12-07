@@ -274,16 +274,18 @@ def create_app(
 
             try:
                 active_profile = resolve_provider_profile(store, role="generation")
-                if active_profile.kind != "openrouter":
-                    roles = load_roles(store)
-                    try:
-                        resolved_cfg = resolve_client_config(store, role="generation")
-                        model = resolved_cfg.model
-                    except ConfigurationError:
-                        model = roles.generation_model or DEFAULT_MODEL
-                    gateway = active_profile.name
+                gateway = active_profile.name
+                try:
+                    resolved_cfg = resolve_client_config(store, role="generation")
+                    model = resolved_cfg.model
                     configured = True
                     error = None
+                except ConfigurationError:
+                    if active_profile.kind != "openrouter":
+                        roles = load_roles(store)
+                        model = roles.generation_model or DEFAULT_MODEL
+                        configured = True
+                        error = None
             except ValueError:
                 pass
         try:

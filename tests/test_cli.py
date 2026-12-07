@@ -53,3 +53,29 @@ def test_real_corpus_manifest_benchmark_and_e5_are_consistent():
     assert len(index.documents) == 30
     assert len(questions) == 20
     assert sum(q.answerable for q in questions) == 17
+
+
+def test_serve_mounts_direct_workspace_without_account_gate(tmp_path, real_tokenizer_dir, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from raglab import cli
+
+    captured = {}
+
+    def fake_uvicorn_run(app, **kwargs):
+        captured["app"] = app
+
+    monkeypatch.setattr("uvicorn.run", fake_uvicorn_run)
+    args = cli.parser().parse_args(
+        ["--workspace", str(tmp_path / "ws"), "--tokenizer-dir", str(real_tokenizer_dir), "serve"]
+    )
+    assert cli.run(args) == {"status": "stopped"}
+
+    client = TestClient(captured["app"])
+    assert client.get("/api/status").status_code == 200
+    assert client.get("/api/auth/status").status_code == 404
+    defaults = client.get("/api/parsing-defaults")
+    assert defaults.status_code == 200
+    updated = {**defaults.json(), "max_calls": 42}
+    assert client.post("/api/parsing-defaults", json=updated).json()["max_calls"] == 42
+    assert client.get("/api/parsing-defaults").json()["max_calls"] == 42

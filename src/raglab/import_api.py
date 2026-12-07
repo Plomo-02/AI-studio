@@ -23,7 +23,7 @@ from raglab.graphs import default_graphs
 from raglab.jobs import JobError, JobManager, respond
 from raglab.models import ChunkConfig, Document, RetrievalConfig, digest
 from raglab.parsing import DOCUMENT_SUFFIXES, MAX_FILE_BYTES
-from raglab.pdf_models import ParseConfig, current_parsing_defaults
+from raglab.pdf_models import ParseConfig, ParsingDefaults, current_parsing_defaults
 from raglab.pipeline import Ledger
 from raglab.progress import ExecutionCancelledError
 from raglab.semantic_chunking import prepare_semantics
@@ -96,7 +96,7 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
         }
 
     def resolve(job, body):
-        default = current_parsing_defaults()
+        default = current_parsing_defaults(store)
         budget = job.get("parsing_budget", {})
         return ParseRequest(
             config=body.config
@@ -194,7 +194,7 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
                     "le immagini sono allegati",
                 )
             identifier = uuid4().hex
-            default = current_parsing_defaults()
+            default = current_parsing_defaults(store)
             job = {
                 "id": identifier,
                 "files": entries,
@@ -225,7 +225,7 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
             "metadata": meta,
         }
         identifier = uuid4().hex
-        default = current_parsing_defaults()
+        default = current_parsing_defaults(store)
         job = {
             "id": identifier,
             "files": [entry],
@@ -456,6 +456,18 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
         if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
             raise HTTPException(415, "La risorsa non è un'immagine PNG")
         return Response(raw, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+    @app.get("/api/parsing-defaults")
+    def get_parsing_defaults():
+        return current_parsing_defaults(store).model_dump()
+
+    @app.post("/api/parsing-defaults")
+    def save_parsing_defaults(body: ParsingDefaults):
+        with locks.hold(
+            "parsing_defaults", "Attendere la fine del salvataggio delle impostazioni di parsing"
+        ):
+            write_json(store.root / "parsing-defaults.json", body.model_dump())
+            return body.model_dump()
 
     @app.get("/api/documents/{index_id}/{document_id}/original")
     def original(index_id: HashId, document_id: HashId):

@@ -12,7 +12,7 @@ A practical end-to-end manual for installing, configuring, running, and benchmar
 
 - [1. Installation & Launch](#1-installation--launch)
 - [2. Security & Environment Variables](#2-security--environment-variables)
-- [3. Accounts & Workspaces](#3-accounts--workspaces)
+- [3. Workspaces & Local Secret Storage](#3-workspaces--local-secret-storage)
 - [4. AI Providers & 100% Local Setup](#4-ai-providers--100-local-setup)
 - [5. Documents, Ingestion & Chunking](#5-documents-ingestion--chunking)
 - [6. FlowGraph Studio](#6-flowgraph-studio)
@@ -96,7 +96,7 @@ This opt-in guardrail controls arbitrary host code execution (disabled when unse
 | `RAG_ALLOW_LOCAL_EXECUTION` | `false` | Set to `1` / `true` to enable custom Python tools (`python -I`) and local `stdio` MCP servers. |
 | `RAG_ALLOW_PRIVATE_PROVIDER_HOSTS` | `false` | Set to `1` / `true` to allow AI provider endpoints on private LAN IPs (`localhost` / `127.0.0.1` are always allowed). |
 | `RAG_WORKSPACE` | `workspace` | Workspace root directory used by helper scripts (`scripts/start-ui.sh`). On `raglab`, pass `--workspace <path>`. |
-| `OPENROUTER_API_KEY` | unset | Optional OpenRouter API key env fallback (encrypted per-account UI profiles are preferred). |
+| `OPENROUTER_API_KEY` | unset | Optional OpenRouter API key env fallback (encrypted workspace UI profiles are preferred). |
 | `RAGLAB_PUBLIC_BASE_URL` | unset | Public base URL used for OAuth redirects and reverse-proxy deployments. |
 | `RAGLAB_ALLOWED_HOSTS` | local loopback | Comma-separated extra hosts permitted by `TrustedHostMiddleware`. |
 | `RAGLAB_ALLOWED_ORIGINS` | local loopback | Comma-separated extra CORS/Origin allowlist entries. |
@@ -107,13 +107,13 @@ This opt-in guardrail controls arbitrary host code execution (disabled when unse
 
 ---
 
-## 3. Accounts & Workspaces
+## 3. Workspaces & Local Secret Storage
 
-When you open **`http://127.0.0.1:8000`**, AI Studio prompts you to create or sign in to a local account:
+When you open **`http://127.0.0.1:8000`**, AI Studio launches directly into your local workspace without requiring a login or account creation step:
 
-- Each account gets an **isolated workspace directory**, encrypted secret stores (`0600` permissions) for API keys, custom provider headers, OAuth tokens, and `stdio` MCP environment variables.
-- Sessions use `HttpOnly` cookies with `SameSite=lax` by default and CSRF Origin validation on mutating requests.
-- On the first local account setup, you can optionally associate an existing CLI workspace (e.g., created with `raglab ingest`).
+- All documents, indexes, conversations, FlowGraphs, Golden Datasets, Auto-Tune cache, and provider profiles are stored inside the selected workspace directory (`--workspace <dir>`, default `workspace/`).
+- API keys, custom provider headers, OAuth tokens, and `stdio` MCP environment variables are saved in encrypted workspace secret stores with `0600` file permissions.
+- Mutating HTTP endpoints enforce `TrustedHostMiddleware` and Origin validation (`RAGLAB_ALLOWED_HOSTS`, `RAGLAB_ALLOWED_ORIGINS`).
 
 ---
 
