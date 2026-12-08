@@ -258,3 +258,118 @@ def test_single_workspace_upload_plan_parse_index_and_query(tmp_path, lab):
     unknown = "0" * 32
     assert client.post(f"/api/imports/{unknown}/parse", json={}).status_code == 404
     assert client.post("/api/documents/upload", files={"files": ("evil.exe", b"bad")}).status_code == 422
+
+
+def test_all_settings_and_flowgraph_persist_across_full_app_restart(tmp_path, lab):
+    ws = tmp_path / "persistent_ws"
+    _, _, counter, _ = lab
+    app1 = create_app(ws, counter=counter)
+    client1 = TestClient(app1)
+
+    ollama = client1.post(
+        "/api/providers",
+        json={
+            "name": "Ollama Restart Test",
+            "kind": "ollama",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "capabilities": {"chat": True, "embeddings": True, "vision": True, "rerank": False},
+        },
+    )
+    assert ollama.status_code == 200, ollama.text
+    ollama_id = ollama.json()["id"]
+    assert (
+        client1.patch("/api/providers/openrouter", json={"api_key": "sk-restart-secret"}).status_code == 200
+    )
+    assert (
+        client1.put(
+            "/api/providers/roles",
+            json={
+                "generation_provider_id": ollama_id,
+                "generation_model": "custom-chat:7b",
+                "vision_provider_id": ollama_id,
+                "vision_model": "custom-vision:7b",
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client1.put(
+            "/api/providers/settings",
+            json={
+                "reasoning": "true",
+                "max_output_tokens": 2048,
+                "max_total_tokens": 55000,
+                "openrouter_providers": "deepinfra",
+                "embedding_dimensions": 1536,
+                "embedding_multimodal_mode": "joint",
+                "embedding_query_template": "Q: {}",
+                "embedding_send_dimensions": True,
+            },
+        ).status_code
+        == 200
+    )
+    parsing_defaults = client1.get("/api/parsing-defaults").json()
+    parsing_defaults["config"]["table_strategy"] = "json"
+    assert client1.post("/api/parsing-defaults", json=parsing_defaults).status_code == 200
+    assert (
+        client1.put(
+            "/api/ui-preferences",
+            json={"theme": "dark", "locale": "en", "advisor_beta": True},
+        ).status_code
+        == 200
+    )
+
+    graph = client1.get("/api/graphs/template/baseline").json()
+    saved_ver = client1.post(
+        "/api/graphs",
+        json={"name": "Pipeline Salvata Restart", "graph": graph},
+    )
+    assert saved_ver.status_code == 200, saved_ver.text
+    ver_id = saved_ver.json()["id"]
+
+    modified_nodes = [
+        {**n, "parameters": {**n["parameters"], "top_k": 9}} if n["id"] == "retrieve" else n
+        for n in graph["nodes"]
+    ]
+    draft_res = client1.put(
+        "/api/graphs/draft",
+        json={
+            "name": "Pipeline Draft Restart",
+            "graph": {**graph, "nodes": modified_nodes},
+            "selected_version_id": ver_id,
+            "generate": False,
+            "max_calls": 18,
+            "max_tokens": 150000,
+            "question": "Domanda persistita su disco",
+            "example_id": "ex-1",
+            "updated_at": 1700000000000,
+        },
+    )
+    assert draft_res.status_code == 200, draft_res.text
+
+    # Reopen app against the exact same workspace
+    app2 = create_app(ws, counter=counter)
+    client2 = TestClient(app2)
+
+    provs = {p["name"]: p for p in client2.get("/api/providers").json()}
+    assert provs["OpenRouter"]["has_api_key"] is True
+    assert "Ollama Restart Test" in provs
+    assert client2.get("/api/providers/roles").json()["generation_model"] == "custom-chat:7b"
+    assert client2.get("/api/providers/settings").json()["embedding_query_template"] == "Q: {}"
+    assert client2.get("/api/parsing-defaults").json()["config"]["table_strategy"] == "json"
+    assert client2.get("/api/ui-preferences").json() == {
+        "configured": True,
+        "theme": "dark",
+        "locale": "en",
+        "advisor_beta": True,
+    }
+    versions = client2.get("/api/graphs").json()
+    assert any(v["id"] == ver_id and v["name"] == "Pipeline Salvata Restart" for v in versions)
+    draft_payload = client2.get("/api/graphs/draft").json()
+    assert draft_payload["draft"]["name"] == "Pipeline Draft Restart"
+    assert draft_payload["draft"]["selected_version_id"] == ver_id
+    assert draft_payload["draft"]["question"] == "Domanda persistita su disco"
+    assert draft_payload["draft"]["max_calls"] == 18
+    retrieve_node = next(n for n in draft_payload["draft"]["graph"]["nodes"] if n["id"] == "retrieve")
+    assert retrieve_node["parameters"]["top_k"] == 9
+

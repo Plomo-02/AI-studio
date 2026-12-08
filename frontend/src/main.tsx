@@ -92,7 +92,7 @@ const errorText = (error: unknown) =>
   error instanceof Error ? error.message : 'Si è verificato un errore.';
 
 function App() {
-  const { locale, tr } = useUIPreferences();
+  const { locale, tr, setThemeMode, setLocaleMode } = useUIPreferences();
   const [advisorBetaEnabled, setAdvisorBetaState] = useState<boolean>(() => isAdvisorBetaEnabled());
   const [section, setSection] = useState<WorkspaceSection>(() =>
     parseSectionFromHash(window.location.hash, { advisorEnabled: isAdvisorBetaEnabled() }),
@@ -199,6 +199,7 @@ function App() {
   function toggleAdvisorBeta(enabled: boolean) {
     setAdvisorBetaEnabled(enabled);
     setAdvisorBetaState(enabled);
+    api.put('/api/ui-preferences', { advisor_beta: enabled }).catch(() => {});
     if (!enabled && section === 'advisor') {
       setSection('graphs');
       window.history.replaceState(null, '', sectionToHash('graphs', false));
@@ -256,8 +257,19 @@ function App() {
   useEffect(() => {
     api<Status>('/api/status').then(setStatus).catch(e => setError(errorText(e)));
     api<Example[]>('/api/questions').then(setExamples).catch(() => setExamples([]));
+    api<{ configured: boolean; theme: 'light' | 'dark'; locale: 'it' | 'en'; advisor_beta: boolean }>(
+      '/api/ui-preferences',
+    )
+      .then(prefs => {
+        if (!prefs?.configured) return;
+        setThemeMode(prefs.theme);
+        setLocaleMode(prefs.locale);
+        setAdvisorBetaEnabled(prefs.advisor_beta);
+        setAdvisorBetaState(prefs.advisor_beta);
+      })
+      .catch(() => {});
     refreshHistory().catch(e => setError(errorText(e)));
-  }, []);
+  }, [setThemeMode, setLocaleMode]);
 
   useEffect(() => {
     if (source) modalRef.current?.showModal();

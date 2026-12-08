@@ -105,6 +105,26 @@ class RenameGraphRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
 
+class FlowgraphDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(default="La mia pipeline", max_length=80)
+    graph: Graph
+    selected_version_id: str | None = Field(default=None, max_length=64)
+    generate: bool = True
+    max_calls: int = Field(default=12, ge=1, le=30)
+    max_tokens: int = Field(default=100000, ge=1000, le=500000)
+    question: str = Field(default="", max_length=4000)
+    example_id: str = Field(default="", max_length=100)
+    updated_at: int | None = None
+
+
+class UIPreferencesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    theme: Literal["light", "dark"] | None = None
+    locale: Literal["it", "en"] | None = None
+    advisor_beta: bool | None = None
+
+
 def create_app(
     workspace: Path = Path("workspace"),
     tokenizer_dir: Path = Path(".cache/e5-tokenizer"),
@@ -447,6 +467,37 @@ def create_app(
     @app.get("/api/graphs")
     def saved_graphs():
         return store.list_graphs()
+
+    @app.get("/api/graphs/draft")
+    def get_graph_draft():
+        return {"workspace_id": store.workspace_id(), "draft": store.load_flowgraph_draft()}
+
+    @app.put("/api/graphs/draft")
+    def put_graph_draft(body: FlowgraphDraftRequest):
+        if body.graph.kind != "query":
+            raise HTTPException(422, "Questo editor gestisce grafi query")
+        payload = {
+            "name": body.name.strip() or "La mia pipeline",
+            "graph": body.graph.normalized().model_dump(mode="json"),
+            "selected_version_id": body.selected_version_id or None,
+            "generate": body.generate,
+            "max_calls": body.max_calls,
+            "max_tokens": body.max_tokens,
+            "question": body.question,
+            "example_id": body.example_id,
+            "updated_at": body.updated_at,
+        }
+        saved = store.save_flowgraph_draft(payload)
+        return {"workspace_id": store.workspace_id(), "draft": saved}
+
+    @app.get("/api/ui-preferences")
+    def get_ui_preferences():
+        return store.load_ui_preferences()
+
+    @app.put("/api/ui-preferences")
+    def put_ui_preferences(body: UIPreferencesRequest):
+        updates = body.model_dump(exclude_none=True)
+        return store.save_ui_preferences(updates)
 
     @app.get("/api/graphs/{graph_id}")
     def load_graph(graph_id: IndexId):

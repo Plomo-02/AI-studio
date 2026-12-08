@@ -837,6 +837,129 @@ def run_indexed_workbench_checks(browser, output: Path):
             stop_server(server, listener, thread)
 
 
+def run_restart_persistence_checks(browser, output: Path):
+    """Verify saved FlowGraphs, working drafts, provider/parsing settings & UI prefs across server restart."""
+    with tempfile.TemporaryDirectory(prefix="e2e-restart-") as directory:
+        root = Path(directory)
+        counter = counter_fixture.__wrapped__(root)
+        _, store, _, _ = lab_fixture.__wrapped__(root, counter)
+
+        # Phase 1: open server 1, configure settings + save/edit FlowGraph, then close browser & stop server 1
+        app1 = create_app(store.root, counter=counter)
+        server1, port1, listener1, thread1 = start_server(app1)
+        try:
+            ctx1 = browser.new_context(viewport={"width": 1520, "height": 1000})
+            page1 = ctx1.new_page()
+            errs1, console1, http1 = attach_error_listeners(page1)
+            page1.goto(f"http://127.0.0.1:{port1}/", wait_until="networkidle")
+
+            # UI prefs (Dark theme + Advisor beta)
+            page1.get_by_role("button", name="Attiva tema scuro", exact=True).click()
+            page1.get_by_role("button", name="Apri impostazioni", exact=True).click()
+            expect(page1.get_by_label("Nome profilo AI", exact=True)).to_be_visible()
+
+            page1.get_by_role("button", name="Nuovo profilo", exact=True).click()
+            page1.get_by_label("Nome profilo AI", exact=True).fill("Ollama Restart E2E")
+            page1.get_by_role("button", name="Crea profilo", exact=True).click()
+            expect(page1.get_by_text("Profilo «Ollama Restart E2E» salvato.", exact=True)).to_be_visible()
+
+            page1.get_by_label("Modello predefinito Generazione & Agenti", exact=True).fill("qwen-restart:7b")
+            page1.get_by_text("Opzioni avanzate generazione & embedding", exact=True).click()
+            page1.get_by_label("Allowlist provider OpenRouter", exact=True).fill("deepinfra")
+            page1.get_by_role("button", name="Salva ruoli predefiniti", exact=True).click()
+            expect(page1.get_by_text("Ruoli predefiniti del workspace salvati.", exact=True)).to_be_visible()
+
+            page1.get_by_role("tab", name="Sperimentali & Beta", exact=True).click()
+            page1.get_by_label("Abilita Consulente (Beta / In pausa)", exact=True).check()
+            expect(
+                page1.get_by_role("button", name="Apri consulente di progetto", exact=True)
+            ).to_be_visible()
+
+            # Parsing defaults
+            page1.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+            page1.get_by_role("button", name="Mostra tutte le fasi", exact=True).click()
+            page1.get_by_text("Predefiniti di parsing del workspace", exact=True).click()
+            page1.get_by_text("Modifica predefiniti: OCR, tabelle, immagini e parser", exact=True).click()
+            defaults_panel = page1.locator(".parsing-defaults-panel")
+            defaults_panel.get_by_text(
+                "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+            ).click()
+            page1.get_by_label("Predefinito · Strategia tabelle", exact=True).select_option("json")
+            with page1.expect_response(
+                lambda r: r.url.endswith("/api/parsing-defaults") and r.request.method == "POST"
+            ):
+                page1.get_by_role("button", name="Salva predefiniti di parsing", exact=True).click()
+
+            # FlowGraph: save version, then edit top_k + question and let draft flush to backend
+            page1.get_by_role("button", name="Apri Flowgraph", exact=True).click()
+            expect(page1.locator(".studio-node")).to_have_count(5, timeout=15000)
+            page1.get_by_label("Nome pipeline", exact=True).fill("Pipeline Persistente")
+            with page1.expect_response(
+                lambda r: r.url.endswith("/api/graphs") and r.request.method == "POST"
+            ) as saved_res:
+                page1.get_by_role("button", name="Salva versione", exact=True).click()
+            saved_id = saved_res.value.json()["id"]
+
+            page1.locator('.studio-node[data-node-kind="retrieve"]').click()
+            with page1.expect_response(
+                lambda r: r.url.endswith("/api/graphs/draft") and r.request.method == "PUT"
+            ):
+                page1.get_by_label("Top-k retrieval", exact=True).fill("9")
+                page1.get_by_label("Domanda del Flowgraph", exact=True).fill(
+                    "Domanda salvata prima di chiudere"
+                )
+            assert not errs1 and not console1 and not http1, (errs1, console1, http1)
+            ctx1.close()
+        finally:
+            stop_server(server1, listener1, thread1)
+
+        # Phase 2: new server on a new port + brand-new browser context (empty localStorage)
+        app2 = create_app(store.root, counter=counter)
+        server2, port2, listener2, thread2 = start_server(app2)
+        try:
+            ctx2 = browser.new_context(viewport={"width": 1520, "height": 1000})
+            page2 = ctx2.new_page()
+            errs2, console2, http2 = attach_error_listeners(page2)
+            page2.goto(f"http://127.0.0.1:{port2}/", wait_until="networkidle")
+
+            expect(page2.locator(".studio-node")).to_have_count(5, timeout=15000)
+            assert page2.evaluate("document.documentElement.dataset.theme") == "dark"
+            expect(
+                page2.get_by_role("button", name="Apri consulente di progetto", exact=True)
+            ).to_be_visible()
+            expect(page2.get_by_label("Nome pipeline", exact=True)).to_have_value("Pipeline Persistente")
+            expect(page2.get_by_label("Carica versione Flowgraph", exact=True)).to_have_value(saved_id)
+            expect(page2.get_by_label("Domanda del Flowgraph", exact=True)).to_have_value(
+                "Domanda salvata prima di chiudere"
+            )
+            page2.locator('.studio-node[data-node-kind="retrieve"]').click()
+            expect(page2.get_by_label("Top-k retrieval", exact=True)).to_have_value("9")
+
+            page2.get_by_role("button", name="Apri impostazioni", exact=True).click()
+            expect(page2.get_by_text("Ollama Restart E2E", exact=True)).to_be_visible()
+            expect(
+                page2.get_by_label("Modello predefinito Generazione & Agenti", exact=True)
+            ).to_have_value("qwen-restart:7b")
+            page2.get_by_text("Opzioni avanzate generazione & embedding", exact=True).click()
+            expect(page2.get_by_label("Allowlist provider OpenRouter", exact=True)).to_have_value("deepinfra")
+
+            page2.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+            page2.get_by_role("button", name="Mostra tutte le fasi", exact=True).click()
+            page2.get_by_text("Predefiniti di parsing del workspace", exact=True).click()
+            page2.get_by_text("Modifica predefiniti: OCR, tabelle, immagini e parser", exact=True).click()
+            defaults_panel2 = page2.locator(".parsing-defaults-panel")
+            defaults_panel2.get_by_text(
+                "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+            ).click()
+            expect(page2.get_by_label("Predefinito · Strategia tabelle", exact=True)).to_have_value("json")
+
+            page2.screenshot(path=str(output / "e2e-restart-persistence.png"), full_page=True)
+            assert not errs2 and not console2 and not http2, (errs2, console2, http2)
+            ctx2.close()
+        finally:
+            stop_server(server2, listener2, thread2)
+
+
 def main():
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(Path(".cache/playwright").resolve())
     output = Path(".cache/qa-workbench-e2e")
@@ -846,6 +969,7 @@ def main():
         try:
             run_empty_workspace_checks(browser, output)
             run_indexed_workbench_checks(browser, output)
+            run_restart_persistence_checks(browser, output)
         finally:
             browser.close()
     print(

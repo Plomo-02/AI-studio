@@ -200,7 +200,31 @@ export function GraphRagPanel({ status, locked, lastRun, conversation, onBusy, o
     await work(async () => { const graph = await queryGraph(); const result = await api<Run>('/api/query', { question, index_id: index.id, graph, generate, max_api_calls: 12, max_estimated_tokens: 100000, conversation_id: conversation?.id ?? null, conversation_revision: conversation?.revision ?? null }); setRun(result); await onRun(result); if (!['completed', 'retrieval_only'].includes(result.status)) setError(result.error ?? 'Pipeline non completata.'); });
   }
   async function useCanvas() {
-    try { const graph = await queryGraph(); userStorage.setItem('ragstudio.query-graph.v1', JSON.stringify({ name: `GraphRAG · ${graphId.slice(0, 8)}`, graph, generate, question, exampleId: '', maxCalls: 12, maxTokens: 100000 })); onUseGraph(); } catch (e) { setError((e as Error).message); }
+    try {
+      const graph = await queryGraph();
+      const draftName = `GraphRAG · ${graphId.slice(0, 8)}`;
+      const now = Date.now();
+      userStorage.setItem(
+        'ragstudio.query-graph.v1',
+        JSON.stringify({ name: draftName, graph, generate, question, exampleId: '', maxCalls: 12, maxTokens: 100000, updated_at: now }),
+      );
+      await api
+        .put('/api/graphs/draft', {
+          name: draftName,
+          graph,
+          selected_version_id: null,
+          generate,
+          max_calls: 12,
+          max_tokens: 100000,
+          question,
+          example_id: '',
+          updated_at: now,
+        })
+        .catch(() => {});
+      onUseGraph();
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
   const n = (key: string, label: string, min: number, max: number, step = 1, optional = false) => <label>{label}<input type="number" aria-label={label} min={min} max={max} step={step} disabled={disabled} value={config[key] == null ? '' : Number(config[key])} placeholder={optional ? 'Tutti' : ''} onChange={e => change(key, e.target.value === '' && optional ? null : Number(e.target.value))}/></label>;
   const choice = (key: string, label: string, values: [string, string][]) => <label>{label}<select aria-label={label} disabled={disabled} value={String(config[key] ?? '')} onChange={e => change(key, e.target.value)}>{values.map(([value, text]) => <option value={value} key={value}>{text}</option>)}</select></label>;

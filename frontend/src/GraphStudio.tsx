@@ -254,6 +254,10 @@ export function GraphStudio({
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const executionAbortRef = useRef<AbortController | null>(null);
   const reconnectCheckedRef = useRef(false);
+  const workspaceIdRef = useRef<string | null>(null);
+  const hydratingDraftRef = useRef(false);
+  const syncLocalDraftOnHydrateRef = useRef(false);
+  const draftSaveTimerRef = useRef<number | null>(null);
 
   const historyRef = useRef<GraphHistory<Graph> | null>(null);
   if (!historyRef.current) {
@@ -269,6 +273,7 @@ export function GraphStudio({
 
   useEffect(() => {
     return () => {
+      if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
       historyRef.current?.dispose();
       resizeCleanupRef.current?.();
       executionAbortRef.current?.abort();
@@ -727,52 +732,116 @@ export function GraphStudio({
       api<{ nodes: NodeDefinition[]; templates: { id: string; label: string }[] }>('/api/graphs/catalog'),
       status.index ? api<Graph>('/api/graphs/template/baseline') : Promise.resolve(emptyGraph),
       api<GraphVersion[]>('/api/graphs'),
+      api<{ workspace_id?: string; draft: Record<string, unknown> | null }>('/api/graphs/draft').catch(() => ({
+        workspace_id: undefined,
+        draft: null,
+      })),
     ])
-      .then(([catalog, base, saved]) => {
+      .then(async ([catalog, base, saved, draftResp]) => {
         if (cancelled) return;
         setDefinitions(catalog.nodes);
         setTemplates(catalog.templates);
         setVersions(saved);
-        let initial = base;
-        let restoredDraft = false;
+        workspaceIdRef.current = draftResp.workspace_id ?? null;
+
+        const isMeaningfulDraft = (d: unknown): d is Record<string, unknown> & { graph: Graph } => {
+          if (!d || typeof d !== 'object') return false;
+          const obj = d as Record<string, unknown>;
+          const g = obj.graph as Graph | undefined;
+          if (!g || !Array.isArray(g.nodes)) return false;
+          return g.nodes.length > 0 || (typeof obj.question === 'string' && obj.question.trim().length > 0);
+        };
+
+        let localStored: unknown = null;
+        try {
+          localStored = JSON.parse(userStorage.getItem(draftKey) ?? 'null');
+        } catch {
+          localStored = null;
+        }
+        const localObj = localStored && typeof localStored === 'object' ? (localStored as Record<string, unknown>) : null;
+        const localMatchesWorkspace =
+          !draftResp.workspace_id || !localObj?.workspace_id || localObj.workspace_id === draftResp.workspace_id;
+
+        const serverCand = isMeaningfulDraft(draftResp.draft) ? draftResp.draft : null;
+        const localCand = localMatchesWorkspace && isMeaningfulDraft(localStored) ? localStored : null;
+
+        let chosenDraft: (Record<string, unknown> & { graph: Graph }) | null = null;
+        if (serverCand && localCand) {
+          const localTs = typeof localCand.updated_at === 'number' ? localCand.updated_at : null;
+          const serverTs = typeof serverCand.updated_at === 'number' ? serverCand.updated_at : 0;
+          chosenDraft = localTs === null || localTs >= serverTs ? localCand : serverCand;
+        } else {
+          chosenDraft = serverCand ?? localCand;
+        }
+
         const defaultName = 'La mia pipeline';
-        try {
-          const stored = JSON.parse(userStorage.getItem(draftKey) ?? 'null');
-          if (stored?.graph) {
-            initial = stored.graph;
-            restoredDraft = true;
-            setName(stored.name ?? defaultName);
-            if (typeof stored.generate === 'boolean') setGenerate(stored.generate);
-            if (Number.isInteger(stored.maxCalls) && stored.maxCalls >= 1 && stored.maxCalls <= 30) {
-              setMaxCalls(stored.maxCalls);
-            }
-            if (Number.isInteger(stored.maxTokens) && stored.maxTokens >= 1000 && stored.maxTokens <= 500000) {
-              setMaxTokens(stored.maxTokens);
-            }
-            if (typeof stored.question === 'string' && stored.question.length <= 4000) {
-              setQuestion(stored.question);
-            }
-            if (typeof stored.exampleId === 'string') setExampleId(stored.exampleId);
+        hydratingDraftRef.current = true;
+        syncLocalDraftOnHydrateRef.current = Boolean(localCand && chosenDraft === localCand && !serverCand);
+
+        const normGraph = (g: Graph) => {
+          const norm = normalizeGraph(g);
+          return Object.keys(norm.layout ?? {}).length ? norm : arranged(norm);
+        };
+
+        if (chosenDraft) {
+          const draftName =
+            typeof chosenDraft.name === 'string' && chosenDraft.name.trim() ? chosenDraft.name : defaultName;
+          setName(draftName);
+          if (typeof chosenDraft.generate === 'boolean') setGenerate(chosenDraft.generate);
+          const draftMaxCalls = chosenDraft.maxCalls ?? chosenDraft.max_calls;
+          if (typeof draftMaxCalls === 'number' && Number.isInteger(draftMaxCalls) && draftMaxCalls >= 1 && draftMaxCalls <= 30) {
+            setMaxCalls(draftMaxCalls);
           }
-        } catch {
-          /* Il template resta disponibile se la bozza locale è corrotta. */
-        }
+          const draftMaxTokens = chosenDraft.maxTokens ?? chosenDraft.max_tokens;
+          if (typeof draftMaxTokens === 'number' && Number.isInteger(draftMaxTokens) && draftMaxTokens >= 1000 && draftMaxTokens <= 500000) {
+            setMaxTokens(draftMaxTokens);
+          }
+          if (typeof chosenDraft.question === 'string' && chosenDraft.question.length <= 4000) {
+            setQuestion(chosenDraft.question);
+          }
+          const draftExampleId = chosenDraft.exampleId ?? chosenDraft.example_id;
+          if (typeof draftExampleId === 'string') setExampleId(draftExampleId);
 
-        let loadedGraph: Graph;
-        try {
-          loadedGraph = load(initial, catalog.nodes, { historyMode: 'reset', fitView: true });
-        } catch {
-          loadedGraph = load(base, catalog.nodes, { historyMode: 'reset', fitView: true });
-          restoredDraft = false;
-        }
+          const rawVerId = chosenDraft.selectedVersionId ?? chosenDraft.selected_version_id;
+          const verId = typeof rawVerId === 'string' && saved.some(v => v.id === rawVerId) ? rawVerId : '';
+          const verDetail = verId
+            ? await api<{ name: string; graph: Graph }>(`/api/graphs/${verId}`).catch(() => null)
+            : null;
+          if (cancelled) return;
 
-        const baselineGraph = restoredDraft
-          ? (() => {
-              const normBase = normalizeGraph(base);
-              return Object.keys(normBase.layout ?? {}).length ? normBase : arranged(normBase);
-            })()
-          : loadedGraph;
-        setSavedBaseline({ graph: baselineGraph, name: defaultName });
+          let loadedGraph: Graph;
+          let restoredValid = true;
+          try {
+            loadedGraph = load(chosenDraft.graph, catalog.nodes, { historyMode: 'reset', fitView: true });
+          } catch {
+            loadedGraph = load(base, catalog.nodes, { historyMode: 'reset', fitView: true });
+            restoredValid = false;
+          }
+          if (restoredValid && verDetail) {
+            setSelectedVersionId(verId);
+            setSavedBaseline({ graph: normGraph(verDetail.graph), name: verDetail.name });
+          } else {
+            setSelectedVersionId('');
+            setSavedBaseline({ graph: restoredValid ? normGraph(base) : loadedGraph, name: defaultName });
+          }
+        } else if (saved.length > 0) {
+          const latest = await api<{ name: string; graph: Graph }>(`/api/graphs/${saved[0].id}`).catch(() => null);
+          if (cancelled) return;
+          if (latest) {
+            const loadedLatest = load(latest.graph, catalog.nodes, { historyMode: 'reset', fitView: true });
+            setName(latest.name);
+            setSelectedVersionId(saved[0].id);
+            setSavedBaseline({ graph: structuredClone(loadedLatest), name: latest.name });
+          } else {
+            const fallbackLoaded = load(base, catalog.nodes, { historyMode: 'reset', fitView: true });
+            setSelectedVersionId('');
+            setSavedBaseline({ graph: fallbackLoaded, name: defaultName });
+          }
+        } else {
+          const initialLoaded = load(base, catalog.nodes, { historyMode: 'reset', fitView: true });
+          setSelectedVersionId('');
+          setSavedBaseline({ graph: initialLoaded, name: defaultName });
+        }
         setEditorLoaded(true);
       })
       .catch(e => {
@@ -788,15 +857,57 @@ export function GraphStudio({
 
   useEffect(() => {
     if (!editorLoaded) return;
+    if (graph.nodes.length === 0 && !question.trim()) return;
+    const now = Date.now();
     try {
       userStorage.setItem(
         draftKey,
-        JSON.stringify({ name, graph, generate, maxCalls, maxTokens, question, exampleId }),
+        JSON.stringify({
+          workspace_id: workspaceIdRef.current,
+          name,
+          graph,
+          selectedVersionId: selectedVersionId || null,
+          generate,
+          maxCalls,
+          maxTokens,
+          question,
+          exampleId,
+          updated_at: now,
+        }),
       );
     } catch {
       /* Salvataggio server disponibile anche senza userStorage. */
     }
-  }, [editorLoaded, graph, name, generate, maxCalls, maxTokens, question, exampleId]);
+    if (hydratingDraftRef.current) {
+      hydratingDraftRef.current = false;
+      const shouldSyncLocal = syncLocalDraftOnHydrateRef.current;
+      syncLocalDraftOnHydrateRef.current = false;
+      if (!shouldSyncLocal) return;
+    }
+    if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
+    draftSaveTimerRef.current = window.setTimeout(() => {
+      draftSaveTimerRef.current = null;
+      api
+        .put('/api/graphs/draft', {
+          name,
+          graph,
+          selected_version_id: selectedVersionId || null,
+          generate,
+          max_calls: maxCalls,
+          max_tokens: maxTokens,
+          question,
+          example_id: exampleId,
+          updated_at: now,
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      if (draftSaveTimerRef.current !== null) {
+        window.clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
+    };
+  }, [editorLoaded, graph, name, selectedVersionId, generate, maxCalls, maxTokens, question, exampleId]);
 
   useEffect(() => {
     if (!nodes.length) {
@@ -1142,6 +1253,45 @@ export function GraphStudio({
     }
   }
 
+  const persistDraftNow = useCallback(
+    (nextName: string, nextGraph: Graph, nextVersionId: string | null) => {
+      const now = Date.now();
+      try {
+        userStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            workspace_id: workspaceIdRef.current,
+            name: nextName,
+            graph: nextGraph,
+            selectedVersionId: nextVersionId,
+            generate,
+            maxCalls,
+            maxTokens,
+            question,
+            exampleId,
+            updated_at: now,
+          }),
+        );
+      } catch {
+        /* ignore localStorage failure */
+      }
+      api
+        .put('/api/graphs/draft', {
+          name: nextName,
+          graph: nextGraph,
+          selected_version_id: nextVersionId,
+          generate,
+          max_calls: maxCalls,
+          max_tokens: maxTokens,
+          question,
+          example_id: exampleId,
+          updated_at: now,
+        })
+        .catch(() => {});
+    },
+    [generate, maxCalls, maxTokens, question, exampleId],
+  );
+
   const save = useCallback(async () => {
     if (disabled || !nodes.length) return;
     historyRef.current?.commitPending(false);
@@ -1155,13 +1305,14 @@ export function GraphStudio({
       setRenamingVersion(false);
       setConfirmDeleteVersion(false);
       setSavedBaseline({ graph: structuredClone(current), name });
-      setMessage(`Versione salvata ${result.id.slice(0, 8)}. La bozza locale continua ad aggiornarsi automaticamente.`);
+      persistDraftNow(name, current, result.id);
+      setMessage(`Versione salvata ${result.id.slice(0, 8)}. La bozza del workspace continua ad aggiornarsi automaticamente.`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setSaving(false);
     }
-  }, [disabled, nodes.length, name]);
+  }, [disabled, nodes.length, name, persistDraftNow]);
 
   async function chooseVersion(id: string) {
     setSelectedVersionId(id);
@@ -1173,6 +1324,7 @@ export function GraphStudio({
       const loaded = load(saved.graph, definitions, { historyMode: 'push', fitView: true });
       setName(saved.name);
       setSavedBaseline({ graph: structuredClone(loaded), name: saved.name });
+      persistDraftNow(saved.name, loaded, id);
       setMessage('Versione del Flowgraph caricata.');
     } catch (e) {
       setError((e as Error).message);
@@ -1189,6 +1341,7 @@ export function GraphStudio({
       setVersions(prev => prev.map(v => (v.id === selectedVersionId ? { ...v, name: updated.name } : v)));
       setName(updated.name);
       setSavedBaseline(prev => (prev ? { ...prev, name: updated.name } : prev));
+      persistDraftNow(updated.name, graphRef.current, selectedVersionId);
       setRenamingVersion(false);
       setMessage(`Versione rinominata in «${updated.name}».`);
     } catch (e) {

@@ -40,6 +40,8 @@ export function translateText(locale: Locale, itText: string, enText: string): s
 type UIPreferencesContextValue = {
   theme: ThemeMode;
   locale: Locale;
+  setThemeMode: (mode: ThemeMode) => void;
+  setLocaleMode: (next: Locale) => void;
   toggleTheme: () => void;
   toggleLocale: () => void;
   tr: (itText: string, enText: string) => string;
@@ -48,10 +50,21 @@ type UIPreferencesContextValue = {
 const UIPreferencesContext = createContext<UIPreferencesContextValue>({
   theme: 'light',
   locale: 'it',
+  setThemeMode: () => {},
+  setLocaleMode: () => {},
   toggleTheme: () => {},
   toggleLocale: () => {},
   tr: (itText: string) => itText,
 });
+
+function persistUIPreference(patch: Partial<{ theme: ThemeMode; locale: Locale }>) {
+  if (typeof fetch !== 'function') return;
+  fetch('/api/ui-preferences', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  }).catch(() => {});
+}
 
 export function UIPreferencesProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>(readStoredTheme);
@@ -70,8 +83,22 @@ export function UIPreferencesProvider({ children }: { children: ReactNode }) {
   const value: UIPreferencesContextValue = {
     theme,
     locale,
-    toggleTheme: () => setTheme(prev => (prev === 'dark' ? 'light' : 'dark')),
-    toggleLocale: () => setLocale(prev => (prev === 'en' ? 'it' : 'en')),
+    setThemeMode: setTheme,
+    setLocaleMode: setLocale,
+    toggleTheme: () => {
+      setTheme(prev => {
+        const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+        persistUIPreference({ theme: next });
+        return next;
+      });
+    },
+    toggleLocale: () => {
+      setLocale(prev => {
+        const next: Locale = prev === 'en' ? 'it' : 'en';
+        persistUIPreference({ locale: next });
+        return next;
+      });
+    },
     tr: (itText: string, enText: string) => translateText(locale, itText, enText),
   };
 

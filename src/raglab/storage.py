@@ -897,3 +897,58 @@ class Store:
         )
         write_json(self.root / "parsing-defaults.json", validated.model_dump(mode="json"))
         return validated
+
+    def workspace_id(self) -> str:
+        """Return a stable short identifier derived from the resolved workspace path."""
+        return digest(str(self.root.resolve()))[:16]
+
+    def load_flowgraph_draft(self) -> dict | None:
+        """Load the persisted working FlowGraph draft, returning None if absent or invalid."""
+        from pydantic import ValidationError
+
+        from raglab.graphs import Graph
+
+        path = self.root / "flowgraph-draft.json"
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or not raw.get("graph"):
+                return None
+            normalized_graph = Graph.model_validate(raw["graph"]).normalized().model_dump(mode="json")
+            return {**raw, "graph": normalized_graph}
+        except (OSError, ValueError, ValidationError, KeyError, TypeError):
+            return None
+
+    def save_flowgraph_draft(self, draft: dict) -> dict:
+        """Atomically persist the working FlowGraph draft on disk."""
+        write_json(self.root / "flowgraph-draft.json", draft)
+        return draft
+
+    def load_ui_preferences(self) -> dict:
+        """Load persisted workspace UI preferences (`theme`, `locale`, `advisor_beta`)."""
+        defaults = {"configured": False, "theme": "light", "locale": "it", "advisor_beta": False}
+        path = self.root / "ui-preferences.json"
+        if not path.is_file():
+            return defaults
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return defaults
+            theme = "dark" if raw.get("theme") == "dark" else "light"
+            locale = "en" if raw.get("locale") == "en" else "it"
+            advisor_beta = bool(raw.get("advisor_beta", False))
+            return {"configured": True, "theme": theme, "locale": locale, "advisor_beta": advisor_beta}
+        except (OSError, ValueError, TypeError):
+            return defaults
+
+    def save_ui_preferences(self, prefs: dict) -> dict:
+        """Merge and atomically persist workspace UI preferences on disk."""
+        current = self.load_ui_preferences()
+        merged = {
+            "theme": "dark" if prefs.get("theme", current["theme"]) == "dark" else "light",
+            "locale": "en" if prefs.get("locale", current["locale"]) == "en" else "it",
+            "advisor_beta": bool(prefs.get("advisor_beta", current["advisor_beta"])),
+        }
+        write_json(self.root / "ui-preferences.json", merged)
+        return {"configured": True, **merged}
