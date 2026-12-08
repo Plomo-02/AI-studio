@@ -870,3 +870,30 @@ class Store:
             db.execute(
                 "INSERT OR REPLACE INTO vector_indexes VALUES (?,?,?)", (index_id, config_hash, artifact)
             )
+
+    def load_parsing_defaults(self):
+        """Load workspace parsing defaults, returning safe defaults when absent or corrupt."""
+        from pydantic import ValidationError
+
+        from raglab.pdf_models import ParsingDefaults
+
+        path = self.root / "parsing-defaults.json"
+        if not path.is_file():
+            return ParsingDefaults()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return ParsingDefaults.model_validate(raw)
+        except (OSError, ValueError, ValidationError):
+            return ParsingDefaults()
+
+    def save_parsing_defaults(self, defaults):
+        """Validate and atomically persist workspace parsing defaults."""
+        from raglab.pdf_models import ParsingDefaults
+
+        validated = (
+            defaults
+            if isinstance(defaults, ParsingDefaults)
+            else ParsingDefaults.model_validate(defaults)
+        )
+        write_json(self.root / "parsing-defaults.json", validated.model_dump(mode="json"))
+        return validated

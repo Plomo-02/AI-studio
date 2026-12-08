@@ -1,11 +1,10 @@
-"""Explicit platform configuration for hosts, origins, public URL, and cookie policy."""
+"""Explicit workspace security configuration for hosts, origins, public URL, and local execution."""
 
 from __future__ import annotations
 
 import os
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Literal
 from urllib.parse import urlsplit
 
 DEFAULT_ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
@@ -55,14 +54,8 @@ class PlatformConfig:
     allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
     allowed_origins: tuple[str, ...] | None = None
     public_base_url: str | None = None
-    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
-    cookie_secure: bool = False
     allow_private_provider_hosts: bool = False
     allow_local_execution: bool = False
-
-    def __post_init__(self) -> None:
-        if self.cookie_samesite not in {"lax", "strict", "none"}:
-            raise ValueError(f"SameSite non valido: {self.cookie_samesite!r}")
 
     @classmethod
     def from_env(cls) -> PlatformConfig:
@@ -96,18 +89,6 @@ class PlatformConfig:
 
         raw_origins = _parse_csv(os.getenv("RAGLAB_ALLOWED_ORIGINS"))
         allowed_origins = tuple(_normalize_origin(origin) for origin in raw_origins) if raw_origins else None
-
-        raw_samesite = (os.getenv("RAGLAB_COOKIE_SAMESITE") or "lax").strip().lower()
-        if raw_samesite not in {"lax", "strict", "none"}:
-            raise ValueError(f"RAGLAB_COOKIE_SAMESITE non valido: {raw_samesite!r}")
-        cookie_samesite: Literal["lax", "strict", "none"] = raw_samesite  # type: ignore[assignment]
-
-        explicit_secure = _parse_bool(os.getenv("RAGLAB_COOKIE_SECURE"))
-        cookie_secure = (
-            explicit_secure
-            if explicit_secure is not None
-            else bool(public_base_url and public_base_url.startswith("https://"))
-        )
         allow_private_provider_hosts = bool(_parse_bool(os.getenv("RAG_ALLOW_PRIVATE_PROVIDER_HOSTS")))
         allow_local_execution = bool(_parse_bool(os.getenv("RAG_ALLOW_LOCAL_EXECUTION")))
 
@@ -115,8 +96,6 @@ class PlatformConfig:
             allowed_hosts=allowed_hosts,
             allowed_origins=allowed_origins,
             public_base_url=public_base_url,
-            cookie_samesite=cookie_samesite,
-            cookie_secure=cookie_secure,
             allow_private_provider_hosts=allow_private_provider_hosts,
             allow_local_execution=allow_local_execution,
         )

@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 from raglab.agent_tools import Connection, MCPClient, StdioMCPClient, connection, save_connection
 from raglab.api import create_app
 from raglab.config import PlatformConfig
-from raglab.platform import create_app as create_platform_app
 from raglab.python_tools import (
     PythonToolDefinition,
     execute_python_tool,
@@ -574,27 +573,11 @@ tags:
     assert len(list_skills(store)) == 2
 
 
-def test_authenticated_platform_respects_local_execution_flag_per_account(tmp_path, lab, monkeypatch):
+def test_workspaces_respect_local_execution_flag_and_remain_isolated(tmp_path, lab, monkeypatch):
     _, _, counter, _ = lab
     monkeypatch.delenv("RAG_ALLOW_LOCAL_EXECUTION", raising=False)
-    app = create_platform_app(
-        tmp_path / "platform",
-        workspace_factory=lambda root, tokens: create_app(root, tokens, counter=counter),
-    )
-    alice = TestClient(app)
-    bob = TestClient(app)
-    assert (
-        alice.post(
-            "/api/auth/register", json={"username": "alice", "password": "test-password-123"}
-        ).status_code
-        == 200
-    )
-    assert (
-        bob.post(
-            "/api/auth/register", json={"username": "bob", "password": "test-password-123"}
-        ).status_code
-        == 200
-    )
+    alice = TestClient(create_app(tmp_path / "ws_alice", counter=counter))
+    bob = TestClient(create_app(tmp_path / "ws_bob", counter=counter))
 
     # Alice creates a skill & python tool; Bob cannot see them
     assert (

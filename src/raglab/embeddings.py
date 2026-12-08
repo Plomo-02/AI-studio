@@ -203,15 +203,35 @@ def resolve_embedding_config(
     from raglab.providers import (
         BUILTIN_OPENROUTER_ID,
         _pick_default_model,
+        has_ai_settings,
+        load_ai_settings,
         load_roles,
         resolve_provider_profile,
     )
 
     roles = load_roles(store)
+    ai_cfg = load_ai_settings(store) if (store is not None and has_ai_settings(store)) else None
     try:
         profile = resolve_provider_profile(store, role="embedding", provider_id=provider_id)
     except ValueError as err:
         raise ConfigurationError(str(err)) from None
+
+    def _apply_ai_overrides(cfg: EmbeddingConfig) -> EmbeddingConfig:
+        updates: dict = {}
+        if ai_cfg is not None:
+            if dimensions is None and ai_cfg.embedding_dimensions is not None:
+                updates["dimensions"] = ai_cfg.embedding_dimensions
+            updates["multimodal_mode"] = ai_cfg.embedding_multimodal_mode
+            updates["send_dimensions"] = ai_cfg.embedding_send_dimensions
+            if ai_cfg.embedding_query_template is not None:
+                updates["query_template"] = ai_cfg.embedding_query_template
+        if dimensions is not None:
+            updates["dimensions"] = dimensions
+        if max_embedding_tokens is not None:
+            updates["max_embedding_tokens"] = max_embedding_tokens
+        if late_chunking_mode is not None:
+            updates["late_chunking_mode"] = late_chunking_mode
+        return cfg.model_copy(update=updates) if updates else cfg
 
     if (
         profile.id == BUILTIN_OPENROUTER_ID
@@ -220,15 +240,7 @@ def resolve_embedding_config(
         and not roles.embedding_model
         and model is None
     ):
-        cfg = EmbeddingConfig.from_env()
-        updates = {}
-        if dimensions is not None:
-            updates["dimensions"] = dimensions
-        if max_embedding_tokens is not None:
-            updates["max_embedding_tokens"] = max_embedding_tokens
-        if late_chunking_mode is not None:
-            updates["late_chunking_mode"] = late_chunking_mode
-        return cfg.model_copy(update=updates) if updates else cfg
+        return _apply_ai_overrides(EmbeddingConfig.from_env())
 
     try:
         effective_model = model or roles.embedding_model or _pick_default_model(profile, "embedding", roles)
@@ -241,7 +253,13 @@ def resolve_embedding_config(
     raw_env_tokens = option("RAG_EMBEDDING_MAX_TOKENS", "").strip()
     env_tokens = int(raw_env_tokens) if raw_env_tokens else None
     effective_dims = (
-        dimensions if dimensions is not None else (hint_dims if hint_dims is not None else env_dims)
+        dimensions
+        if dimensions is not None
+        else (
+            ai_cfg.embedding_dimensions
+            if ai_cfg is not None and ai_cfg.embedding_dimensions is not None
+            else (hint_dims if hint_dims is not None else env_dims)
+        )
     )
     effective_tokens = (
         max_embedding_tokens
@@ -264,7 +282,13 @@ def resolve_embedding_config(
         dimensions=effective_dims,
         max_embedding_tokens=effective_tokens,
         late_chunking_mode=effective_mode,
-        query_template=QUERY_TEMPLATE if effective_model == "qwen/qwen3-embedding-8b" else "{}",
+        query_template=(
+            ai_cfg.embedding_query_template
+            if ai_cfg is not None and ai_cfg.embedding_query_template is not None
+            else (QUERY_TEMPLATE if effective_model == "qwen/qwen3-embedding-8b" else "{}")
+        ),
+        multimodal_mode=ai_cfg.embedding_multimodal_mode if ai_cfg is not None else "text",
+        send_dimensions=ai_cfg.embedding_send_dimensions if ai_cfg is not None else False,
         price_per_million_snapshot=(0.01 if effective_model == "qwen/qwen3-embedding-8b" else None)
         if is_openrouter
         else 0.0,

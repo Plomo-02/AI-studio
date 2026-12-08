@@ -11,12 +11,12 @@ from raglab.agent_models import AGENTS
 from raglab.agent_tools import connection
 from raglab.embeddings import EmbeddingConfig, resolve_embedding_config
 from raglab.endpoint_tools import endpoint
-from raglab.generation import DEFAULT_MODEL, ConfigurationError, LLMConfig
+from raglab.generation import DEFAULT_MODEL, ConfigurationError
 from raglab.graph_studio import node_catalog, node_model
 from raglab.graphs import Graph
 from raglab.models import Contract
 from raglab.pipeline_models import split_provider_override
-from raglab.providers import list_providers, load_roles, public_profile
+from raglab.providers import list_providers, load_roles, public_profile, resolve_client_config
 from raglab.python_tools import get_python_tool
 from raglab.runtime import option, settings
 from raglab.skills_store import get_skill
@@ -535,11 +535,14 @@ def technical_document(body, store):
         except ValueError:
             base = None
     catalog = {n["type"]: n for n in node_catalog()}
+    roles = load_roles(store)
     try:
-        llm = LLMConfig.from_env().model_dump(mode="json")
+        llm = resolve_client_config(store, role="generation").model_dump(
+            mode="json", exclude={"api_key", "custom_headers"}
+        )
     except ConfigurationError:
         llm = {
-            "model": option("RAG_LLM_MODEL", DEFAULT_MODEL),
+            "model": roles.generation_model or option("RAG_LLM_MODEL", DEFAULT_MODEL),
             "configuration": _tr(locale, "Credenziali da configurare", "Credentials to be configured"),
         }
     rows = [
@@ -552,10 +555,10 @@ def technical_document(body, store):
             "Ricostruire questa pipeline conservando il comportamento e tutte le configurazioni. "
             "Il grafo JSON in fondo è la fonte dei collegamenti. I riferimenti agli indici e "
             "alle connessioni "
-            "sono locali all’account: ricreare i servizi nel progetto di destinazione e rimapparne gli ID.",
+            "sono locali al workspace: ricreare i servizi nel progetto di destinazione e rimapparne gli ID.",
             "Rebuild this pipeline while preserving its exact behavior and full configuration. "
             "The JSON graph at the bottom is the source of truth for connections. Index and connection "
-            "references are account-local: recreate services in the target project and remap their IDs.",
+            "references are workspace-local: recreate services in the target project and remap their IDs.",
         ),
         "",
         _tr(locale, "## Contratto di esecuzione", "## Execution contract"),
@@ -707,17 +710,17 @@ def technical_document(body, store):
                 block(parsed),
             ]
     current_settings = settings.get()
-    if isinstance(current_settings, dict) and "parsing_defaults" in current_settings:
-        from raglab.pdf_models import ParsingDefaults
+    if (store.root / "parsing-defaults.json").is_file() or (
+        isinstance(current_settings, dict) and "parsing_defaults" in current_settings
+    ):
+        from raglab.pdf_models import current_parsing_defaults
 
-        parsing_defaults = ParsingDefaults.model_validate(
-            current_settings["parsing_defaults"]
-        ).model_dump(mode="json")
+        parsing_defaults = current_parsing_defaults(store).model_dump(mode="json")
         rows += [
             _tr(
                 locale,
-                "Configurazione predefinita di parsing (account/workspace):",
-                "Default parsing configuration (account/workspace):",
+                "Configurazione predefinita di parsing (workspace):",
+                "Default parsing configuration (workspace):",
             ),
             block(parsing_defaults),
         ]
@@ -726,7 +729,7 @@ def technical_document(body, store):
         embedding_config = resolve_embedding_config(store)
     except ConfigurationError:
         embedding_config = EmbeddingConfig.from_env()
-    vision_model = option("vision_model", "").strip() or None
+    vision_model = roles.vision_model or (option("vision_model", "").strip() or None)
     providers_summary = _sanitized_providers_section(store)
     kgs, kg_warnings = _collect_knowledge_graphs(graph, order, base, store, locale=locale)
     has_graphrag_nodes = any(n.type in {"graph_retrieve", "graph_agent"} for n in graph.nodes)

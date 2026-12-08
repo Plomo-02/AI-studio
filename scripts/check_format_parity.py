@@ -1,15 +1,48 @@
-"""QA PDF/Markdown, parent–child e rielaborazione, sul server isolato 8001. Nessuna inferenza."""
+"""QA PDF/Markdown, parent–child e rielaborazione, sul server isolato o --url. Nessuna inferenza."""
 
+import argparse
 import io
 import json
 import os
 import re
+import socket
+import tempfile
+import threading
+import time
 from pathlib import Path
 
+import uvicorn
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from tokenizers import Tokenizer, models, pre_tokenizers
+
+from raglab.api import create_app  # noqa: E402
+from raglab.chunking import TokenCounter  # noqa: E402
+
+
+def _start_temp_server():
+    tmp_dir = tempfile.TemporaryDirectory()
+    tmp_path = Path(tmp_dir.name)
+    tokenizer = Tokenizer(models.WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    tok_path = tmp_path / "test-tokenizer.json"
+    tokenizer.save(str(tok_path))
+    app = create_app(tmp_path / "ws", counter=TokenCounter(tok_path))
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+    thread = threading.Thread(target=lambda: server.run(sockets=[listener]), daemon=True)
+    thread.start()
+    for _ in range(150):
+        if server.started:
+            break
+        time.sleep(0.02)
+    assert server.started, "Server FastAPI locale non avviato"
+    return f"http://127.0.0.1:{port}", server, listener, thread, tmp_dir
 
 
 def fixtures():
@@ -52,94 +85,132 @@ def fixtures():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", help="Base URL di un server AI Studio già avviato")
+    args = parser.parse_args()
+
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(Path(".cache/playwright").resolve())
     output = Path(".cache/qa")
     output.mkdir(parents=True, exist_ok=True)
     audit, errors = {}, []
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": 1600, "height": 1100})
-        page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto("http://127.0.0.1:8001", wait_until="networkidle")
-        try:
-            page.get_by_label("Nome utente", exact=True).fill("qa_frontend")
-            page.get_by_label("Password", exact=True).fill("qa-password-local-only-123")
-            page.get_by_role("button", name="Accedi", exact=True).click()
-            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
-            page.get_by_label("Carica documenti", exact=True).set_input_files(fixtures())
-            expect(page.get_by_label("Parser PDF", exact=True)).to_be_visible()
-            page.get_by_label("OCR delle pagine", exact=True).select_option("off")
-            page.get_by_label("Strategia immagini", exact=True).select_option("caption")
-            page.get_by_label("Rilevamento tabelle", exact=True).select_option("lines")
-
-            def parse():
-                with page.expect_response(lambda r: r.url.endswith("/plan")) as pending:
-                    page.get_by_role("button", name="Calcola piano · nessuna inferenza", exact=True).click()
-                assert pending.value.status == 200, pending.value.text()
-                planned = pending.value.json()
-                assert planned["max_api_calls"] == 0
-                with page.expect_response(lambda r: r.url.endswith("/parse")) as pending:
-                    page.get_by_role("button", name=re.compile("^Esegui parsing")).click()
-                assert pending.value.status == 200, pending.value.text()
-                expect(page.get_by_label("Documento in anteprima", exact=True)).to_be_visible()
-                return planned
-
-            planned = parse()
-            assert next(f for f in planned["files"] if f["name"] == "parita.md")["tables"] == 1
-            page.get_by_label("Chunking dei documenti caricati", exact=True).select_option("parent_child")
-            page.get_by_label("Token massimi chunk caricati", exact=True).fill("32")
-            page.get_by_label("Overlap chunk caricati", exact=True).fill("4")
-            page.get_by_label("Token massimi parent caricati", exact=True).fill("96")
-            with page.expect_response(lambda r: r.url.endswith("/index")) as pending:
-                page.get_by_role("button", name=re.compile("^Crea e attiva indice")).click()
-            assert pending.value.status == 200, pending.value.text()
-            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
-            for name in ["parita.md", "parita.pdf"]:
-                page.get_by_label("Documento anteprima", exact=True).select_option(name)
-                button = page.get_by_role("button", name="Genera anteprima", exact=True)
-                expect(button).to_be_enabled(timeout=15000)
-                with page.expect_response(lambda r: r.url.endswith("/chunking/preview")) as pending:
-                    button.click()
-                assert pending.value.status == 200, pending.value.text()
-                result = pending.value.json()
-                parent = next(p for p in result["parents"] if len(p["child_ids"]) > 1)
-                number = result["parents"].index(parent) + 1
-                page.get_by_role("button", name=f"Child 2 del parent {number}", exact=True).click()
-                child = next(c for c in result["chunks"] if c["id"] == parent["child_ids"][1])
-                expect(page.get_by_label("Testo del chunk selezionato", exact=True)).to_have_text(
-                    child["text"]
+    started = None if args.url else _start_temp_server()
+    base_url = (args.url or started[0]).rstrip("/")
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page(viewport={"width": 1600, "height": 1100})
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(base_url, wait_until="networkidle")
+            try:
+                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+                page.get_by_role("button", name="Mostra tutte le fasi", exact=True).click()
+                page.get_by_label("Carica documenti", exact=True).set_input_files(fixtures())
+                expect(page.get_by_label("Parser PDF", exact=True)).to_be_visible()
+                parse_card = page.locator(
+                    "section.setup-card", has_text="Estrazione e struttura dei documenti"
                 )
-                expect(
-                    page.get_by_label("Contesto esteso del chunk", exact=True).locator("mark")
-                ).to_have_text(child["text"])
-                assert page.locator(".parent-preview-group").count() == len(result["parents"])
-                assert page.locator(".chunk-preview-list button").count() == result["chunks_count"]
-                page.locator(".chunk-preview").screenshot(path=str(output / f"parent-child-{name}.png"))
-                audit[name] = {
-                    "parents": len(result["parents"]),
-                    "children": result["chunks_count"],
-                    "calls": result["calls"],
-                }
-            page.set_viewport_size({"width": 390, "height": 844})
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.locator(".chunk-preview").screenshot(path=str(output / "parent-child-mobile.png"))
-            page.set_viewport_size({"width": 1600, "height": 1100})
-            page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
-            page.get_by_role("button", name="Modifica parsing parita.md", exact=True).click()
-            expect(page.get_by_label("Ricostruisci tabelle Markdown", exact=True)).to_be_visible()
-            assert page.get_by_label("OCR delle pagine", exact=True).count() == 0
-            assert page.get_by_label("Parser PDF", exact=True).count() == 0
-            page.get_by_label("Strategia tabelle", exact=True).select_option("json")
-            parse()
-            page.get_by_label("Chunking dei documenti caricati", exact=True).select_option("semantic")
-            expect(page.get_by_label("Gruppi vicini per embedding caricati", exact=True)).to_be_visible()
-            page.get_by_label("Chunking dei documenti caricati", exact=True).select_option("sentence_window")
-            expect(page.get_by_label("Token massimi finestra caricati", exact=True)).to_be_visible()
-            page.screenshot(path=str(output / "markdown-parser-settings.png"), full_page=True)
-            assert not errors, errors
-        finally:
-            page.screenshot(path=str(output / "parity-last-state.png"), full_page=True)
-            browser.close()
+                parse_card.get_by_text(
+                    "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+                ).click()
+                parse_card.get_by_text("Immagini, grafici e diagrammi", exact=True).click()
+                page.get_by_label("OCR delle pagine", exact=True).select_option("off")
+                page.get_by_label("Strategia immagini", exact=True).select_option("caption")
+                page.get_by_label("Rilevamento tabelle", exact=True).select_option("lines")
+
+                def parse():
+                    with page.expect_response(lambda r: r.url.endswith("/plan")) as pending:
+                        page.get_by_role(
+                            "button", name="Calcola piano · nessuna inferenza", exact=True
+                        ).click()
+                    assert pending.value.status == 200, pending.value.text()
+                    planned = pending.value.json()
+                    assert planned["max_api_calls"] == 0
+                    with page.expect_response(
+                        lambda r: "/parse" in r.url and r.request.method == "POST", timeout=240000
+                    ) as pending:
+                        page.get_by_role("button", name=re.compile("^Esegui parsing")).click()
+                    assert pending.value.status in (200, 202), pending.value.text()
+                    expect(page.get_by_label("Documento in anteprima", exact=True)).to_be_visible(
+                        timeout=30000
+                    )
+                    return planned
+
+                planned = parse()
+                assert next(f for f in planned["files"] if f["name"] == "parita.md")["tables"] == 1
+                page.get_by_label("Chunking dei documenti caricati", exact=True).select_option("parent_child")
+                page.get_by_label("Token massimi chunk caricati", exact=True).fill("32")
+                page.get_by_label("Overlap chunk caricati", exact=True).fill("4")
+                page.get_by_label("Token massimi parent caricati", exact=True).fill("96")
+                with page.expect_response(
+                    lambda r: "/index" in r.url and r.request.method == "POST", timeout=120000
+                ) as pending:
+                    page.get_by_role("button", name=re.compile("^Crea e attiva indice")).click()
+                assert pending.value.status in (200, 202), pending.value.text()
+                expect(page.get_by_text(re.compile("^Indice attivo:"))).to_be_visible(timeout=30000)
+                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+                for name in ["parita.md", "parita.pdf"]:
+                    page.get_by_label("Documento anteprima", exact=True).select_option(name)
+                    button = page.get_by_role("button", name="Genera anteprima", exact=True)
+                    expect(button).to_be_enabled(timeout=15000)
+                    with page.expect_response(lambda r: r.url.endswith("/chunking/preview")) as pending:
+                        button.click()
+                    assert pending.value.status == 200, pending.value.text()
+                    result = pending.value.json()
+                    parent = next(p for p in result["parents"] if len(p["child_ids"]) > 1)
+                    number = result["parents"].index(parent) + 1
+                    page.get_by_role("button", name=f"Child 2 del parent {number}", exact=True).click()
+                    child = next(c for c in result["chunks"] if c["id"] == parent["child_ids"][1])
+                    expect(page.get_by_label("Testo del chunk selezionato", exact=True)).to_have_text(
+                        child["text"]
+                    )
+                    expect(
+                        page.get_by_label("Contesto esteso del chunk", exact=True).locator("mark")
+                    ).to_have_text(child["text"])
+                    assert page.locator(".parent-preview-group").count() == len(result["parents"])
+                    assert page.locator(".chunk-preview-list button").count() == result["chunks_count"]
+                    page.locator(".chunk-preview").screenshot(
+                        path=str(output / f"parent-child-{name}.png")
+                    )
+                    audit[name] = {
+                        "parents": len(result["parents"]),
+                        "children": result["chunks_count"],
+                        "calls": result["calls"],
+                    }
+                page.set_viewport_size({"width": 390, "height": 844})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.locator(".chunk-preview").screenshot(path=str(output / "parent-child-mobile.png"))
+                page.set_viewport_size({"width": 1600, "height": 1100})
+                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+                with page.expect_response(lambda r: r.url.endswith("/api/documents/reparse")) as pending:
+                    page.get_by_role("button", name="Modifica parsing parita.md", exact=True).click()
+                assert pending.value.status == 200
+                expect(page.get_by_label("OCR delle pagine", exact=True)).to_have_count(0)
+                expect(page.get_by_label("Parser PDF", exact=True)).to_have_count(0)
+                if not page.get_by_label("Ricostruisci tabelle Markdown", exact=True).is_visible():
+                    parse_card.get_by_text(
+                        "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+                    ).click()
+                expect(page.get_by_label("Ricostruisci tabelle Markdown", exact=True)).to_be_visible()
+                page.get_by_label("Strategia tabelle", exact=True).select_option("json")
+                parse()
+                page.get_by_label("Chunking dei documenti caricati", exact=True).select_option("semantic")
+                expect(page.get_by_label("Gruppi vicini per embedding caricati", exact=True)).to_be_visible()
+                page.get_by_label("Chunking dei documenti caricati", exact=True).select_option(
+                    "sentence_window"
+                )
+                expect(page.get_by_label("Token massimi finestra caricati", exact=True)).to_be_visible()
+                page.screenshot(path=str(output / "markdown-parser-settings.png"), full_page=True)
+                assert not errors, errors
+            finally:
+                page.screenshot(path=str(output / "parity-last-state.png"), full_page=True)
+                browser.close()
+    finally:
+        if started is not None:
+            _, server, listener, thread, tmp_dir = started
+            server.should_exit = True
+            thread.join(timeout=3)
+            listener.close()
+            tmp_dir.cleanup()
     print(json.dumps({"audit": audit, "browser_errors": errors}, ensure_ascii=False))
 
 

@@ -41,6 +41,28 @@ export type RoleDefaults = {
   rerank_model: string | null;
 };
 
+export type WorkspaceAISettings = {
+  reasoning: 'false' | 'default' | 'true';
+  max_output_tokens: number | null;
+  max_total_tokens: number;
+  openrouter_providers: string;
+  embedding_dimensions: number | null;
+  embedding_multimodal_mode: 'text' | 'image' | 'joint';
+  embedding_query_template: string | null;
+  embedding_send_dimensions: boolean;
+};
+
+export const DEFAULT_WORKSPACE_AI_SETTINGS: WorkspaceAISettings = {
+  reasoning: 'false',
+  max_output_tokens: null,
+  max_total_tokens: 40000,
+  openrouter_providers: '',
+  embedding_dimensions: null,
+  embedding_multimodal_mode: 'text',
+  embedding_query_template: null,
+  embedding_send_dimensions: false,
+};
+
 export const CAPABILITY_LABELS: Record<ProviderCapabilityKey, string> = {
   chat: 'Chat',
   embeddings: 'Embedding',

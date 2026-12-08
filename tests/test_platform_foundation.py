@@ -1,81 +1,21 @@
-"""Integration tests for backend platform foundation (SQLite WAL/lifecycle, config, secrets, HTTP pool)."""
+"""Integration tests for backend workspace foundation (SQLite WAL/lifecycle, config, secrets, HTTP pool)."""
 
 from __future__ import annotations
 
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 
-from raglab.accounts import Accounts, UserSettings
 from raglab.api import create_app as create_workspace_app
-from raglab.platform import create_app as create_platform_app
 from raglab.storage import Store, write_json
 
-PASSWORD = "test-password-12345"
 
-
-def _platform_app(lab, **kwargs):
+def _workspace_app(lab, **kwargs):
     _, store, counter, _ = lab
-    return create_platform_app(
-        store.root,
-        workspace_factory=lambda root, tok: create_workspace_app(root, tok, counter=counter),
-        **kwargs,
-    )
+    return create_workspace_app(store.root, counter=counter, **kwargs)
 
 
-def test_accounts_sqlite_connections_are_closed_without_leaks(lab, monkeypatch):
-    opened: list[sqlite3.Connection] = []
-    closed_ids: set[int] = set()
-    real_connect = sqlite3.connect
-
-    class TrackedConnection(sqlite3.Connection):
-        def close(self):
-            closed_ids.add(id(self))
-            super().close()
-
-    def tracking_connect(*args, **kwargs):
-        kwargs.setdefault("factory", TrackedConnection)
-        conn = real_connect(*args, **kwargs)
-        opened.append(conn)
-        return conn
-
-    monkeypatch.setattr("raglab.accounts.sqlite3.connect", tracking_connect)
-    app = _platform_app(lab)
-    client = TestClient(app)
-    res = client.post("/api/auth/register", json={"username": "alice", "password": PASSWORD})
-    assert res.status_code == 200, res.text
-    settings = res.json()["settings"]
-
-    opened_before = len(opened)
-    for i in range(60):
-        assert client.get("/api/account").status_code == 200
-        assert client.get("/api/auth/status").status_code == 200
-        if i % 10 == 0:
-            settings["output_tokens"] = 1024 + i
-            assert (
-                client.post(
-                    "/api/account/settings",
-                    json={"settings": settings, "key_action": "keep"},
-                ).status_code
-                == 200
-            )
-
-    accounts_conns = opened[opened_before:]
-    assert len(accounts_conns) >= 60
-    assert all(id(c) in closed_ids for c in opened), "Found unclosed SQLite connections"
-
-
-def test_accounts_and_workspace_sqlite_enable_wal_pragmas_and_concurrency(tmp_path):
-    accounts = Accounts(tmp_path)
-    with accounts.db() as db:
-        journal = db.execute("PRAGMA journal_mode").fetchone()[0]
-        busy = db.execute("PRAGMA busy_timeout").fetchone()[0]
-        fk = db.execute("PRAGMA foreign_keys").fetchone()[0]
-    assert journal.lower() == "wal"
-    assert busy >= 5000
-    assert fk == 1
-
+def test_workspace_sqlite_enables_wal_pragmas_and_concurrency(tmp_path):
     store = Store(tmp_path / "ws")
     with store.connection() as db:
         journal = db.execute("PRAGMA journal_mode").fetchone()[0]
@@ -85,26 +25,14 @@ def test_accounts_and_workspace_sqlite_enable_wal_pragmas_and_concurrency(tmp_pa
     assert busy >= 5000
     assert fk == 1
 
-    user = accounts.register("alice", PASSWORD, claim_existing=True)
-
-    def account_worker(idx: int):
-        cfg = UserSettings.model_validate(user["settings"]).model_copy(
-            update={"output_tokens": 512 + idx}
-        )
-        accounts.save(user, cfg, action="replace", key=f"sk-transient-{idx}", persist=False)
-        assert accounts.key(user)
-        return accounts.user(user["id"])["id"]
-
     def store_worker(idx: int):
         run_id = store.start_run()
         store.finish_run(run_id, "completed", {"question": f"q{idx}"})
         return store.load_run(run_id)["question"]
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        acc_results = list(pool.map(account_worker, range(24)))
         store_results = list(pool.map(store_worker, range(24)))
 
-    assert len(acc_results) == 24
     assert sorted(store_results) == sorted(f"q{i}" for i in range(24))
 
     target = tmp_path / "atomic.json"
@@ -112,19 +40,7 @@ def test_accounts_and_workspace_sqlite_enable_wal_pragmas_and_concurrency(tmp_pa
     assert '"n": 42' in target.read_text(encoding="utf-8")
 
 
-def test_session_cookie_defaults_to_samesite_lax_and_httponly(lab):
-    app = _platform_app(lab)
-    client = TestClient(app)
-    res = client.post("/api/auth/register", json={"username": "alice", "password": PASSWORD})
-    assert res.status_code == 200
-    cookie_header = res.headers.get("set-cookie", "")
-    lowered = cookie_header.lower()
-    assert "httponly" in lowered
-    assert "samesite=lax" in lowered
-    assert "secure" not in lowered
-
-
-def test_platform_config_drives_hosts_origins_cookies_and_oauth_redirect(lab, monkeypatch):
+def test_platform_config_drives_hosts_origins_and_oauth_redirect(lab, monkeypatch):
     import httpx
 
     from raglab.config import PlatformConfig
@@ -132,42 +48,26 @@ def test_platform_config_drives_hosts_origins_cookies_and_oauth_redirect(lab, mo
     monkeypatch.setenv("RAGLAB_ALLOWED_HOSTS", "studio.example.com,testserver")
     monkeypatch.setenv("RAGLAB_ALLOWED_ORIGINS", "https://studio.example.com")
     monkeypatch.setenv("RAGLAB_PUBLIC_BASE_URL", "https://studio.example.com/")
-    monkeypatch.setenv("RAGLAB_COOKIE_SAMESITE", "lax")
-    monkeypatch.delenv("RAGLAB_COOKIE_SECURE", raising=False)
 
     cfg = PlatformConfig.from_env()
     assert cfg.allowed_hosts == ("studio.example.com", "testserver")
     assert cfg.allowed_origins == ("https://studio.example.com",)
     assert cfg.public_base_url == "https://studio.example.com"
-    assert cfg.cookie_samesite == "lax"
-    assert cfg.cookie_secure is True
 
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app, base_url="https://studio.example.com")
 
     # Unlisted host rejected by TrustedHostMiddleware
-    bad_host = client.get("/api/auth/status", headers={"Host": "evil.example.com"})
+    bad_host = client.get("/api/status", headers={"Host": "evil.example.com"})
     assert bad_host.status_code == 400
 
     # Disallowed origin rejected (including localhost when overridden!)
     bad_origin = client.post(
-        "/api/auth/register",
+        "/api/mcp/connections",
         headers={"Origin": "http://localhost:5173"},
-        json={"username": "alice", "password": PASSWORD},
+        json={"name": "MCP", "url": "https://mcp.test/mcp", "auth": "oauth"},
     )
     assert bad_origin.status_code == 403
-
-    # Allowed origin and host succeed; cookie has Secure + HttpOnly + SameSite=Lax
-    ok = client.post(
-        "/api/auth/register",
-        headers={"Origin": "https://studio.example.com"},
-        json={"username": "alice", "password": PASSWORD},
-    )
-    assert ok.status_code == 200, ok.text
-    cookie_header = ok.headers.get("set-cookie", "").lower()
-    assert "httponly" in cookie_header
-    assert "samesite=lax" in cookie_header
-    assert "secure" in cookie_header
 
     # Mock OAuth discovery to verify public_base_url drives redirect_uri
     real_client = httpx.Client
@@ -275,23 +175,16 @@ def test_all_four_secret_stores_use_0600_key_files_and_roundtrip(lab):
     from raglab.agent_tools import connection as load_mcp_connection
     from raglab.decisions import connection as load_decision_connection
     from raglab.endpoint_tools import endpoint as load_endpoint_tool
+    from raglab.providers import BUILTIN_OPENROUTER_ID, get_provider
 
     _, store, _, _ = lab
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app)
-    user = client.post(
-        "/api/auth/register", json={"username": "alice", "password": PASSWORD, "claim_existing": True}
-    ).json()
 
-    # 1. Account OpenRouter API key
-    res = client.post(
-        "/api/account/settings",
-        json={
-            "settings": user["settings"],
-            "key_action": "replace",
-            "api_key": "sk-openrouter-secret",
-            "persist_key": True,
-        },
+    # 1. OpenRouter provider profile API key
+    res = client.patch(
+        "/api/providers/openrouter",
+        json={"api_key": "sk-openrouter-secret"},
     )
     assert res.status_code == 200, res.text
     assert "sk-openrouter-secret" not in res.text
@@ -336,7 +229,7 @@ def test_all_four_secret_stores_use_0600_key_files_and_roundtrip(lab):
     assert "endpoint-token-secret" not in tool_res.text
 
     key_paths = [
-        store.root / ".accounts" / "master.key",
+        store.root / ".providers" / "master.key",
         store.root / ".mcp-connections" / "master.key",
         store.root / ".decision-connections" / "master.key",
         store.root / ".endpoint-tools" / "master.key",
@@ -346,8 +239,10 @@ def test_all_four_secret_stores_use_0600_key_files_and_roundtrip(lab):
         assert stat.S_IMODE(kp.stat().st_mode) == 0o600, f"Wrong mode on {kp}"
         assert stat.S_IMODE(kp.parent.stat().st_mode) == 0o700, f"Wrong dir mode on {kp.parent}"
 
-    accounts = app.state.accounts
-    assert accounts.key(accounts.login("alice", PASSWORD)) == "sk-openrouter-secret"
+    assert (
+        get_provider(store, BUILTIN_OPENROUTER_ID, private=True).api_key.get_secret_value()
+        == "sk-openrouter-secret"
+    )
     assert load_mcp_connection(store, mcp_res.json()["id"], private=True)["token"] == "mcp-bearer-secret"
     assert load_decision_connection(store, dec_res.json()["id"], private=True)["token"] == "jev-token-secret"
     assert load_endpoint_tool(store, tool_res.json()["id"], private=True)["token"] == "endpoint-token-secret"
@@ -378,7 +273,7 @@ def test_http_client_pool_reuses_shared_client_and_closes_cleanly(lab):
     assert c3 is not c1 and not c3.is_closed
     close_http_clients()
 
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     with TestClient(app):
         active = get_http_client()
         assert not active.is_closed
@@ -482,12 +377,9 @@ def test_outbound_modules_reuse_shared_http_client_without_spawning_new_clients(
     monkeypatch.setattr(httpx.Client, "send", fake_send)
 
     _, store, _, _ = lab
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app)
-    client.post(
-        "/api/auth/register", json={"username": "alice", "password": PASSWORD, "claim_existing": True}
-    )
-    assert client.get("/api/models/catalog").status_code == 200
+    assert client.post("/api/providers/openrouter/test", json={}).status_code == 200
     mcp_conn = client.post(
         "/api/mcp/connections",
         json={"name": "OAuth", "url": "https://mcp-oauth.test/mcp", "auth": "oauth"},
@@ -531,29 +423,3 @@ def test_outbound_modules_reuse_shared_http_client_without_spawning_new_clients(
     assert all(c is shared for c in seen_clients)
     assert get_http_client() is shared
     close_http_clients()
-
-
-def test_logout_preserves_platform_cookie_flags(lab):
-    from raglab.config import PlatformConfig
-
-    cfg = PlatformConfig(
-        allowed_hosts=("127.0.0.1", "testserver"),
-        allowed_origins=("https://testserver",),
-        public_base_url="https://app.example.com",
-        cookie_samesite="none",
-        cookie_secure=True,
-    )
-    app = _platform_app(lab, config=cfg)
-    client = TestClient(app, base_url="https://testserver")
-    reg = client.post(
-        "/api/auth/register",
-        json={"username": "alice", "password": PASSWORD, "claim_existing": True},
-        headers={"Origin": "https://testserver"},
-    )
-    assert reg.status_code == 200
-    resp = client.post("/api/account/logout", headers={"Origin": "https://testserver"})
-    assert resp.status_code == 200
-    cookie_header = resp.headers.get("set-cookie", "").lower()
-    assert "httponly" in cookie_header
-    assert "samesite=none" in cookie_header
-    assert "secure" in cookie_header

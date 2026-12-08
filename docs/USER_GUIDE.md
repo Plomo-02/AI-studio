@@ -100,8 +100,6 @@ This opt-in guardrail controls arbitrary host code execution (disabled when unse
 | `RAGLAB_PUBLIC_BASE_URL` | unset | Public base URL used for OAuth redirects and reverse-proxy deployments. |
 | `RAGLAB_ALLOWED_HOSTS` | local loopback | Comma-separated extra hosts permitted by `TrustedHostMiddleware`. |
 | `RAGLAB_ALLOWED_ORIGINS` | local loopback | Comma-separated extra CORS/Origin allowlist entries. |
-| `RAGLAB_COOKIE_SAMESITE` | `lax` | Session cookie `SameSite` policy (`lax`, `strict`, or `none`). |
-| `RAGLAB_COOKIE_SECURE` | auto | Set to `true` when serving over HTTPS behind a reverse proxy. |
 | `RAG_TRACE_ENABLED` | `false` | Set to `true` to enable Langfuse trace emission. |
 | `RAG_TRACE_ENV_FILE` | unset | Path to `.env` containing Langfuse keys/endpoints. |
 

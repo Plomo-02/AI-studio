@@ -16,7 +16,6 @@ from raglab.knowledge.vectors import prepare_vectors
 from raglab.models import Answer, ChunkConfig, RetrievalConfig
 from raglab.pdf_models import ParseConfig
 from raglab.pipeline_models import ContextConfig
-from raglab.platform import create_app as platform_app
 from raglab.storage import Store
 
 
@@ -113,28 +112,19 @@ def test_export_includes_parsing_config_graphrag_config_and_vision_model(tmp_pat
         }
     )
 
-    # Configure account with custom vision_model and parsing_defaults via platform app
-    app = platform_app(
-        tmp_path / "platform",
-        workspace_factory=lambda root, tokens: create_app(root, counter=counter),
-    )
+    # Configure workspace with custom vision_model and parsing_defaults
+    ws_root = tmp_path / "workspace"
+    app = create_app(ws_root, counter=counter)
     client = TestClient(app)
     assert (
-        client.post(
-            "/api/auth/register",
-            json={"username": "exporter", "password": "local-test-password", "claim_existing": True},
-        ).status_code
-        == 200
+        client.put("/api/providers/roles", json={"vision_model": "openai/gpt-4o-mini"}).status_code == 200
     )
-    settings_payload = client.get("/api/account").json()["settings"]
-    settings_payload["vision_model"] = "openai/gpt-4o-mini"
-    settings_payload["parsing"]["config"]["table_strategy"] = "key_value"
-    assert (
-        client.post("/api/account/settings", json={"settings": settings_payload}).status_code == 200
-    )
+    parsing_defaults = client.get("/api/parsing-defaults").json()
+    parsing_defaults["config"]["table_strategy"] = "key_value"
+    assert client.post("/api/parsing-defaults", json=parsing_defaults).status_code == 200
 
-    # Populate parsed_index, kg and vectors into the owner's workspace (tmp_path / "platform")
-    owner_store = Store(tmp_path / "platform")
+    # Populate parsed_index, kg and vectors into the workspace
+    owner_store = Store(ws_root)
     owner_store.save_index(parsed_index)
     owner_store.activate_index(parsed_index.id)
     owner_store.save_knowledge_job({"job_id": "a" * 32, "status": "queued"})

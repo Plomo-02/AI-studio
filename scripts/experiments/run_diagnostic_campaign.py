@@ -8,7 +8,6 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from raglab.accounts import Accounts, UserSettings
 from raglab.api import create_app
 from raglab.generation import LLMConfig
 from raglab.graph_studio import template_graph
@@ -17,32 +16,27 @@ from raglab.knowledge.building import build_knowledge
 from raglab.knowledge.models import BuildConfig
 from raglab.models import RetrievalConfig
 from raglab.observability import flush, traced
+from raglab.providers import resolve_client_config
 from raglab.runtime import settings
-from raglab.storage import write_json
+from raglab.storage import Store, write_json
 from scripts.experiments.evaluate_advisor import LiveProvider, measure, prepare, scenario, wait
 from scripts.experiments.prepare_multihop_sample import prepare as prepare_multihop
 
 
-def config_from_account(root, username):
-    accounts = Accounts(root)
-    with accounts.db() as database:
-        row = database.execute("SELECT id FROM users WHERE username=?", (username.casefold(),)).fetchone()
-    if row is None:
-        raise ValueError("Account locale non trovato")
-    user = accounts.user(row[0])
-    token = settings.set(UserSettings.model_validate(user["settings"]).runtime(accounts.key(user)))
-    try:
-        config = LLMConfig.from_env()
-    finally:
-        settings.reset(token)
-    return config.model_copy(
-        update={
-            "model": "qwen/qwen3.7-flash",
-            "reasoning_enabled": False,
-            "timeout_seconds": 120,
-            "max_total_tokens": 180000,
-        }
+def config_from_workspace(workspace_path):
+    store = Store(workspace_path)
+    resolved = resolve_client_config(store, role="generation")
+    return LLMConfig(
+        api_key=resolved.api_key,
+        model="qwen/qwen3.7-flash",
+        reasoning_enabled=False,
+        timeout_seconds=120,
+        max_total_tokens=180000,
     )
+
+
+def config_from_account(root, _username=None):
+    return config_from_workspace(root)
 
 
 def api(store, counter, provider):
@@ -239,8 +233,6 @@ def run(root, output, provider, protocol):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--account-root", type=Path, required=True)
-    parser.add_argument("--account", required=True)
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--budget-usd", type=float, required=True)
@@ -250,7 +242,7 @@ def main():
         parser.error("Questa campagna richiede un budget esplicito fino a 1 USD")
     args.output.mkdir(parents=True, exist_ok=False)
     os.environ["RAG_TRACE_ENV_FILE"] = str(Path(".cache/langfuse/sdk.env").resolve())
-    config = config_from_account(args.account_root, args.account)
+    config = config_from_workspace(args.workspace)
     protocol = {
         "version": 1,
         "scope": "dev-only exploratory diagnostics",

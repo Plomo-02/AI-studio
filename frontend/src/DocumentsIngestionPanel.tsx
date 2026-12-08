@@ -196,7 +196,17 @@ export function DocumentsIngestionPanel({
   const showStep = (target: 1 | 2 | 3 | 4) => step === 'all' || step === target;
 
   const index = status?.index ?? null;
-  const visionModel = status?.model ?? '';
+  const visionModel = roleDefaults?.vision_model || status?.vision_model || 'google/gemini-2.5-flash-lite';
+  const effectiveVisionProfile = resolveEffectiveProvider(
+    typeof parse.provider_id === 'string' ? parse.provider_id : null,
+    roleDefaults?.vision_provider_id,
+    providerProfiles,
+  );
+  const visionReady = Boolean(
+    status?.vision_configured ||
+      status?.llm_configured ||
+      (effectiveVisionProfile && (effectiveVisionProfile.kind !== 'openrouter' || effectiveVisionProfile.has_api_key)),
+  );
   const disabled = locked || !!busy;
   const effectiveEmbedProfile = resolveEffectiveProvider(
     status?.semantic?.provider_id,
@@ -215,10 +225,13 @@ export function DocumentsIngestionPanel({
     api<ImportJob[]>('/api/imports')
       .then(setJobs)
       .catch(e => setError(e instanceof Error ? e.message : 'Errore caricamento importazioni'));
-    api<{ profiles: AIProviderProfile[]; roles: RoleDefaults }>('/api/providers')
-      .then(data => {
-        setProviderProfiles(data.profiles ?? []);
-        setRoleDefaults(data.roles ?? null);
+    Promise.all([
+      api<AIProviderProfile[]>('/api/providers'),
+      api<RoleDefaults>('/api/providers/roles'),
+    ])
+      .then(([profiles, roles]) => {
+        setProviderProfiles(profiles);
+        setRoleDefaults(roles);
       })
       .catch(() => {});
   }, []);
@@ -976,7 +989,7 @@ export function DocumentsIngestionPanel({
                 disabled={
                   disabled ||
                   !plan?.within_budget ||
-                  (plan.max_api_calls > 0 && !status?.llm_configured)
+                  (plan.max_api_calls > 0 && !visionReady)
                 }
                 onClick={runParseJob}
               >

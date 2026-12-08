@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,7 +23,7 @@ from raglab.embeddings import (
     resolve_embedding_config,
 )
 from raglab.evaluation import load_questions
-from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError, LLMConfig
+from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError
 from raglab.graphs import Graph
 from raglab.http_client import close_http_clients
 from raglab.jobs import JobError, JobManager, respond
@@ -35,6 +36,7 @@ from raglab.observability import flush as flush_observability
 from raglab.pipeline_models import RewriteConfig
 from raglab.progress import current as progress_current
 from raglab.runtime import local_execution
+from raglab.runtime import settings as runtime_settings
 from raglab.service import load_counter, query
 from raglab.storage import ResourceConflictError, ResourceNotFoundError, Store
 
@@ -169,8 +171,18 @@ def create_app(
     install_jobs(app, jobs)
     static_dir = Path(__file__).parent / "static"
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, error: RequestValidationError):
+        # I payload dei form possono contenere segreti: mai rifletterli negli errori 422.
+        return JSONResponse(
+            {"detail": [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in error.errors()]},
+            status_code=422,
+        )
+
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
+        from raglab.providers import workspace_runtime_settings
+
         active_config = getattr(request.app.state, "config", platform_config)
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = request.headers.get("origin")
@@ -178,9 +190,16 @@ def create_app(
                 return JSONResponse({"detail": "Origine non consentita"}, status_code=403)
         cfg_token = platform_config_var.set(active_config)
         exec_token = local_execution.set(is_local_execution_enabled(app_state=request.app.state))
+        settings_token = (
+            runtime_settings.set(workspace_runtime_settings(store))
+            if runtime_settings.get() is None
+            else None
+        )
         try:
             response = await call_next(request)
         finally:
+            if settings_token is not None:
+                runtime_settings.reset(settings_token)
             local_execution.reset(exec_token)
             platform_config_var.reset(cfg_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -264,30 +283,44 @@ def create_app(
 
     @app.get("/api/status")
     def status():
+        from raglab.providers import (
+            DEFAULT_VISION_MODEL,
+            load_roles,
+            resolve_client_config,
+            resolve_provider_profile,
+        )
+
+        roles = load_roles(store)
         configured, error, model, reasoning, gateway = False, None, DEFAULT_MODEL, None, "OpenRouter"
         try:
-            config = LLMConfig.from_env()
-            configured, model, reasoning = True, config.model, config.reasoning_enabled
+            gen_profile = resolve_provider_profile(store, role="generation")
+            gateway = gen_profile.name
+        except ValueError:
+            gen_profile = None
+        try:
+            resolved_gen = resolve_client_config(store, role="generation")
+            configured = True
+            model = resolved_gen.model
+            reasoning = resolved_gen.reasoning_enabled
         except ConfigurationError as problem:
-            error = str(problem)
-            from raglab.providers import load_roles, resolve_client_config, resolve_provider_profile
+            if gen_profile is not None and gen_profile.kind != "openrouter":
+                model = roles.generation_model or DEFAULT_MODEL
+                configured = True
+            else:
+                error = str(problem)
 
-            try:
-                active_profile = resolve_provider_profile(store, role="generation")
-                gateway = active_profile.name
-                try:
-                    resolved_cfg = resolve_client_config(store, role="generation")
-                    model = resolved_cfg.model
-                    configured = True
-                    error = None
-                except ConfigurationError:
-                    if active_profile.kind != "openrouter":
-                        roles = load_roles(store)
-                        model = roles.generation_model or DEFAULT_MODEL
-                        configured = True
-                        error = None
-            except ValueError:
-                pass
+        vision_configured, vision_model = False, roles.vision_model or DEFAULT_VISION_MODEL
+        try:
+            vision_profile = resolve_provider_profile(store, role="vision")
+        except ValueError:
+            vision_profile = None
+        try:
+            resolved_vision = resolve_client_config(store, role="vision")
+            vision_configured = True
+            vision_model = resolved_vision.model
+        except ConfigurationError:
+            if vision_profile is not None and vision_profile.kind != "openrouter":
+                vision_configured = True
         try:
             index = store.load_index()
             info = {
@@ -331,6 +364,8 @@ def create_app(
             "gateway": gateway,
             "model": model,
             "llm_configured": configured,
+            "vision_configured": vision_configured,
+            "vision_model": vision_model,
             "configuration_error": error,
             "reasoning_enabled": reasoning,
             "allow_local_execution": is_local_execution_enabled(app_state=app.state),

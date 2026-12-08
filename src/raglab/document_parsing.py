@@ -14,7 +14,7 @@ from raglab.models import Document, TextUnit, digest
 from raglab.parsing import MAX_FILE_BYTES, canonicalize
 from raglab.pdf_ai import OpenRouterParser
 from raglab.pdf_models import Element, ParseConfig, table_blocks
-from raglab.runtime import option
+from raglab.providers import resolve_vision_identity
 
 VERSION = "pdf-elements-v1"
 
@@ -172,14 +172,10 @@ def parse_document(
             name, raw, config, store, ledger, parser, attachments, check_cancelled=check_cancelled
         )
     reader = inspect_pdf(raw, config)
-    from raglab.providers import resolve_provider_profile
-
-    vision_profile = resolve_provider_profile(
-        store, role="vision", provider_id=getattr(config, "provider_id", None)
-    )
+    vision_id = resolve_vision_identity(store, config)
     effective_mode = (
         "vision"
-        if config.mode == "openrouter_pdf" and vision_profile.kind != "openrouter"
+        if config.mode == "openrouter_pdf" and vision_id["provider_kind"] != "openrouter"
         else config.mode
     )
     identity = {
@@ -187,10 +183,10 @@ def parse_document(
         "name": name,
         "config": config.model_dump(),
         "version": VERSION,
-        "model": config.model or option("vision_model", "google/gemini-2.5-flash-lite"),
-        "provider_id": vision_profile.id,
+        "model": vision_id["model"],
+        "provider_id": vision_id["provider_id"],
         "effective_mode": effective_mode,
-        "providers": option("RAG_LLM_PROVIDERS", ""),
+        "providers": vision_id["providers"],
     }
     key = digest(identity)
     cached = store.get_knowledge_cache(key)

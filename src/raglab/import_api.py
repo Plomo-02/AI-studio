@@ -459,15 +459,14 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
 
     @app.get("/api/parsing-defaults")
     def get_parsing_defaults():
-        return current_parsing_defaults(store).model_dump()
+        return store.load_parsing_defaults().model_dump(mode="json")
 
     @app.post("/api/parsing-defaults")
     def save_parsing_defaults(body: ParsingDefaults):
         with locks.hold(
             "parsing_defaults", "Attendere la fine del salvataggio delle impostazioni di parsing"
         ):
-            write_json(store.root / "parsing-defaults.json", body.model_dump())
-            return body.model_dump()
+            return store.save_parsing_defaults(body).model_dump(mode="json")
 
     @app.get("/api/documents/{index_id}/{document_id}/original")
     def original(index_id: HashId, document_id: HashId):

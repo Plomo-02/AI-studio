@@ -58,17 +58,13 @@ class ParsingDefaults(Contract):
 
 
 def current_parsing_defaults(store=None):
-    import json
-
     from raglab.runtime import settings
 
     current = settings.get()
-    if current and current.get("parsing_defaults"):
+    if isinstance(current, dict) and current.get("parsing_defaults"):
         return ParsingDefaults.model_validate(current["parsing_defaults"])
     if store is not None:
-        path = store.root / "parsing-defaults.json"
-        if path.is_file():
-            return ParsingDefaults.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        return store.load_parsing_defaults()
     return ParsingDefaults()
 
 

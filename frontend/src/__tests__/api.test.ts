@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, apiRequest, setUnauthorizedHandler } from '../api';
+import { api, ApiError, apiRequest } from '../api';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -14,12 +14,10 @@ describe('api client', () => {
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
-    setUnauthorizedHandler(null);
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    setUnauthorizedHandler(null);
   });
 
   it('supports GET, POST, PUT, PATCH, DELETE, FormData, text, and AbortSignal', async () => {
@@ -147,32 +145,14 @@ describe('api client', () => {
     await expect(api.get('/api/status', { signal: controller.signal })).rejects.toBe(abortError);
   });
 
-  it('invokes unauthorizedHandler on 401 for protected routes but skips login/register or handleUnauthorized: false', async () => {
-    const onUnauthorized = vi.fn();
-    setUnauthorizedHandler(onUnauthorized);
+  it('throws normalized ApiError on 401/403 HTTP failures', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'Non autorizzato' }, 401));
 
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ detail: 'Password non valida' }, 401))
-      .mockResolvedValueOnce(jsonResponse({ detail: 'Non autorizzato' }, 401))
-      .mockResolvedValueOnce(jsonResponse({ detail: 'Accedi al tuo account' }, 401));
-
-    await expect(api.post('/api/auth/login', { username: 'a', password: 'wrong' })).rejects.toMatchObject({
-      status: 401,
-      message: 'Password non valida',
-    });
-    expect(onUnauthorized).not.toHaveBeenCalled();
-
-    await expect(api.get('/api/status', { handleUnauthorized: false })).rejects.toMatchObject({
+    await expect(api.get('/api/graphs')).rejects.toMatchObject({
+      name: 'ApiError',
       status: 401,
       message: 'Non autorizzato',
     });
-    expect(onUnauthorized).not.toHaveBeenCalled();
-
-    await expect(api.get('/api/graphs')).rejects.toMatchObject({
-      status: 401,
-      message: 'Accedi al tuo account',
-    });
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
   it('rejects cleanly when an ok JSON endpoint returns malformed non-JSON payload', async () => {

@@ -29,7 +29,7 @@ from raglab.models import Document, TextUnit, digest
 from raglab.parsing import MAX_FILE_BYTES, canonicalize
 from raglab.pdf_ai import OpenRouterParser
 from raglab.pdf_models import ParseConfig, table_blocks
-from raglab.runtime import option
+from raglab.providers import resolve_vision_identity
 
 VERSION = "office-web-v1"
 OFFICE_WEB_SUFFIXES = (".docx", ".xlsx", ".csv", ".pptx", ".html", ".htm")
@@ -450,6 +450,7 @@ def _process_image_list(
     append_unit,
     warnings: list[str],
     check_cancelled=None,
+    vision_model: str = "",
 ) -> None:
     for idx, blob in enumerate(blobs, 1):
         if check_cancelled is not None:
@@ -505,7 +506,7 @@ def _process_image_list(
                         "element_type": elem_type,
                         "evidence_type": "model_ocr" if is_ocr else "model_description",
                         "image_artifact": artifact,
-                        "model": element.model or config.model or option("vision_model", ""),
+                        "model": element.model or vision_model or config.model or "",
                         "parser_output_artifact": output,
                     },
                 )
@@ -590,6 +591,7 @@ def parse_office_web(
     _check_size(name, raw)
     fmt = detect_office_web_format(name)
     extra_metadata = {str(k): str(v) for k, v in (metadata or {}).items()}
+    vision_id = resolve_vision_identity(store, config)
     identity = {
         "raw": digest(raw),
         "name": name,
@@ -597,8 +599,9 @@ def parse_office_web(
         "config": config.model_dump(),
         "version": VERSION,
         "metadata": extra_metadata,
-        "model": config.model or option("vision_model", "google/gemini-2.5-flash-lite"),
-        "providers": option("RAG_LLM_PROVIDERS", ""),
+        "provider_id": vision_id["provider_id"],
+        "model": vision_id["model"],
+        "providers": vision_id["providers"],
     }
     key = digest(identity)
     if store is not None:
@@ -706,6 +709,7 @@ def parse_office_web(
                     ),
                     warnings=warnings,
                     check_cancelled=check_cancelled,
+                    vision_model=vision_id["model"],
                 )
 
     elif fmt == "xlsx":
@@ -788,6 +792,7 @@ def parse_office_web(
                         ),
                         warnings=warnings,
                         check_cancelled=check_cancelled,
+                        vision_model=vision_id["model"],
                     )
 
     elif fmt == "html":

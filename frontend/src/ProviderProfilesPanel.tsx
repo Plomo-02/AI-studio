@@ -6,6 +6,7 @@ import { SearchablePicker } from './SearchablePicker';
 import { useUIPreferences } from './uiPreferences';
 import {
   CAPABILITY_LABELS,
+  DEFAULT_WORKSPACE_AI_SETTINGS,
   discoveredModelsToPickerItems,
   PROVIDER_KIND_LABELS,
   providerToPickerItems,
@@ -15,6 +16,7 @@ import {
   type ProviderCapabilityKey,
   type ProviderKind,
   type RoleDefaults,
+  type WorkspaceAISettings,
 } from './providerCapabilities';
 
 type RoleKey = 'generation' | 'embedding' | 'vision' | 'rerank';
@@ -79,6 +81,8 @@ export function ProviderProfilesPanel({
   const [capabilities, setCapabilities] = useState<ProviderCapabilities>(EMPTY_CAPABILITIES);
   const [modelsCache, setModelsCache] = useState<DiscoveredModel[]>([]);
   const [modelAssignRole, setModelAssignRole] = useState<RoleKey>('generation');
+  const [aiSettings, setAiSettings] = useState<WorkspaceAISettings>(DEFAULT_WORKSPACE_AI_SETTINGS);
+  const [aiSettingsDirty, setAiSettingsDirty] = useState(false);
 
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -131,12 +135,15 @@ export function ProviderProfilesPanel({
   }
 
   async function loadAll(preserveSelection = true) {
-    const [loadedProfiles, loadedRoles] = await Promise.all([
+    const [loadedProfiles, loadedRoles, loadedAiSettings] = await Promise.all([
       api.get<AIProviderProfile[]>('/api/providers'),
       api.get<RoleDefaults>('/api/providers/roles'),
+      api.get<WorkspaceAISettings>('/api/providers/settings').catch(() => DEFAULT_WORKSPACE_AI_SETTINGS),
     ]);
     setProfiles(loadedProfiles);
     setRoles(loadedRoles);
+    setAiSettings(loadedAiSettings);
+    setAiSettingsDirty(false);
     if (!preserveSelection && loadedProfiles.length > 0) {
       setIsCreating(false);
       setSelectedId(loadedProfiles[0].id);
@@ -287,7 +294,22 @@ export function ProviderProfilesPanel({
     await runAction('Salvataggio ruoli', async () => {
       const saved = await api.put<RoleDefaults>('/api/providers/roles', roles);
       setRoles(saved);
+      if (aiSettingsDirty) {
+        const savedSettings = await api.put<WorkspaceAISettings>('/api/providers/settings', aiSettings);
+        setAiSettings(savedSettings);
+        setAiSettingsDirty(false);
+      }
       setMessage('Ruoli predefiniti del workspace salvati.');
+      await onChanged?.();
+    });
+  }
+
+  async function handleSaveAiSettings() {
+    await runAction('Salvataggio opzioni avanzate', async () => {
+      const savedSettings = await api.put<WorkspaceAISettings>('/api/providers/settings', aiSettings);
+      setAiSettings(savedSettings);
+      setAiSettingsDirty(false);
+      setMessage(tr('Opzioni avanzate generazione & embedding salvate.', 'Advanced generation & embedding options saved.'));
       await onChanged?.();
     });
   }
@@ -741,6 +763,164 @@ export function ProviderProfilesPanel({
             );
           })}
         </div>
+
+        <details className="advanced-drawer" style={{ marginTop: '14px' }}>
+          <summary>
+            {tr('Opzioni avanzate generazione & embedding', 'Advanced generation & embedding options')}
+          </summary>
+          <div className="setup-grid">
+            <label>
+              {tr('Reasoning OpenRouter', 'OpenRouter reasoning')}
+              <select
+                aria-label="Reasoning OpenRouter"
+                disabled={effectiveDisabled}
+                value={aiSettings.reasoning}
+                onChange={e => {
+                  setAiSettings(prev => ({
+                    ...prev,
+                    reasoning: e.target.value as WorkspaceAISettings['reasoning'],
+                  }));
+                  setAiSettingsDirty(true);
+                }}
+              >
+                <option value="false">{tr('Disattivo (false)', 'Disabled (false)')}</option>
+                <option value="default">{tr('Predefinito modello (default)', 'Model default')}</option>
+                <option value="true">{tr('Attivo (true)', 'Enabled (true)')}</option>
+              </select>
+            </label>
+            <label>
+              {tr('Token output max (opzionale)', 'Max output tokens (optional)')}
+              <input
+                aria-label="Token output max avanzati"
+                type="number"
+                min={128}
+                max={32768}
+                disabled={effectiveDisabled}
+                value={aiSettings.max_output_tokens ?? ''}
+                placeholder={tr('Default profilo', 'Profile default')}
+                onChange={e => {
+                  const raw = e.target.value.trim();
+                  setAiSettings(prev => ({
+                    ...prev,
+                    max_output_tokens: raw ? Number(raw) : null,
+                  }));
+                  setAiSettingsDirty(true);
+                }}
+              />
+            </label>
+            <label>
+              {tr('Budget token totali run', 'Total run token budget')}
+              <input
+                aria-label="Budget token totali run"
+                type="number"
+                min={2000}
+                max={500000}
+                disabled={effectiveDisabled}
+                value={aiSettings.max_total_tokens}
+                onChange={e => {
+                  setAiSettings(prev => ({
+                    ...prev,
+                    max_total_tokens: Number(e.target.value) || 40000,
+                  }));
+                  setAiSettingsDirty(true);
+                }}
+              />
+            </label>
+            <label>
+              {tr('Allowlist provider OpenRouter', 'OpenRouter provider allowlist')}
+              <input
+                aria-label="Allowlist provider OpenRouter"
+                disabled={effectiveDisabled}
+                value={aiSettings.openrouter_providers}
+                placeholder={tr('es. deepinfra,together (vuoto = auto)', 'e.g. deepinfra,together (empty = auto)')}
+                onChange={e => {
+                  setAiSettings(prev => ({ ...prev, openrouter_providers: e.target.value }));
+                  setAiSettingsDirty(true);
+                }}
+              />
+            </label>
+            <label>
+              {tr('Dimensioni embedding (opzionale)', 'Embedding dimensions (optional)')}
+              <input
+                aria-label="Dimensioni embedding avanzate"
+                type="number"
+                min={1}
+                max={65536}
+                disabled={effectiveDisabled}
+                value={aiSettings.embedding_dimensions ?? ''}
+                placeholder={tr('Auto / rilevato', 'Auto / detected')}
+                onChange={e => {
+                  const raw = e.target.value.trim();
+                  setAiSettings(prev => ({
+                    ...prev,
+                    embedding_dimensions: raw ? Number(raw) : null,
+                  }));
+                  setAiSettingsDirty(true);
+                }}
+              />
+            </label>
+            <label>
+              {tr('Modalità multimodale embedding', 'Embedding multimodal mode')}
+              <select
+                aria-label="Modalità multimodale embedding"
+                disabled={effectiveDisabled}
+                value={aiSettings.embedding_multimodal_mode}
+                onChange={e => {
+                  setAiSettings(prev => ({
+                    ...prev,
+                    embedding_multimodal_mode: e.target.value as WorkspaceAISettings['embedding_multimodal_mode'],
+                  }));
+                  setAiSettingsDirty(true);
+                }}
+              >
+                <option value="text">{tr('Solo testo (text)', 'Text only (text)')}</option>
+                <option value="image">{tr('Solo immagini (image)', 'Image only (image)')}</option>
+                <option value="joint">{tr('Testo + immagini (joint)', 'Text + image (joint)')}</option>
+              </select>
+            </label>
+            <label>
+              {tr('Template query embedding', 'Embedding query template')}
+              <input
+                aria-label="Template query embedding"
+                disabled={effectiveDisabled}
+                value={aiSettings.embedding_query_template ?? ''}
+                placeholder={tr('Vuoto = default modello (usa {})', 'Empty = model default (use {})')}
+                onChange={e => {
+                  const val = e.target.value;
+                  setAiSettings(prev => ({
+                    ...prev,
+                    embedding_query_template: val ? val : null,
+                  }));
+                  setAiSettingsDirty(true);
+                }}
+              />
+            </label>
+            <label className="setup-check">
+              <input
+                type="checkbox"
+                aria-label="Invia dimensions nelle richieste embedding"
+                disabled={effectiveDisabled}
+                checked={aiSettings.embedding_send_dimensions}
+                onChange={e => {
+                  setAiSettings(prev => ({ ...prev, embedding_send_dimensions: e.target.checked }));
+                  setAiSettingsDirty(true);
+                }}
+              />
+              {tr('Invia parametro dimensions (MRL)', 'Send dimensions parameter (MRL)')}
+            </label>
+          </div>
+          <div className="setup-actions" style={{ marginTop: '8px', marginBottom: 0 }}>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={effectiveDisabled}
+              onClick={handleSaveAiSettings}
+            >
+              <Save size={14} />
+              {tr('Salva opzioni avanzate', 'Save advanced options')}
+            </button>
+          </div>
+        </details>
       </div>
     </section>
   );

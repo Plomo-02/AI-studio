@@ -18,7 +18,6 @@ import {
 import { graphSemanticSignature, type Graph, type GraphPlan } from '../graphTypes';
 import type { LiveEvent } from '../LiveTrace';
 import type { Run } from '../types';
-import { setStorageAccount } from '../userStorage';
 
 function makeStorageMock(): Storage {
   const data = new Map<string, string>();
@@ -273,7 +272,6 @@ describe('executionMonitor auto-reconnect & anti-409 polling', () => {
 
   beforeEach(() => {
     vi.stubGlobal('localStorage', makeStorageMock());
-    setStorageAccount(null);
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });

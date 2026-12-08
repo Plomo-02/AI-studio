@@ -315,29 +315,11 @@ def test_knowledge_graph_provenance_and_index_dependency_protection(web_lab):
     )
 
 
-def test_resource_crud_strict_account_isolation(lab):
-    from raglab.platform import create_app as create_platform_app
-
-    _, store, counter, _ = lab
-    app = create_platform_app(
-        store.root,
-        workspace_factory=lambda root, tok: create_app(root, tok, counter=counter),
-    )
-    alice, bob = TestClient(app), TestClient(app)
-    assert (
-        alice.post(
-            "/api/auth/register",
-            json={"username": "alice", "password": "test-password-12345", "claim_existing": True},
-        ).status_code
-        == 200
-    )
-    assert (
-        bob.post(
-            "/api/auth/register",
-            json={"username": "bob", "password": "test-password-12345", "claim_existing": False},
-        ).status_code
-        == 200
-    )
+def test_resource_crud_strict_workspace_isolation(tmp_path, lab):
+    _, base_store, counter, _ = lab
+    ws_a_app = create_app(base_store.root, counter=counter)
+    ws_b_app = create_app(tmp_path / "ws_b", counter=counter)
+    alice, bob = TestClient(ws_a_app), TestClient(ws_b_app)
 
     alice_index_id = alice.get("/api/status").json()["index"]["id"]
 

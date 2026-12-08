@@ -92,7 +92,6 @@ def test_unrelated_operations_succeed_without_409_during_experiment_knowledge_an
     _, base_store, counter, _ = lab
     from raglab.knowledge.models import BuildConfig
     from raglab.models import ChunkConfig
-    from raglab.platform import create_app as create_platform_app
     from raglab.service import ingest
 
     entered, released = threading.Event(), threading.Event()
@@ -105,22 +104,9 @@ def test_unrelated_operations_succeed_without_409_during_experiment_knowledge_an
                 {"action": "final", "answer": "Risposta [S1]", "citations": [], "abstained": False}
             ), {"requests_attempted": 1, "cost": 0.0}
 
-    holder: list = []
+    ws_app = create_app(tmp_path / "ws_concurrent", counter=counter, task_generator=BlockingModel())
+    client = TestClient(ws_app)
 
-    def factory(root, _tok):
-        ws = create_app(root, counter=counter, task_generator=BlockingModel())
-        holder.append(ws)
-        return ws
-
-    platform = create_platform_app(tmp_path / "platform", workspace_factory=factory)
-    client = TestClient(platform)
-    assert client.post(
-        "/api/auth/register", json={"username": "alice", "password": "secure-password-123"}
-    ).status_code == 200
-
-    # Trigger workspace creation and populate an index inside Alice's workspace
-    assert client.get("/api/status").status_code == 200
-    ws_app = holder[0]
     source = tmp_path / "corpus2"
     source.mkdir()
     (source / "doc.md").write_text("# Doc\nFastAPI usa HTTPException.\n", encoding="utf-8")
@@ -143,12 +129,12 @@ def test_unrelated_operations_succeed_without_409_during_experiment_knowledge_an
         files=[("files", ("note.md", b"# Note\nContenuto di prova.\n", "text/markdown"))],
     )
     assert upload.status_code == 200, upload.text
-    saved_settings = client.post(
-        "/api/account/settings",
-        json={"settings": {"model": "openai/gpt-4o-mini"}, "key_action": "keep"},
+    saved_roles = client.put(
+        "/api/providers/roles",
+        json={"generation_model": "openai/gpt-4o-mini"},
     )
-    assert saved_settings.status_code == 200, saved_settings.text
-    saved_parsing = client.post("/api/account/parsing-defaults", json={})
+    assert saved_roles.status_code == 200, saved_roles.text
+    saved_parsing = client.post("/api/parsing-defaults", json={})
     assert saved_parsing.status_code == 200, saved_parsing.text
     kg_job = client.post(
         "/api/knowledge/jobs",
@@ -179,9 +165,9 @@ def test_unrelated_operations_succeed_without_409_during_experiment_knowledge_an
             == 200
         )
         assert (
-            client.post(
-                "/api/account/settings",
-                json={"settings": {"model": "openai/gpt-4o-mini"}, "key_action": "keep"},
+            client.put(
+                "/api/providers/roles",
+                json={"generation_model": "openai/gpt-4o-mini"},
             ).status_code
             == 200
         )
@@ -209,7 +195,6 @@ def test_experiment_and_knowledge_build_do_not_block_unrelated_operations(tmp_pa
     from raglab.experiments import Axis, SearchRequest
     from raglab.knowledge.models import BuildConfig
     from raglab.models import ChunkConfig
-    from raglab.platform import create_app as create_platform_app
     from raglab.service import ingest
 
     entered, released = threading.Event(), threading.Event()
@@ -222,19 +207,8 @@ def test_experiment_and_knowledge_build_do_not_block_unrelated_operations(tmp_pa
                 {"action": "final", "answer": "OK", "citations": [], "abstained": False}
             ), {"requests_attempted": 1, "cost": 0.0}
 
-    holder: list = []
-    platform = create_platform_app(
-        tmp_path / "platform",
-        workspace_factory=lambda root, _tok: (
-            holder.append(ws := create_app(root, counter=counter, task_generator=SlowModel())) or ws
-        ),
-    )
-    client = TestClient(platform)
-    assert client.post(
-        "/api/auth/register", json={"username": "bob", "password": "secure-password-123"}
-    ).status_code == 200
-    assert client.get("/api/status").status_code == 200
-    ws_app = holder[0]
+    ws_app = create_app(tmp_path / "ws_exp", counter=counter, task_generator=SlowModel())
+    client = TestClient(ws_app)
     store = ws_app.state.store
 
     source = tmp_path / "corpus"
@@ -283,9 +257,9 @@ def test_experiment_and_knowledge_build_do_not_block_unrelated_operations(tmp_pa
         == 200
     )
     assert (
-        client.post(
-            "/api/account/settings",
-            json={"settings": {"model": "openai/gpt-4o-mini"}, "key_action": "keep"},
+        client.put(
+            "/api/providers/roles",
+            json={"generation_model": "openai/gpt-4o-mini"},
         ).status_code
         == 200
     )
@@ -634,7 +608,6 @@ def test_observability_client_thread_safety_and_flush_on_shutdown(tmp_path, coun
     from types import ModuleType
 
     from raglab import observability
-    from raglab.platform import create_app as create_platform_app
 
     created = []
     flushed = []
@@ -679,58 +652,42 @@ def test_observability_client_thread_safety_and_flush_on_shutdown(tmp_path, coun
         pass
     assert len(flushed) == 1
 
-    # Lifespan shutdown on platform app flushes observability
-    with TestClient(create_platform_app(tmp_path / "platform_obs")):
-        pass
-    assert len(flushed) == 2
-
     monkeypatch.setattr(observability, "_client", None)
 
 
-def test_concurrent_models_catalog_and_oauth_pending_thread_safety(tmp_path, counter, monkeypatch):
+def test_concurrent_provider_discovery_and_oauth_pending_thread_safety(tmp_path, counter, monkeypatch):
     import httpx
-
-    from raglab.platform import create_app as create_platform_app
 
     fetch_count = 0
     fetch_lock = threading.Lock()
 
     def handler(request):
-        nonlocal fetch_count
         if request.url.path == "/api/v1/models":
             with fetch_lock:
+                nonlocal fetch_count
                 fetch_count += 1
             time.sleep(0.02)
             return httpx.Response(200, json={"data": [{"id": "openai/gpt-4o-mini", "name": "GPT-4o Mini"}]})
         return httpx.Response(200, json={"data": []})
 
-    monkeypatch.setattr(
-        "raglab.platform.pooled_client",
-        lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handler)),
-    )
-    platform = create_platform_app(tmp_path / "platform_cat")
-    client = TestClient(platform)
-    assert (
-        client.post(
-            "/api/auth/register", json={"username": "carol", "password": "secure-password-123"}
-        ).status_code
-        == 200
-    )
+    monkeypatch.setattr("raglab.providers._DEFAULT_TRANSPORT", httpx.MockTransport(handler))
+    ws_app = create_app(tmp_path / "ws_cat", counter=counter)
+    client = TestClient(ws_app)
 
     errors = []
     results = []
     barrier = threading.Barrier(6)
 
-    def hit_catalog():
+    def hit_discovery():
         try:
             barrier.wait(5)
-            resp = client.get("/api/models/catalog")
+            resp = client.post("/api/providers/openrouter/test", json={})
             assert resp.status_code == 200
             results.append(len(resp.json()["models"]))
         except Exception as exc:
             errors.append(exc)
 
-    threads = [threading.Thread(target=hit_catalog) for _ in range(6)]
+    threads = [threading.Thread(target=hit_discovery) for _ in range(6)]
     for t in threads:
         t.start()
     for t in threads:
@@ -738,7 +695,7 @@ def test_concurrent_models_catalog_and_oauth_pending_thread_safety(tmp_path, cou
 
     assert not errors
     assert results == [1] * 6
-    assert fetch_count == 1
+    assert fetch_count == 6
 
     # Also verify concurrent OAuth authorize/pending state mutations are thread-safe
     from urllib.parse import parse_qs, urlsplit
@@ -879,34 +836,3 @@ def test_parse_document_and_prepare_semantics_check_cancellation_between_steps(l
             check_cancelled=cancel_on_second_batch,
         )
     assert batches_seen == 2
-
-
-def test_models_catalog_fetches_when_monotonic_uptime_below_300s(tmp_path, monkeypatch):
-    import httpx
-
-    from raglab.platform import create_app as create_platform_app
-
-    orig_monotonic = time.monotonic
-    t0 = orig_monotonic()
-    monkeypatch.setattr("time.monotonic", lambda: 10.0 + (orig_monotonic() - t0))
-
-    def handler(request):
-        if request.url.path == "/api/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "openai/gpt-4o-mini", "name": "GPT-4o Mini"}]})
-        return httpx.Response(200, json={"data": []})
-
-    monkeypatch.setattr(
-        "raglab.platform.pooled_client",
-        lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handler)),
-    )
-    platform = create_platform_app(tmp_path / "platform_low_uptime")
-    client = TestClient(platform)
-    assert (
-        client.post(
-            "/api/auth/register", json={"username": "dave", "password": "secure-password-123"}
-        ).status_code
-        == 200
-    )
-    resp = client.get("/api/models/catalog")
-    assert resp.status_code == 200
-    assert len(resp.json()["models"]) == 1

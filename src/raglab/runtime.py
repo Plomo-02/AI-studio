@@ -1,4 +1,4 @@
-"""Configurazione del singolo account, propagata senza modificare os.environ."""
+"""Configurazione di runtime del workspace, propagata senza modificare os.environ."""
 
 import os
 from contextvars import ContextVar
@@ -9,9 +9,9 @@ local_execution: ContextVar[bool | None] = ContextVar("raglab_local_execution", 
 
 def option(name, default=""):
     current = settings.get()
-    if current is None:
-        return os.environ.get(name, default)
-    return current.get(name, default)
+    if current is not None and name in current:
+        return current[name]
+    return os.environ.get(name, default)
 
 
 def api_key():

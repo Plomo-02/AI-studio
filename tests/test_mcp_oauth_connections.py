@@ -16,16 +16,7 @@ from raglab.agent_tools import Connection, save_connection
 from raglab.agent_tools import connection as load_mcp_connection
 from raglab.api import create_app as create_workspace_app
 from raglab.mcp_oauth import raw_connection, store_tokens
-from raglab.platform import create_app as create_platform_app
 from raglab.storage import write_json
-
-PASSWORD = "test-password-12345"
-
-
-def _register(client: TestClient, username: str = "alice") -> dict:
-    res = client.post("/api/auth/register", json={"username": username, "password": PASSWORD})
-    assert res.status_code == 200, res.text
-    return res
 
 
 def _authorize_state(client: TestClient, conn_id: str) -> str:
@@ -34,13 +25,9 @@ def _authorize_state(client: TestClient, conn_id: str) -> str:
     return parse_qs(urlsplit(res.json()["authorization_url"]).query)["state"][0]
 
 
-def _platform_app(lab, **kwargs):
+def _workspace_app(lab, **kwargs):
     _, store, counter, _ = lab
-    return create_platform_app(
-        store.root,
-        workspace_factory=lambda root, tok: create_workspace_app(root, tok, counter=counter),
-        **kwargs,
-    )
+    return create_workspace_app(store.root, counter=counter, **kwargs)
 
 
 def _mock_oauth_transport(
@@ -88,7 +75,7 @@ def _mock_oauth_transport(
     return httpx.MockTransport(handler)
 
 
-def test_cross_site_oauth_callback_preserves_samesite_lax_session_and_completes_pkce(lab, monkeypatch):
+def test_cross_site_oauth_callback_completes_pkce_in_single_workspace(lab, monkeypatch):
     real_client = httpx.Client
     token_requests: list[dict[str, list[str]]] = []
 
@@ -106,13 +93,8 @@ def test_cross_site_oauth_callback_preserves_samesite_lax_session_and_completes_
         lambda **kwargs: real_client(transport=transport, **kwargs),
     )
 
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app)
-    reg = client.post("/api/auth/register", json={"username": "alice", "password": PASSWORD})
-    assert reg.status_code == 200
-    cookie_header = reg.headers.get("set-cookie", "").lower()
-    assert "samesite=lax" in cookie_header
-    assert "samesite=strict" not in cookie_header
 
     created = client.post(
         "/api/mcp/connections",
@@ -171,9 +153,8 @@ def test_oauth_callback_and_store_tokens_handle_null_missing_and_invalid_expires
         lambda **kwargs: real_client(transport=transport, **kwargs),
     )
 
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app)
-    _register(client)
     conn = client.post(
         "/api/mcp/connections",
         json={"name": "Notion", "url": "https://mcp.test/mcp", "auth": "oauth", "provider": "notion"},
@@ -201,9 +182,8 @@ def test_oauth_callback_and_store_tokens_handle_null_missing_and_invalid_expires
 
 def test_oauth_authorize_preserves_specific_configuration_and_provider_errors(lab, monkeypatch):
     real_client = httpx.Client
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app)
-    _register(client)
 
     # 1. Missing Client ID when provider has no registration_endpoint
     transport = _mock_oauth_transport(
@@ -336,9 +316,8 @@ def test_oauth_callback_and_refresh_preserve_provider_error_and_status(lab, monk
         lambda **kwargs: real_client(transport=transport, **kwargs),
     )
 
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app)
-    _register(client)
     conn = client.post(
         "/api/mcp/connections",
         json={"name": "Notion", "url": "https://mcp.test/mcp", "auth": "oauth"},
@@ -366,19 +345,15 @@ def test_oauth_callback_and_refresh_preserve_provider_error_and_status(lab, monk
     s3 = _authorize_state(client, conn["id"])
     assert client.get(f"/api/mcp/oauth/callback?state={s3}&code=valid-code").status_code == 200
 
-    # Expire the token in the user's workspace store and verify refresh error details
-    from raglab.storage import Store
-
-    user = app.state.accounts.login("alice", PASSWORD)
-    user_store = Store(app.state.accounts.workspace(user))
-    value, path, cipher = raw_connection(user_store, conn["id"])
+    # Expire the token in the workspace store and verify refresh error details
+    value, path, cipher = raw_connection(store, conn["id"])
     oauth = json.loads(cipher.decrypt(value["oauth_secret"].encode()))
     oauth["expires_at"] = 0
     value["oauth_secret"] = cipher.encrypt(json.dumps(oauth).encode()).decode()
     write_json(path, value)
 
     with pytest.raises(ValueError) as exc_info:
-        load_mcp_connection(user_store, conn["id"], private=True)
+        load_mcp_connection(store, conn["id"], private=True)
     msg = str(exc_info.value)
     assert "401" in msg
     assert "invalid_grant" in msg
@@ -387,11 +362,9 @@ def test_oauth_callback_and_refresh_preserve_provider_error_and_status(lab, monk
 
 def test_connection_and_endpoint_listing_skip_stray_files_and_sort_deterministically(lab):
     _, store, _, _ = lab
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app)
-    _register(client)
-    user = app.state.accounts.login("alice", PASSWORD)
-    ws_root = app.state.accounts.workspace(user)
+    ws_root = store.root
 
     # Create 2 valid items per registry (in reverse alphabetical order to test deterministic sorting)
     mcp_b = client.post(
@@ -444,9 +417,8 @@ def test_connection_and_endpoint_listing_skip_stray_files_and_sort_deterministic
 
 
 def test_delete_endpoints_for_mcp_decisions_and_endpoint_tools(lab):
-    app = _platform_app(lab)
+    app = _workspace_app(lab)
     client = TestClient(app)
-    _register(client)
 
     mcp = client.post(
         "/api/mcp/connections",

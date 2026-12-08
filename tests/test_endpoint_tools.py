@@ -233,22 +233,10 @@ def test_all_node_types_have_one_category_with_rag_and_agent_architectures():
     assert next(n for n in nodes if n["type"] == "react_agent")["category"] == "agents"
 
 
-def test_authenticated_accounts_cannot_access_each_others_endpoints(tmp_path, lab):
-    from raglab.platform import create_app as platform_app
-
+def test_isolated_workspaces_cannot_access_each_others_endpoints(tmp_path, lab):
     _, _, counter, _ = lab
-    app = platform_app(
-        tmp_path / "platform", workspace_factory=lambda root, tokens: create_app(root, counter=counter)
-    )
-    first, second, anonymous = TestClient(app), TestClient(app), TestClient(app)
-    assert anonymous.get("/api/tools/endpoints").status_code == 401
-    for client, username in [(first, "first_user"), (second, "second_user")]:
-        assert (
-            client.post(
-                "/api/auth/register", json={"username": username, "password": "local-test-password"}
-            ).status_code
-            == 200
-        )
+    first = TestClient(create_app(tmp_path / "ws_first", counter=counter))
+    second = TestClient(create_app(tmp_path / "ws_second", counter=counter))
     body = config().model_dump(mode="json", exclude={"token"})
     identifier = first.post("/api/tools/endpoints", json=body).json()["id"]
     assert first.get("/api/tools/endpoints").json()[0]["id"] == identifier

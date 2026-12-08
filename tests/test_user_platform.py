@@ -1,109 +1,232 @@
-import hashlib
-from concurrent.futures import ThreadPoolExecutor
-
+import httpx
 from fastapi.testclient import TestClient
 
-from raglab.api import create_app as workspace_app
-from raglab.embeddings import EmbeddingConfig
-from raglab.generation import LLMConfig
-from raglab.platform import create_app
+from raglab.api import create_app
+from raglab.embeddings import resolve_embedding_config
+from raglab.models import digest
+from raglab.pdf_models import Element, ParseConfig
+from raglab.providers import resolve_client_config
 
-PASSWORD = "test-password-12345"
 
+def test_single_workspace_exposes_no_auth_routes_and_enforces_security_headers(lab):
+    index, store, counter, _ = lab
+    client = TestClient(create_app(store.root, counter=counter))
 
-def register(client, username, claim=False):
-    response = client.post(
-        "/api/auth/register", json={"username": username, "password": PASSWORD, "claim_existing": claim}
+    assert client.get("/api/auth/status").status_code == 404
+    assert client.post("/api/auth/login", json={}).status_code == 404
+    assert client.get("/api/account").status_code == 404
+    assert client.post("/api/account/settings", json={}).status_code == 404
+
+    status_res = client.get("/api/status")
+    assert status_res.status_code == 200
+    assert status_res.json()["index"]["id"] == index.id
+    assert status_res.headers["cache-control"] == "no-store"
+    assert status_res.headers["x-content-type-options"] == "nosniff"
+    assert status_res.headers["referrer-policy"] == "same-origin"
+
+    forbidden = client.post(
+        "/api/providers/settings",
+        headers={"Origin": "https://attacker.example"},
+        json={"reasoning": "true"},
     )
-    assert response.status_code == 200, response.text
-    return response.json()
+    assert forbidden.status_code == 403
 
 
-def platform(lab):
+def test_validation_422_strips_input_and_never_reflects_secrets(lab):
     _, store, counter, _ = lab
+    client = TestClient(create_app(store.root, counter=counter))
+    secret = "sk-secret-do-not-reflect-1234567890"
 
-    def factory(root, tokenizer):
-        app = workspace_app(root, tokenizer, counter=counter)
-
-        @app.get("/api/runtime-probe")
-        def probe():
-            config = LLMConfig.from_env()
-            return {
-                "model": config.model,
-                "key_hash": hashlib.sha256(config.api_key.get_secret_value().encode()).hexdigest(),
-                "embedding": EmbeddingConfig.from_env().model,
-            }
-
-        return app
-
-    return create_app(store.root, workspace_factory=factory)
-
-
-def test_accounts_restrict_legacy_workspace_keys_and_sessions(lab, monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-local-secret")
-    app = platform(lab)
-    alice, bob = TestClient(app), TestClient(app)
-    assert alice.get("/api/status").status_code == 401
-    owner = register(alice, "alice", True)
-    assert owner["owner"] and owner["local_key_available"] and not owner["key_configured"]
-    assert alice.get("/api/status").json()["index"]["id"] == lab[0].id
-    assert not alice.get("/api/status").json()["llm_configured"]
-    other = register(bob, "bob")
-    assert not other["owner"] and not other["local_key_available"]
-    assert bob.get("/api/status").json()["index"] is None
-    assert bob.post("/api/account/import-local-key", json={}).status_code == 403
-    imported = alice.post("/api/account/import-local-key", json={})
-    assert imported.status_code == 200 and imported.json()["key_configured"]
-    assert "test-local-secret" not in imported.text
-    assert bob.get("/api/status").json()["llm_configured"] is False
-    assert alice.post("/api/account/logout", json={}).status_code == 200
-    assert alice.get("/api/status").status_code == 401
-    assert alice.post("/api/auth/login", json={"username": "alice", "password": PASSWORD}).status_code == 200
+    cases = [
+        (
+            "patch",
+            "/api/providers/openrouter",
+            {"api_key": secret, "timeout_seconds": -5},
+        ),
+        (
+            "post",
+            "/api/providers",
+            {"name": "Local", "kind": "ollama", "base_url": "not-a-url", "api_key": secret},
+        ),
+        (
+            "post",
+            "/api/mcp/connections",
+            {"name": "", "url": "not-a-url", "token": secret},
+        ),
+        (
+            "put",
+            "/api/providers/settings",
+            {"reasoning": "invalid-mode", "openrouter_providers": secret},
+        ),
+    ]
+    for method, url, payload in cases:
+        res = getattr(client, method)(url, json=payload)
+        assert res.status_code == 422, res.text
+        assert secret not in res.text
+        body = res.json()
+        assert isinstance(body.get("detail"), list)
+        assert all("input" not in item for item in body["detail"])
 
 
-def test_parallel_accounts_use_their_own_models_and_encrypted_keys(lab):
-    app = platform(lab)
-    clients = [TestClient(app), TestClient(app)]
-    for i, client in enumerate(clients):
-        user = register(client, f"person{i}")
-        config = user["settings"]
-        config["model"] = f"vendor/model{i}"
-        config["embedding"].update(
-            model=f"vendor/embedding{i}", dimensions=128, provider="", query_template="{}"
-        )
-        result = client.post(
-            "/api/account/settings",
-            json={
-                "settings": config,
-                "key_action": "replace",
-                "api_key": f"test-private-key-{i}",
-                "persist_key": True,
-            },
-        )
-        assert result.status_code == 200, result.text
-        assert f"test-private-key-{i}" not in result.text
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda c: c.get("/api/runtime-probe").json(), clients))
-    for i, result in enumerate(results):
-        assert result["model"] == f"vendor/model{i}"
-        assert result["embedding"] == f"vendor/embedding{i}"
-        assert result["key_hash"] == hashlib.sha256(f"test-private-key-{i}".encode()).hexdigest()
-    accounts = app.state.accounts
-    user = accounts.login("person0", PASSWORD)
-    assert b"test-private-key-0" not in user["encrypted_key"]
-    assert accounts.key(user) == "test-private-key-0"
-    deleted = clients[0].post(
-        "/api/account/settings", json={"settings": user["settings"], "key_action": "remove"}
+def test_workspace_ai_settings_openrouter_embedding_discovery_and_vision_role(tmp_path, lab, monkeypatch):
+    _, store, counter, _ = lab
+    app = create_app(store.root, counter=counter)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/embeddings/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "google/gemini-embedding-2",
+                            "name": "Gemini Embedding 2",
+                            "context_length": 8192,
+                            "architecture": {"input_modalities": ["text", "image"]},
+                        }
+                    ]
+                },
+            )
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "openai/gpt-4o-mini",
+                            "name": "GPT-4o Mini",
+                            "context_length": 128000,
+                            "architecture": {"input_modalities": ["text", "image"]},
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr("raglab.providers._DEFAULT_TRANSPORT", httpx.MockTransport(handler))
+    client = TestClient(app)
+
+    # 1. Discover both /models and /embeddings/models for OpenRouter
+    discovered = client.post("/api/providers/openrouter/test", json={}).json()
+    assert discovered["ok"] is True
+    by_id = {m["id"]: m for m in discovered["models"]}
+    assert "google/gemini-embedding-2" in by_id
+    assert by_id["google/gemini-embedding-2"]["capabilities"]["embeddings"] is True
+    assert by_id["google/gemini-embedding-2"]["dimensions"] == 3072
+    assert by_id["openai/gpt-4o-mini"]["capabilities"]["vision"] is True
+
+    # 2. Invalid embedding query_template rejected with 422
+    assert (
+        client.put("/api/providers/settings", json={"embedding_query_template": "{wrong}"}).status_code
+        == 422
     )
-    assert deleted.status_code == 200 and not deleted.json()["key_configured"]
+
+    # 3. Valid WorkspaceAISettings persist and drive resolve_client_config + resolve_embedding_config
+    saved_settings = client.put(
+        "/api/providers/settings",
+        json={
+            "reasoning": "true",
+            "max_output_tokens": 2048,
+            "max_total_tokens": 60000,
+            "openrouter_providers": "deepinfra,together",
+            "embedding_dimensions": 1536,
+            "embedding_multimodal_mode": "joint",
+            "embedding_query_template": "Search: {}",
+            "embedding_send_dimensions": True,
+        },
+    )
+    assert saved_settings.status_code == 200, saved_settings.text
+    assert (
+        client.patch(
+            "/api/providers/openrouter",
+            json={"api_key": "sk-openrouter-test-key"},
+        ).status_code
+        == 200
+    )
+
+    gen_cfg = resolve_client_config(store, role="generation")
+    assert gen_cfg.reasoning_enabled is True
+    assert gen_cfg.max_output_tokens == 2048
+    assert gen_cfg.max_total_tokens == 60000
+    assert gen_cfg.providers == ("deepinfra", "together")
+
+    emb_cfg = resolve_embedding_config(store)
+    assert emb_cfg.dimensions == 1536
+    assert emb_cfg.multimodal_mode == "joint"
+    assert emb_cfg.query_template == "Search: {}"
+    assert emb_cfg.send_dimensions is True
+
+    # 4. Vision-only local Ollama profile marks /api/status vision_configured without OpenRouter key
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    vision_ws = create_app(tmp_path / "vision_only", counter=counter)
+    vision_client = TestClient(vision_ws)
+    ollama = vision_client.post(
+        "/api/providers",
+        json={
+            "name": "Local Vision",
+            "kind": "ollama",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "capabilities": {"chat": False, "embeddings": False, "vision": True, "rerank": False},
+        },
+    ).json()
+    assert (
+        vision_client.put(
+            "/api/providers/roles",
+            json={"vision_provider_id": ollama["id"], "vision_model": "llava:13b"},
+        ).status_code
+        == 200
+    )
+    st = vision_client.get("/api/status").json()
+    assert st["llm_configured"] is False
+    assert st["vision_configured"] is True
+    assert st["vision_model"] == "llava:13b"
 
 
-def test_frontend_upload_plan_parse_index_query_and_tenant_isolation(lab):
-    app = platform(lab)
-    alice, bob = TestClient(app), TestClient(app)
-    register(alice, "alice")
-    register(bob, "bob")
-    upload = alice.post(
+def test_parsing_cache_invalidates_when_vision_role_changes(tmp_path, lab):
+    from test_pdf_pipeline import example_pdf
+
+    from raglab.document_parsing import parse_document
+    from raglab.pipeline import Ledger
+
+    _, _, counter, _ = lab
+    app = create_app(tmp_path / "ws_vision_cache", counter=counter)
+    client = TestClient(app)
+    store = app.state.store
+    pdf_bytes = example_pdf()
+
+    calls: list[str] = []
+
+    class FakeParser:
+        def parse(self, raw, mime, task, context, ledger):
+            calls.append(client.put.__name__)
+            return [Element(kind="text", text=f"Parsed call {len(calls)}")], None
+
+    ledger = Ledger(store, digest(b"run"))
+    client.put("/api/providers/roles", json={"vision_model": "vendor/vision-v1"})
+    first = parse_document(
+        "sample.pdf", pdf_bytes, ParseConfig(mode="vision", max_pages=5), store, ledger, FakeParser()
+    )
+    # Same vision model hits cache
+    second = parse_document(
+        "sample.pdf", pdf_bytes, ParseConfig(mode="vision", max_pages=5), store, ledger, FakeParser()
+    )
+    assert first.id == second.id
+    calls_after_first = len(calls)
+
+    # Changing workspace vision role model invalidates parsing cache cleanly
+    client.put("/api/providers/roles", json={"vision_model": "vendor/vision-v2"})
+    third = parse_document(
+        "sample.pdf", pdf_bytes, ParseConfig(mode="vision", max_pages=5), store, ledger, FakeParser()
+    )
+    assert third.id != first.id
+    assert len(calls) > calls_after_first
+
+
+def test_single_workspace_upload_plan_parse_index_and_query(tmp_path, lab):
+    _, _, counter, _ = lab
+    client = TestClient(create_app(tmp_path / "isolated_ws", counter=counter))
+
+    upload = client.post(
         "/api/documents/upload",
         files=[
             (
@@ -118,50 +241,20 @@ def test_frontend_upload_plan_parse_index_query_and_tenant_isolation(lab):
     )
     assert upload.status_code == 200, upload.text
     identifier = upload.json()["id"]
-    assert bob.get(f"/api/imports/{identifier}").status_code == 404
     config = {"max_calls": 0}
-    plan = alice.post(f"/api/imports/{identifier}/plan", json=config)
+    plan = client.post(f"/api/imports/{identifier}/plan", json=config)
     assert plan.status_code == 200 and plan.json()["max_api_calls"] == 0
-    parsed = alice.post(f"/api/imports/{identifier}/parse", json=config)
+    parsed = client.post(f"/api/imports/{identifier}/parse", json=config)
     assert parsed.status_code == 200, parsed.text
     assert parsed.json()["documents"][0]["name"] == "personale.md"
-    assert alice.post(f"/api/imports/{identifier}/parse", json=config).status_code == 200
-    history = alice.get(f"/api/imports/{identifier}").json()["parsing_runs"]
+    assert client.post(f"/api/imports/{identifier}/parse", json=config).status_code == 200
+    history = client.get(f"/api/imports/{identifier}").json()["parsing_runs"]
     assert len(history) == 2 and history[0]["operation_id"] != history[1]["operation_id"]
-    index = alice.post(f"/api/imports/{identifier}/index", json={})
+    index = client.post(f"/api/imports/{identifier}/index", json={})
     assert index.status_code == 200, index.text
-    result = alice.post("/api/query", json={"question": "ALFA2048", "generate": False})
+    result = client.post("/api/query", json={"question": "ALFA2048", "generate": False})
     assert result.status_code == 200 and result.json()["retrieved"]
     assert "ALFA2048" in result.json()["retrieved"][0]["chunk"]["text"]
-    assert bob.get(f"/api/runs/{result.json()['run_id']}").status_code == 404
-    assert bob.get("/api/indexes").json() == {"active_id": None, "versions": []}
     unknown = "0" * 32
-    assert alice.post(f"/api/imports/{unknown}/parse", json={}).status_code == 404
-    assert alice.post("/api/documents/upload", files={"files": ("other.md", b"New text")}).status_code == 200
-    assert alice.post("/api/documents/upload", files={"files": ("evil.exe", b"bad")}).status_code == 422
-    assert bob.get("/api/imports").json() == []
-
-
-def test_auth_rejects_foreign_origins_wrong_password_and_invalid_template(lab):
-    app = platform(lab)
-    client = TestClient(app)
-    assert (
-        client.post(
-            "/api/auth/register",
-            headers={"Origin": "https://attacker.example"},
-            json={"username": "alice", "password": PASSWORD},
-        ).status_code
-        == 403
-    )
-    user = register(client, "alice")
-    client.post("/api/account/logout", json={})
-    assert (
-        client.post("/api/auth/login", json={"username": "alice", "password": "bad-password-123"}).status_code
-        == 401
-    )
-    client.post("/api/auth/login", json={"username": "alice", "password": PASSWORD})
-    user["settings"]["embedding"]["query_template"] = "{wrong}"
-    assert client.post("/api/account/settings", json={"settings": user["settings"]}).status_code == 422
-    secret = "private-do-not-reflect" * 200
-    invalid = client.post("/api/account/settings", json={"settings": user["settings"], "api_key": secret})
-    assert invalid.status_code == 422 and "private-do-not-reflect" not in invalid.text
+    assert client.post(f"/api/imports/{unknown}/parse", json={}).status_code == 404
+    assert client.post("/api/documents/upload", files={"files": ("evil.exe", b"bad")}).status_code == 422

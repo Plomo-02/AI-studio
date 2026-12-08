@@ -92,11 +92,12 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
   useEffect(() => {
     request<Strategy[]>('/api/chunking/catalog').then(setStrategies).catch(e => setError(e.message));
     Promise.all([
-      request<{ profiles: AIProviderProfile[]; roles: RoleDefaults }>('/api/providers').catch(() => null),
+      request<AIProviderProfile[]>('/api/providers').catch(() => null),
+      request<RoleDefaults>('/api/providers/roles').catch(() => null),
       request<{ semantic?: { provider_id?: string | null; late_chunking_supported?: boolean; local_ml_available?: boolean } }>('/api/status').catch(() => null),
-    ]).then(([provData, stData]) => {
-      if (!mounted.current || !provData) return;
-      const eff = resolveEffectiveProvider(stData?.semantic?.provider_id, provData.roles?.embedding_provider_id, provData.profiles ?? []);
+    ]).then(([profiles, roles, stData]) => {
+      if (!mounted.current || !profiles) return;
+      const eff = resolveEffectiveProvider(stData?.semantic?.provider_id, roles?.embedding_provider_id, profiles);
       setEmbedDiag({
         profileName: eff?.name ?? 'Provider AI',
         lateChunking: Boolean(eff?.capabilities?.late_chunking || stData?.semantic?.late_chunking_supported),

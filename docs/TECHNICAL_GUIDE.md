@@ -37,7 +37,6 @@ flowchart TD
 ```
 
 - **Workspace layer** ([`api.py`](../src/raglab/api.py)): mounted directly by `raglab serve` with `TrustedHostMiddleware` and CSRF Origin checks. Serves datasets, documents, indexes, FlowGraphs, runs, Auto-Tune jobs, providers, skills, Python tools, MCP connections, and Technical Export v2.
-- **Multi-user wrapper modules** ([`platform.py`](../src/raglab/platform.py), [`accounts.py`](../src/raglab/accounts.py)): optional multi-account wrapper preserved for test/library compatibility.
 - **Frozen boundary**: [`src/raglab/advisor/`](../src/raglab/advisor) is frozen behind the Beta toggle — avoid editing it unless your PR specifically targets the advisor subsystem.
 
 ---
@@ -48,7 +47,7 @@ flowchart TD
 
 | Domain | Key Modules | Responsibility |
 | --- | --- | --- |
-| Platform, Security & Jobs | `platform.py`, `accounts.py`, `config.py`, `secrets.py`, `locks.py`, `jobs.py`, `http_client.py` | Multi-account isolation, encrypted secret stores (`0600`), shared `httpx` pool, resource locks, background jobs. |
+| Platform, Security & Jobs | `config.py`, `secrets.py`, `locks.py`, `jobs.py`, `http_client.py` | Host/Origin security config, encrypted workspace secret stores (`0600`), shared `httpx` pool, resource locks, background jobs. |
 | FlowGraph & Execution | `graphs.py`, `graph_studio.py`, `composable.py`, `pipeline.py`, `pipeline_models.py`, `decisions.py`, `memory.py`, `memory_api.py` | Graph schema/ports/validation, `node_requires_llm()`, `execution_plan()`, composable LangGraph execution, decisions, memory strategies. |
 | Ingestion & Indexing | `parsing.py`, `office_web_parsing.py`, `document_parsing.py`, `pdf_ai.py`, `markdown_parsing.py`, `chunking.py`, `splitters.py`, `contextual_chunking.py`, `late_chunking.py`, `semantic_chunking.py`, `chunking_service.py`, `embeddings.py`, `retrieval.py`, `reranking.py` | Pure-Python Office/PDF/HTML/URL parsers, 10+ chunkers, contextual & late chunking, dense/BM25/hybrid retrieval, reranking. |
 | Knowledge & GraphRAG | `knowledge/api.py`, `knowledge/building.py`, `knowledge/retrieval.py`, `knowledge/traversal.py`, `knowledge/vectors.py`, `knowledge/agent.py`, `knowledge/models.py` | Entity/community graph building, vector prep, traversal, GraphRAG agent policy enforcement. |
@@ -60,7 +59,7 @@ flowchart TD
 
 | Domain | Key Files | Responsibility |
 | --- | --- | --- |
-| App Shell & Navigation | `main.tsx`, `navigation.ts`, `api.ts`, `uiPreferences.tsx`, `AccountGate.tsx`, `SetupPanel.tsx` | Workspace navigation, locale/theme preferences, typed API client, authentication gate, global setup views. |
+| App Shell & Navigation | `main.tsx`, `navigation.ts`, `api.ts`, `uiPreferences.tsx`, `SetupPanel.tsx` | Workspace navigation, locale/theme preferences, typed API client, global setup views. |
 | FlowGraph Studio | `GraphStudio.tsx`, `GraphFlow.tsx`, `GraphNode.tsx`, `NodePalette.tsx`, `flowProjection.ts`, `graphTypes.ts`, `graphHistory.ts`, `LiveTrace.tsx` | ReactFlow canvas, drag/drop & auto-splicing without zoom reset, per-node preflight banner, undo/redo, live execution trace. |
 | Auto-Tune & Datasets | `ExperimentPanel.tsx`, `experimentHelpers.ts`, `GoldenDatasetPanel.tsx`, `DatasetEditor.tsx`, `MetricsGuide.tsx` | Guided Auto-Tune preset/chip UX, Advanced JSON mode, Multi-Graph picker, constraints/Pareto/drift helpers, dataset CRUD. |
 | Providers, Docs & Agent UI | `ProviderProfilesPanel.tsx`, `ProviderOverrideField.tsx`, `DocumentsIngestionPanel.tsx`, `ChunkingPanel.tsx`, `ChunkPreview.tsx`, `AgentFields.tsx`, `PythonToolsPanel.tsx`, `SkillsPanel.tsx`, `MCPConnections.tsx`, `EndpointTools.tsx`, `GraphRagPanel.tsx` | AI provider registry UI, 4-step ingestion & chunk preview, inline/external agent resources, GraphRAG builder. |

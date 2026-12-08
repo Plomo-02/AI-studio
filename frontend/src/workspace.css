@@ -84,16 +84,6 @@ button:hover:not(:disabled) { color: var(--studio-violet); }
 .workspace-rail small { font-size: 8px; }
 .workspace-rail .rail-brand { width: 40px; min-height: 40px; background: var(--studio-violet); color: white; font-size: 21px; font-weight: 800; margin-bottom: 10px; }
 .workspace-rail .rail-brand:hover { background: #5c36d4; }
-.rail-account-wrap { margin-top: auto; position: relative; display: flex; justify-content: center; }
-.rail-avatar { border: 1px solid #46506a; width: 38px; height: 38px; min-height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #dce3f7; background: #1e294a; }
-.rail-avatar:hover, .rail-avatar.active { border-color: #9f84ff; background: #2c3963; color: #fff; }
-.rail-account-popover { position: absolute; left: 56px; bottom: 0; width: 256px; padding: 16px; display: grid; gap: 12px; box-shadow: 0 16px 48px #141c352e; z-index: 30; color: var(--studio-ink); }
-.rail-account-profile { display: flex; align-items: center; gap: 10px; }
-.rail-account-profile strong { display: block; font-size: 13px; color: var(--studio-ink); }
-.rail-account-profile small { font-size: 11px; color: var(--studio-muted); margin-top: 2px; }
-.rail-account-meta { font-size: 11px; color: var(--studio-muted); padding: 8px 10px; background: var(--studio-canvas); border-radius: 8px; }
-.rail-account-actions { display: grid; gap: 8px; }
-.rail-account-actions > button { width: 100%; justify-content: center; }
 
 .main-shell { margin-left: 76px; width: calc(100% - 76px); min-height: 100vh; }
 .topbar { min-height: 68px; padding: 8px 24px; background: var(--studio-surface); position: relative; z-index: 15; }
@@ -232,10 +222,6 @@ button:hover:not(:disabled) { color: var(--studio-violet); }
 .studio-version-inline, .golden-inline-action { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .studio-version-inline input, .golden-inline-action input { border: 1px solid var(--studio-line); border-radius: 7px; padding: 6px 10px; font-size: 12px; background: var(--surface-input); color: var(--studio-ink); }
 .golden-inline-action { margin-top: 10px; }
-.account-screen { background: var(--studio-canvas); color: var(--studio-ink); }
-.account-card { box-shadow: 0 20px 80px #17213b14; border-radius: 20px; background: var(--studio-surface); border-color: var(--studio-line); color: var(--studio-ink); }
-.account-card>svg { color: var(--studio-violet); }
-.account-card h1 { color: var(--studio-ink); }
 .setup-card,.chunk-config-panel,.chunk-preview-panel { border-color: var(--studio-line); background: var(--studio-surface); color: var(--studio-ink); }
 .workspace-main :is(.chunk-section-title,.setup-card,.knowledge-heading) :is(h2,h3,strong) { color: var(--studio-ink); }
 .workspace-main :is(.chunk-section-title,.setup-card,.knowledge-heading) p,.workspace-main :is(.chunk-note,.chunk-version p,.setup-note) { color: var(--studio-muted); line-height: 1.8; }
@@ -296,7 +282,6 @@ button:hover:not(:disabled) { color: var(--studio-violet); }
   .workspace-rail { width: 58px; padding: 12px 4px; gap: 8px; }
   .workspace-rail > button { width: 48px; min-height: 44px; }
   .workspace-rail small { font-size: 7px; }
-  .rail-account-popover { left: 48px; width: min(240px, calc(100vw - 70px)); }
   .main-shell { margin-left: 58px; width: calc(100% - 58px); }
   .topbar { padding: 8px 12px; }
   .topbar-left > span, .connection { display: none; }

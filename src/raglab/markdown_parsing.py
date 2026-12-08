@@ -14,7 +14,7 @@ from raglab.models import Document, TextUnit, digest
 from raglab.parsing import MAX_FILE_BYTES, parse_bytes
 from raglab.pdf_ai import OpenRouterParser
 from raglab.pdf_models import table_blocks
-from raglab.runtime import option
+from raglab.providers import resolve_vision_identity
 
 VERSION = "markdown-elements-v2"
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
@@ -178,19 +178,15 @@ def parse_markdown(
         )
     }
     policy["tables_enabled"] = config.markdown_tables
-    from raglab.providers import resolve_provider_profile
-
-    vision_profile = resolve_provider_profile(
-        store, role="vision", provider_id=getattr(config, "provider_id", None)
-    )
+    vision_id = resolve_vision_identity(store, config)
     identity = {
         "source": original.id,
         "version": VERSION,
         "policy": policy,
         "attachments": attachments,
-        "provider_id": vision_profile.id,
-        "model": config.model or option("vision_model", "google/gemini-2.5-flash-lite"),
-        "providers": option("RAG_LLM_PROVIDERS", ""),
+        "provider_id": vision_id["provider_id"],
+        "model": vision_id["model"],
+        "providers": vision_id["providers"],
     }
     key = digest(identity)
     cached = store.get_knowledge_cache(key)
@@ -280,7 +276,7 @@ def parse_markdown(
                             if element.kind in {"image", "diagram", "table"}
                             else "image",
                             "evidence_type": "model_ocr" if ocr else "model_description",
-                            "model": element.model or config.model or option("vision_model", ""),
+                            "model": element.model or vision_id["model"],
                             "parser_output_artifact": output,
                         }
                         values = table_blocks(element.rows, config) if element.rows else [element.text]

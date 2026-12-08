@@ -72,7 +72,7 @@ export const SECTION_METADATA: Record<WorkspaceSection, SectionMetadata> = {
   },
   settings: {
     eyebrow: 'IMPOSTAZIONI LABORATORIO',
-    title: 'Account, modelli e integrazioni.',
+    title: 'Modelli, provider e integrazioni.',
     description: 'Gestisci profili Provider AI (Ollama, vLLM, OpenRouter), modelli, Skill, script Python, connessioni MCP, Jev/Laya e funzionalità sperimentali.',
     railLabel: 'Impostazioni',
   },
@@ -117,7 +117,7 @@ export const SECTION_METADATA_EN: Record<WorkspaceSection, SectionMetadata> = {
   },
   settings: {
     eyebrow: 'WORKSPACE SETTINGS',
-    title: 'Account, models, and integrations.',
+    title: 'Models, providers, and integrations.',
     description: 'Manage AI Provider profiles (Ollama, vLLM, OpenRouter), models, Skills, Python tools, MCP connections, Jev/Laya, and experimental features.',
     railLabel: 'Settings',
   },

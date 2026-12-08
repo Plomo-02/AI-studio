@@ -5,7 +5,6 @@ export interface ApiRequestOptions {
   body?: unknown;
   signal?: AbortSignal;
   headers?: HeadersInit;
-  handleUnauthorized?: boolean;
   responseType?: 'json' | 'text';
   fallbackMessage?: string;
 }
@@ -20,13 +19,6 @@ export class ApiError extends Error {
     this.status = status;
     this.detail = detail;
   }
-}
-
-let unauthorizedHandler: (() => void) | null = null;
-
-/** Register a central callback invoked on HTTP 401 session-expired responses. */
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
-  unauthorizedHandler = handler;
 }
 
 const NETWORK_UNREACHABLE_MESSAGE =
@@ -126,14 +118,9 @@ async function readResponseBody(
   }
 }
 
-function shouldNotifyUnauthorized(path: string, handleUnauthorized?: boolean): boolean {
-  if (handleUnauthorized !== undefined) return handleUnauthorized;
-  return !path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/register');
-}
-
 /** Execute a typed HTTP request against the local FastAPI backend. */
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { body, signal, headers, responseType = 'json', fallbackMessage, handleUnauthorized } = options;
+  const { body, signal, headers, responseType = 'json', fallbackMessage } = options;
   const method: HttpMethod = options.method ?? (body === undefined ? 'GET' : 'POST');
   const init: RequestInit = { method, signal };
 
@@ -166,9 +153,6 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   const { parsed, raw, jsonValid } = await readResponseBody(response);
 
   if (!response.ok) {
-    if (response.status === 401 && shouldNotifyUnauthorized(path, handleUnauthorized)) {
-      unauthorizedHandler?.();
-    }
     const detail = parsed && typeof parsed === 'object' ? (parsed as { detail?: unknown }).detail : undefined;
     const detailMessage = formatDetail(detail);
     const message = detailMessage || extractTextFallback(raw, response.status, fallbackMessage);

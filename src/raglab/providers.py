@@ -45,6 +45,15 @@ _OPENROUTER_ONLY_FIELDS = (
 )
 _PROVIDER_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _DEFAULT_TRANSPORT: httpx.BaseTransport | None = None
+_RECOMMENDED_EMBEDDING_DIMENSIONS: dict[str, int] = {
+    "google/gemini-embedding-2": 3072,
+    "google/gemini-embedding-2-preview": 3072,
+    "amazon/titan-embed-image-v1": 1024,
+    "qwen/qwen3-embedding-8b": 4096,
+    "qwen/qwen3-embedding-4b": 2560,
+    "openai/text-embedding-3-small": 1536,
+    "openai/text-embedding-3-large": 3072,
+}
 
 ProviderKind = Literal["openrouter", "ollama", "openai_compatible"]
 ProviderId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
@@ -281,6 +290,39 @@ class RoleDefaults(BaseModel):
         return cleaned
 
 
+class WorkspaceAISettings(BaseModel):
+    """Workspace-level advanced generation and embedding settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reasoning: Literal["false", "default", "true"] = "false"
+    max_output_tokens: int | None = Field(default=None, ge=128, le=32768)
+    max_total_tokens: int = Field(default=40000, ge=2000, le=500000)
+    openrouter_providers: str = Field(default="", max_length=500)
+    embedding_dimensions: int | None = Field(default=None, ge=1, le=65536)
+    embedding_multimodal_mode: Literal["text", "image", "joint"] = "text"
+    embedding_query_template: str | None = Field(default=None, max_length=1000)
+    embedding_send_dimensions: bool = False
+
+    @field_validator("openrouter_providers")
+    @classmethod
+    def _clean_openrouter_providers(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("embedding_query_template")
+    @classmethod
+    def _clean_query_template(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        if (
+            value.count("{}") != 1
+            or "{" in value.replace("{}", "")
+            or "}" in value.replace("{}", "")
+        ):
+            raise ValueError("Il template embedding deve contenere un solo segnaposto {}")
+        return value
+
+
 class ProviderClientConfig(Contract):
     """Resolved runtime configuration for invoking a specific AI provider endpoint."""
 
@@ -438,7 +480,7 @@ def list_providers(store, *, private: bool = False) -> list[AIProviderProfile]:
     directory = _providers_dir(store)
     custom: list[AIProviderProfile] = []
     for path in sorted(directory.glob("*.json")):
-        if not path.is_file() or path.stem in {BUILTIN_OPENROUTER_ID, "roles"}:
+        if not path.is_file() or path.stem in {BUILTIN_OPENROUTER_ID, "roles", "settings"}:
             continue
         try:
             custom.append(_load_stored_profile(store, path.stem, private=private))
@@ -615,6 +657,71 @@ def save_roles(store, roles: RoleDefaults) -> RoleDefaults:
     return roles
 
 
+def _ai_settings_path(store) -> Path:
+    return _providers_dir(store) / "settings.json"
+
+
+def has_ai_settings(store) -> bool:
+    """Return True if workspace advanced AI settings have been persisted."""
+    return store is not None and _ai_settings_path(store).is_file()
+
+
+def load_ai_settings(store) -> WorkspaceAISettings:
+    """Load workspace advanced AI settings, returning safe defaults when absent or corrupt."""
+    if store is None:
+        return WorkspaceAISettings()
+    path = _ai_settings_path(store)
+    if not path.is_file():
+        return WorkspaceAISettings()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return WorkspaceAISettings.model_validate(data)
+    except (ValueError, ValidationError, json.JSONDecodeError, OSError):
+        return WorkspaceAISettings()
+
+
+def save_ai_settings(store, settings_obj: WorkspaceAISettings) -> WorkspaceAISettings:
+    """Validate and atomically save workspace advanced AI settings."""
+    validated = (
+        settings_obj
+        if isinstance(settings_obj, WorkspaceAISettings)
+        else WorkspaceAISettings.model_validate(settings_obj)
+    )
+    write_json(_ai_settings_path(store), validated.model_dump(mode="json"))
+    return validated
+
+
+def workspace_runtime_settings(store) -> dict[str, Any]:
+    """Build explicit workspace runtime overrides without shadowing unset env vars."""
+    if store is None:
+        return {}
+    result: dict[str, Any] = {}
+    openrouter = builtin_openrouter_profile(store, private=True)
+    key_val = openrouter.api_key.get_secret_value().strip()
+    if key_val:
+        result["OPENROUTER_API_KEY"] = key_val
+    roles = load_roles(store)
+    if (
+        roles.generation_model
+        and roles.generation_provider_id in (None, "", BUILTIN_OPENROUTER_ID)
+        and "/" in roles.generation_model
+    ):
+        result["RAG_LLM_MODEL"] = roles.generation_model
+    if roles.vision_model:
+        result["vision_model"] = roles.vision_model
+    if has_ai_settings(store):
+        ai_cfg = load_ai_settings(store)
+        result["RAG_LLM_REASONING_ENABLED"] = ai_cfg.reasoning
+        result["RAG_LLM_MAX_TOTAL_TOKENS"] = str(ai_cfg.max_total_tokens)
+        if ai_cfg.max_output_tokens is not None:
+            result["RAG_LLM_MAX_OUTPUT_TOKENS"] = str(ai_cfg.max_output_tokens)
+        if ai_cfg.openrouter_providers:
+            result["RAG_LLM_PROVIDERS"] = ai_cfg.openrouter_providers
+    if (store.root / "parsing-defaults.json").is_file():
+        result["parsing_defaults"] = store.load_parsing_defaults().model_dump(mode="json")
+    return result
+
+
 def provider_operation_url_parts(base_url: str, kind: ProviderKind, path: str) -> str:
     """Join a provider base_url and relative endpoint path cleanly across dialects."""
     base = base_url.rstrip("/")
@@ -710,15 +817,32 @@ def _normalize_discovered_models(items: list[dict[str, Any]]) -> list[dict[str, 
             continue
         seen.add(model_id)
         caps = _infer_model_capabilities(raw, model_id)
-        normalized.append(
-            {
-                "id": model_id,
-                "name": str(raw.get("name") or model_id),
-                "capabilities": caps,
-                "context_length": raw.get("context_length"),
-            }
-        )
+        entry: dict[str, Any] = {
+            "id": model_id,
+            "name": str(raw.get("name") or model_id),
+            "capabilities": caps,
+            "context_length": raw.get("context_length"),
+        }
+        dims = raw.get("dimensions") or raw.get("embedding_dimensions")
+        if type(dims) is not int and caps["embeddings"]:
+            dims = _RECOMMENDED_EMBEDDING_DIMENSIONS.get(model_id)
+        if type(dims) is int and 1 <= dims <= 65536:
+            entry["dimensions"] = dims
+        arch = raw.get("architecture")
+        if isinstance(arch, dict) and isinstance(arch.get("input_modalities"), list):
+            entry["input_modalities"] = [str(m).lower() for m in arch["input_modalities"]]
+        normalized.append(entry)
     return normalized
+
+
+def _extract_models_list(data: Any) -> list[dict[str, Any]] | None:
+    if isinstance(data, dict) and isinstance(data.get("data"), list):
+        return data["data"]
+    if isinstance(data, dict) and isinstance(data.get("models"), list):
+        return data["models"]
+    if isinstance(data, list):
+        return data
+    return None
 
 
 def discover_models(
@@ -727,7 +851,7 @@ def discover_models(
     transport: httpx.BaseTransport | None = None,
     allow_private_hosts: bool | None = None,
 ) -> dict[str, Any]:
-    """Query `/v1/models` (with automatic Ollama `/api/tags` fallback) and infer capabilities."""
+    """Query `/v1/models` (+ OpenRouter `/embeddings/models` or Ollama `/api/tags`) and infer caps."""
     validate_provider_url(profile.base_url, allow_private_hosts=allow_private_hosts)
     headers: dict[str, str] = {"Accept": "application/json", **profile.custom_headers}
     key = profile.api_key.get_secret_value().strip()
@@ -750,22 +874,26 @@ def discover_models(
             try:
                 response = client.get(url, headers=headers)
                 response.raise_for_status()
-                data = response.json()
-                raw_list = (
-                    data["data"]
-                    if isinstance(data, dict) and isinstance(data.get("data"), list)
-                    else data["models"]
-                    if isinstance(data, dict) and isinstance(data.get("models"), list)
-                    else data
-                    if isinstance(data, list)
-                    else None
-                )
+                raw_list = _extract_models_list(response.json())
                 if raw_list is not None:
-                    discovered_items = raw_list
+                    discovered_items = list(raw_list)
                     source_used = "/v1/models"
                     break
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as err:
                 last_error = err
+
+        if discovered_items is not None and profile.kind == "openrouter":
+            emb_url = f"{profile.base_url.rstrip('/')}/embeddings/models"
+            try:
+                emb_resp = client.get(emb_url, headers=headers)
+                emb_resp.raise_for_status()
+                emb_list = _extract_models_list(emb_resp.json())
+                if emb_list:
+                    discovered_items.extend(
+                        {**item, "kind": "embedding"} for item in emb_list if isinstance(item, dict)
+                    )
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                pass
 
         if discovered_items is None and profile.kind == "ollama":
             tags_url = _ollama_tags_endpoint(profile.base_url)
@@ -881,6 +1009,7 @@ def resolve_client_config(
     from raglab.generation import ConfigurationError, LLMConfig
 
     roles = load_roles(store)
+    ai_cfg = load_ai_settings(store) if has_ai_settings(store) else None
     try:
         profile = resolve_provider_profile(store, role=role, provider_id=provider_id)
     except ValueError as err:
@@ -890,6 +1019,15 @@ def resolve_client_config(
         validate_provider_url(profile.base_url, allow_private_hosts=allow_private_hosts)
     except ValueError as err:
         raise ConfigurationError(str(err)) from None
+
+    ai_reasoning = (
+        None if ai_cfg.reasoning == "default" else ai_cfg.reasoning == "true"
+    ) if ai_cfg is not None else None
+    ai_providers = (
+        tuple(dict.fromkeys(v.strip() for v in ai_cfg.openrouter_providers.split(",") if v.strip()))
+        if ai_cfg is not None and ai_cfg.openrouter_providers
+        else ()
+    )
 
     if (
         profile.kind == "openrouter"
@@ -926,11 +1064,15 @@ def resolve_client_config(
             custom_headers=profile.custom_headers,
             timeout_seconds=llm.timeout_seconds,
             temperature=profile.default_temperature,
-            max_output_tokens=max_output_tokens or llm.max_output_tokens,
-            max_total_tokens=llm.max_total_tokens,
-            reasoning_enabled=llm.reasoning_enabled,
+            max_output_tokens=(
+                max_output_tokens
+                or (ai_cfg.max_output_tokens if ai_cfg and ai_cfg.max_output_tokens else None)
+                or llm.max_output_tokens
+            ),
+            max_total_tokens=ai_cfg.max_total_tokens if ai_cfg is not None else llm.max_total_tokens,
+            reasoning_enabled=ai_reasoning if ai_cfg is not None else llm.reasoning_enabled,
             reasoning_effort=llm.reasoning_effort,
-            providers=llm.providers,
+            providers=ai_providers or llm.providers,
             capabilities=profile.capabilities,
         )
 
@@ -945,15 +1087,20 @@ def resolve_client_config(
     except ValueError as err:
         raise ConfigurationError(str(err)) from None
 
-    reasoning_raw = option("RAG_LLM_REASONING_ENABLED", "false").strip().lower()
-    reasoning_enabled = None if reasoning_raw in {"", "default"} else reasoning_raw == "true"
-    providers_tuple = tuple(
-        dict.fromkeys(v.strip() for v in option("RAG_LLM_PROVIDERS", "").split(",") if v.strip())
-    )
-    try:
-        max_total = int(option("RAG_LLM_MAX_TOTAL_TOKENS", "40000"))
-    except ValueError:
-        max_total = 40000
+    if ai_cfg is not None:
+        reasoning_enabled = ai_reasoning
+        providers_tuple = ai_providers
+        max_total = ai_cfg.max_total_tokens
+    else:
+        reasoning_raw = option("RAG_LLM_REASONING_ENABLED", "false").strip().lower()
+        reasoning_enabled = None if reasoning_raw in {"", "default"} else reasoning_raw == "true"
+        providers_tuple = tuple(
+            dict.fromkeys(v.strip() for v in option("RAG_LLM_PROVIDERS", "").split(",") if v.strip())
+        )
+        try:
+            max_total = int(option("RAG_LLM_MAX_TOTAL_TOKENS", "40000"))
+        except ValueError:
+            max_total = 40000
 
     return ProviderClientConfig(
         provider_id=profile.id,
@@ -967,12 +1114,49 @@ def resolve_client_config(
         custom_headers=profile.custom_headers,
         timeout_seconds=profile.timeout_seconds,
         temperature=profile.default_temperature,
-        max_output_tokens=max_output_tokens or profile.default_max_tokens,
+        max_output_tokens=(
+            max_output_tokens
+            or (ai_cfg.max_output_tokens if ai_cfg and ai_cfg.max_output_tokens else None)
+            or profile.default_max_tokens
+        ),
         max_total_tokens=max_total,
         reasoning_enabled=reasoning_enabled if profile.kind == "openrouter" else None,
         providers=providers_tuple if profile.kind == "openrouter" else (),
         capabilities=profile.capabilities,
     )
+
+
+def resolve_vision_identity(store, config=None) -> dict[str, str]:
+    """Resolve active vision provider_id, kind, model, and routing allowlist without requiring API keys."""
+    roles = load_roles(store)
+    provider_id = getattr(config, "provider_id", None)
+    try:
+        profile = resolve_provider_profile(store, role="vision", provider_id=provider_id)
+    except ValueError:
+        profile = builtin_openrouter_profile(store, private=False)
+
+    explicit_model = getattr(config, "model", None)
+    if explicit_model:
+        model = str(explicit_model)
+    else:
+        try:
+            model = _pick_default_model(profile, "vision", roles)
+        except ValueError:
+            model = DEFAULT_VISION_MODEL
+
+    providers_str = ""
+    if profile.kind == "openrouter":
+        if has_ai_settings(store):
+            providers_str = load_ai_settings(store).openrouter_providers
+        else:
+            providers_str = option("RAG_LLM_PROVIDERS", "").strip()
+
+    return {
+        "provider_id": profile.id,
+        "provider_kind": profile.kind,
+        "model": model,
+        "providers": providers_str,
+    }
 
 
 class DetectOllamaRequest(Contract):
@@ -1002,6 +1186,18 @@ def install(app, store) -> None:
     def put_roles(body: RoleDefaults):
         try:
             saved = save_roles(store, body)
+            return saved.model_dump(mode="json")
+        except ValueError as err:
+            raise HTTPException(422, str(err)) from None
+
+    @app.get("/api/providers/settings")
+    def get_ai_settings():
+        return load_ai_settings(store).model_dump(mode="json")
+
+    @app.put("/api/providers/settings")
+    def put_ai_settings(body: WorkspaceAISettings):
+        try:
+            saved = save_ai_settings(store, body)
             return saved.model_dump(mode="json")
         except ValueError as err:
             raise HTTPException(422, str(err)) from None
