@@ -40,6 +40,8 @@ export function TechnicalExport({
   maxCalls,
   maxTokens,
   disabled,
+  openSignal,
+  hideTrigger = false,
 }: {
   graph: Graph;
   indexId?: string | null;
@@ -50,6 +52,8 @@ export function TechnicalExport({
   maxCalls: number;
   maxTokens: number;
   disabled: boolean;
+  openSignal?: number;
+  hideTrigger?: boolean;
 }) {
   const { locale, tr } = useUIPreferences();
   const [value, setValue] = useState<{ markdown: string; filename: string } | null>(null);
@@ -59,6 +63,7 @@ export function TechnicalExport({
   const [copied, setCopied] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const copyTimer = useRef<number | null>(null);
+  const lastSignalRef = useRef(0);
 
   useEffect(() => () => {
     if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
@@ -121,6 +126,16 @@ export function TechnicalExport({
     }
   }
 
+  const prepareRef = useRef(prepare);
+  prepareRef.current = prepare;
+
+  useEffect(() => {
+    if (openSignal && openSignal > lastSignalRef.current) {
+      lastSignalRef.current = openSignal;
+      void prepareRef.current();
+    }
+  }, [openSignal]);
+
   function download() {
     if (!value) return;
     const url = URL.createObjectURL(new Blob([value.markdown], { type: 'text/markdown;charset=utf-8' }));
@@ -179,10 +194,12 @@ export function TechnicalExport({
 
   return (
     <>
-      <button type="button" className="secondary-button" disabled={disabled || busy} onClick={() => prepare()}>
-        {busy ? <LoaderCircle size={14} className="spin" /> : <FileText size={14} />}
-        {tr('Scheda tecnica', 'Technical Sheet')}
-      </button>
+      {!hideTrigger && (
+        <button type="button" className="secondary-button" disabled={disabled || busy} onClick={() => prepare()}>
+          {busy ? <LoaderCircle size={14} className="spin" /> : <FileText size={14} />}
+          {tr('Scheda tecnica', 'Technical Sheet')}
+        </button>
+      )}
       <dialog className="technical-dialog" ref={dialog} onCancel={resetState}>
         <header>
           <div>

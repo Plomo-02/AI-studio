@@ -8,7 +8,6 @@ import {
   useState,
   type DragEvent,
   type FormEvent,
-  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
   Background,
@@ -31,9 +30,9 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  ChevronUp,
   Code2,
   Copy,
+  FileText,
   FileUp,
   FlaskConical,
   GitBranch,
@@ -110,6 +109,18 @@ import type { Conversation } from './memoryTypes';
 import { NodePalette } from './NodePalette';
 import { ProviderOverrideField } from './ProviderOverrideField';
 import { RewriteResult } from './RewriteResult';
+import {
+  INITIAL_STUDIO_PANEL_STATE,
+  closeStudioDrawer,
+  closeStudioInspector,
+  getDrawerWidthVariant,
+  openStudioDrawer,
+  openStudioInspector,
+  toggleStudioDrawer,
+  transitionOnRunComplete,
+  transitionOnRunStart,
+  type StudioPanelState,
+} from './studioDrawer';
 import { collectConnectedToolNodes, summarizeAgentBadges } from './toolHelpers';
 import type { Example, Run, Status } from './types';
 import { useUIPreferences } from './uiPreferences';
@@ -125,8 +136,6 @@ export type StudioIndex = {
   names: string[];
   chunk_config: ChunkConfig;
 };
-
-type DockTab = 'run' | 'trace' | 'validation' | 'experiments';
 
 const nodeTypes = { studio: StudioNode };
 const draftKey = 'ragstudio.query-graph.v1';
@@ -190,18 +199,19 @@ export function GraphStudio({
   onKnowledge: () => void;
   onGoldenDatasets?: () => void;
 }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const catalogLocaleRef = useRef<string | null>(null);
   const [definitions, setDefinitions] = useState<NodeDefinition[]>([]);
   const [templates, setTemplates] = useState<{ id: string; label: string }[]>([]);
   const [editorLoaded, setEditorLoaded] = useState(false);
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedId, setSelectedId] = useState('');
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [panelState, setPanelState] = useState<StudioPanelState>(INITIAL_STUDIO_PANEL_STATE);
+  const { drawerTab, inspectorOpen } = panelState;
   const [paletteOpen, setPaletteOpen] = useState(() => window.innerWidth > 900);
-  const [dockOpen, setDockOpen] = useState(true);
-  const [dockTab, setDockTab] = useState<DockTab>('run');
-  const [dockHeight, setDockHeight] = useState(250);
   const [resultNode, setResultNode] = useState('generate');
   const [indexVersions, setIndexVersions] = useState<
     { id: string; documents: number; chunks: number; config: ChunkConfig }[]
@@ -209,7 +219,7 @@ export function GraphStudio({
   const [indexDetails, setIndexDetails] = useState<Record<string, StudioIndex>>({});
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [connectingPort, setConnectingPort] = useState<ConnectingPortInfo | null>(null);
-  const [name, setName] = useState('La mia pipeline');
+  const [name, setName] = useState(() => tr('La mia pipeline', 'My pipeline'));
   const [savedBaseline, setSavedBaseline] = useState<{ graph: Graph; name: string } | null>(null);
   const [versions, setVersions] = useState<GraphVersion[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState('');
@@ -244,6 +254,8 @@ export function GraphStudio({
   const [artifactTab, setArtifactTab] = useState('output');
   const [artifactExpanded, setArtifactExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [pipelineMenuOpen, setPipelineMenuOpen] = useState(false);
+  const [techExportSignal, setTechExportSignal] = useState(0);
   const [nodeIdDraft, setNodeIdDraft] = useState('');
   const [renameError, setRenameError] = useState('');
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
@@ -251,7 +263,7 @@ export function GraphStudio({
   const rf = useRef<ReactFlowInstance<StudioFlowNode, Edge> | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const upload = useRef<HTMLInputElement>(null);
-  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const pipelineMenuRef = useRef<HTMLDivElement>(null);
   const executionAbortRef = useRef<AbortController | null>(null);
   const reconnectCheckedRef = useRef(false);
   const workspaceIdRef = useRef<string | null>(null);
@@ -275,7 +287,6 @@ export function GraphStudio({
     return () => {
       if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
       historyRef.current?.dispose();
-      resizeCleanupRef.current?.();
       executionAbortRef.current?.abort();
     };
   }, []);
@@ -288,8 +299,7 @@ export function GraphStudio({
 
   useEffect(() => {
     if (experimentRevision > 0) {
-      setDockTab('experiments');
-      setDockOpen(true);
+      setPanelState(s => openStudioDrawer(s, 'experiments'));
     }
   }, [experimentRevision]);
 
@@ -458,14 +468,14 @@ export function GraphStudio({
   const openSettings = useCallback((id: string) => {
     setSelectedId(id);
     setSelectedEdge(null);
-    setInspectorOpen(true);
+    setPanelState(openStudioInspector);
   }, []);
 
   const inspectNodeArtifacts = useCallback((id: string) => {
     if (!id) return;
     setSelectedId(id);
     setSelectedEdge(null);
-    setInspectorOpen(true);
+    setPanelState(openStudioInspector);
     setArtifactExpanded(true);
   }, []);
 
@@ -474,7 +484,7 @@ export function GraphStudio({
       if (!nodeId) return;
       setSelectedId(nodeId);
       setSelectedEdge(null);
-      setInspectorOpen(true);
+      setPanelState(openStudioInspector);
       setHighlightedErrorNodeId(nodeId);
       const target = nodes.find(n => n.id === nodeId) ?? rf.current?.getNode(nodeId);
       if (target && rf.current) {
@@ -728,8 +738,11 @@ export function GraphStudio({
   useEffect(() => {
     let cancelled = false;
     setEditorLoaded(false);
+    const initialLocale = localeRef.current;
     Promise.all([
-      api<{ nodes: NodeDefinition[]; templates: { id: string; label: string }[] }>('/api/graphs/catalog'),
+      api<{ nodes: NodeDefinition[]; templates: { id: string; label: string }[] }>(
+        `/api/graphs/catalog?locale=${initialLocale}`,
+      ),
       status.index ? api<Graph>('/api/graphs/template/baseline') : Promise.resolve(emptyGraph),
       api<GraphVersion[]>('/api/graphs'),
       api<{ workspace_id?: string; draft: Record<string, unknown> | null }>('/api/graphs/draft').catch(() => ({
@@ -739,6 +752,7 @@ export function GraphStudio({
     ])
       .then(async ([catalog, base, saved, draftResp]) => {
         if (cancelled) return;
+        catalogLocaleRef.current = initialLocale;
         setDefinitions(catalog.nodes);
         setTemplates(catalog.templates);
         setVersions(saved);
@@ -774,7 +788,7 @@ export function GraphStudio({
           chosenDraft = serverCand ?? localCand;
         }
 
-        const defaultName = 'La mia pipeline';
+        const defaultName = initialLocale === 'it' ? 'La mia pipeline' : 'My pipeline';
         hydratingDraftRef.current = true;
         syncLocalDraftOnHydrateRef.current = Boolean(localCand && chosenDraft === localCand && !serverCand);
 
@@ -854,6 +868,31 @@ export function GraphStudio({
       cancelled = true;
     };
   }, [loadRevision, status.index?.id, load]);
+
+  useEffect(() => {
+    if (!editorLoaded || catalogLocaleRef.current === locale) return;
+    let cancelled = false;
+    api<{ nodes: NodeDefinition[]; templates: { id: string; label: string }[] }>(
+      `/api/graphs/catalog?locale=${locale}`,
+    )
+      .then(catalog => {
+        if (cancelled) return;
+        catalogLocaleRef.current = locale;
+        setDefinitions(catalog.nodes);
+        setTemplates(catalog.templates);
+        const byType = new Map(catalog.nodes.map(d => [d.type, d]));
+        setNodes(prev =>
+          prev.map(node => {
+            const nextDef = byType.get(node.data.kind);
+            return nextDef ? { ...node, data: { ...node.data, definition: nextDef } } : node;
+          }),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [locale, editorLoaded, setNodes]);
 
   useEffect(() => {
     if (!editorLoaded) return;
@@ -1002,7 +1041,7 @@ export function GraphStudio({
       load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
       const copyId = next.nodes[next.nodes.length - 1]?.id ?? '';
       setSelectedId(copyId);
-      setInspectorOpen(true);
+      setPanelState(openStudioInspector);
     },
     [disabled, index?.id, load],
   );
@@ -1015,7 +1054,7 @@ export function GraphStudio({
       load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
       if (selectedId === id) {
         setSelectedId('');
-        setInspectorOpen(false);
+        setPanelState(closeStudioInspector);
       }
     },
     [disabled, load, selectedId],
@@ -1025,7 +1064,7 @@ export function GraphStudio({
     if (!selectedEdge || disabled) return;
     const edgeToDelete = selectedEdge;
     setSelectedEdge(null);
-    setInspectorOpen(false);
+    setPanelState(closeStudioInspector);
     const next: Graph = {
       ...graphRef.current,
       edges: graphRef.current.edges.filter(e => edgeId(e) !== edgeToDelete),
@@ -1081,7 +1120,7 @@ export function GraphStudio({
           load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
           setSelectedId(kind);
           setSelectedEdge(null);
-          setInspectorOpen(true);
+          setPanelState(openStudioInspector);
           return;
         } catch {
           /* Complete partially edited graphs using manual connections. */
@@ -1097,7 +1136,7 @@ export function GraphStudio({
       load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
       setSelectedId(id);
       setSelectedEdge(null);
-      setInspectorOpen(true);
+      setPanelState(openStudioInspector);
     },
     [disabled, getViewportCenterFlowPosition, load],
   );
@@ -1406,6 +1445,7 @@ export function GraphStudio({
         throw new Error(update.error ?? 'Esecuzione interrotta senza risultato.');
       }
       await onRun(update.result);
+      setPanelState(transitionOnRunComplete);
       if (update.result.status === 'cancelled') {
         setMessage(update.result.error ?? 'Esecuzione interrotta dall’utente.');
       } else if (!['completed', 'retrieval_only'].includes(update.result.status)) {
@@ -1481,8 +1521,7 @@ export function GraphStudio({
         );
         if (controller.signal.aborted) return;
         if (snapshot.status === 'running') {
-          setDockOpen(true);
-          setDockTab('trace');
+          setPanelState(transitionOnRunStart);
           setMessage('Riconnesso all’esecuzione attiva.');
           await monitorExecutionRef.current(activeId, snapshot.events);
         } else {
@@ -1515,7 +1554,7 @@ export function GraphStudio({
     historyRef.current?.commitPending(false);
     setError('');
     setMessage('');
-    setDockOpen(true);
+    setPanelState(transitionOnRunStart);
     try {
       const started = await api<{ id: string }>('/api/executions', {
         question,
@@ -1538,8 +1577,7 @@ export function GraphStudio({
               `/api/executions/${encodeURIComponent(activeId)}?after=0`,
             );
             if (snapshot.status === 'running') {
-              setDockOpen(true);
-              setDockTab('trace');
+              setPanelState(transitionOnRunStart);
               setMessage('Un’esecuzione era già in corso: riconnessione automatica attiva.');
               await monitorExecution(activeId, snapshot.events);
               return;
@@ -1577,19 +1615,46 @@ export function GraphStudio({
     void runExecution();
   }
 
+  useEffect(() => {
+    if (!pipelineMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!pipelineMenuRef.current?.contains(event.target as Node)) {
+        setPipelineMenuOpen(false);
+        setRenamingVersion(false);
+        setConfirmDeleteVersion(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [pipelineMenuOpen]);
+
   // Scoped keyboard shortcuts: ONLY active when Flowgraph is active view and focus is not in editable fields or open dialog
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableElement(event.target) || document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open]')) return;
 
       if (event.key === 'Escape') {
-        if (inspectorOpen || selectedEdge) {
-          setInspectorOpen(false);
+        if (pipelineMenuOpen && !(event.target instanceof HTMLSelectElement)) {
+          event.preventDefault();
+          setPipelineMenuOpen(false);
+          setRenamingVersion(false);
+          setConfirmDeleteVersion(false);
+          return;
+        }
+        if (drawerTab && !(event.target instanceof HTMLSelectElement)) {
+          event.preventDefault();
+          setPanelState(closeStudioDrawer);
+          return;
+        }
+        if (!isEditableElement(event.target) && (inspectorOpen || selectedEdge)) {
+          setPanelState(closeStudioInspector);
           setSelectedEdge(null);
         }
         return;
       }
+
+      if (isEditableElement(event.target)) return;
 
       const mod = event.metaKey || event.ctrlKey;
       if (mod && !event.altKey) {
@@ -1637,6 +1702,8 @@ export function GraphStudio({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     active,
+    pipelineMenuOpen,
+    drawerTab,
     inspectorOpen,
     selectedEdge,
     selectedId,
@@ -1649,28 +1716,6 @@ export function GraphStudio({
     deleteSelectedEdge,
     remove,
   ]);
-
-  function startDockResize(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!dockOpen) return;
-    event.preventDefault();
-    resizeCleanupRef.current?.();
-    const startY = event.clientY;
-    const startHeight = dockHeight;
-
-    const onMove = (moveEvent: PointerEvent) => {
-      const delta = startY - moveEvent.clientY;
-      const max = Math.max(220, Math.min(540, window.innerHeight - 250));
-      setDockHeight(Math.max(150, Math.min(max, startHeight + delta)));
-    };
-    const cleanup = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', cleanup);
-      resizeCleanupRef.current = null;
-    };
-    resizeCleanupRef.current = cleanup;
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', cleanup);
-  }
 
   const value = (key: string) => selected?.data.parameters[key] ?? selected?.data.definition.defaults[key];
   const text = (key: string, label: string, placeholder?: string) => (
@@ -1744,10 +1789,9 @@ export function GraphStudio({
   return (
     <div className={`graph-studio ${fullscreen ? 'studio-fullscreen' : ''}`}>
       <header className="panel studio-toolbar">
-        <div className="studio-name">
-          <GitBranch size={18} />
-          <label>
-            FLOWGRAPH
+        <div className="studio-toolbar-left">
+          <div className="studio-name">
+            <GitBranch size={16} />
             <input
               aria-label="Nome pipeline"
               value={name}
@@ -1755,138 +1799,217 @@ export function GraphStudio({
               disabled={disabled}
               onChange={e => setName(e.target.value)}
             />
-          </label>
-          {isDirty && (
-            <span
-              className="studio-dirty-badge"
-              role="status"
-              title={tr('La bozza ha modifiche non ancora salvate in una versione', 'Draft has unsaved changes')}
-            >
-              {tr('Modifiche non salvate', 'Unsaved changes')}
-            </span>
-          )}
-        </div>
+            {isDirty && (
+              <span
+                className="studio-dirty-badge"
+                role="status"
+                title={tr('La bozza ha modifiche non ancora salvate in una versione', 'Draft has unsaved changes')}
+              >
+                {tr('Modificata', 'Modified')}
+              </span>
+            )}
+          </div>
 
-        <div className="studio-file-actions">
           <button
             type="button"
-            className="secondary-button studio-compact-btn"
+            className={`secondary-button studio-compact-btn ${paletteOpen ? 'is-active' : ''}`}
             aria-expanded={paletteOpen}
+            title={tr('Mostra o nascondi libreria nodi', 'Toggle node library')}
             onClick={() => setPaletteOpen(!paletteOpen)}
           >
             <PanelLeft size={14} />
-            {tr('Libreria nodi', 'Node library')}
+            <span className="studio-btn-label-md">{tr('Libreria nodi', 'Node library')}</span>
           </button>
 
-          <select
-            aria-label="Template Flowgraph"
-            disabled={disabled}
-            value=""
-            onChange={e => chooseTemplate(e.target.value)}
-          >
-            <option value="">{tr('Template pipeline…', 'Pipeline templates…')}</option>
-            {templates.map(t => (
-              <option value={t.id} key={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Carica versione Flowgraph"
-            value={selectedVersionId}
-            disabled={disabled}
-            onChange={e => chooseVersion(e.target.value)}
-          >
-            <option value="">{tr('Versioni salvate', 'Saved versions')} ({versions.length})</option>
-            {versions.map(v => (
-              <option key={v.id} value={v.id}>
-                {v.name} · {fmtVersionDate(v.created_at)} · {v.id.slice(0, 8)}
-              </option>
-            ))}
-          </select>
-
-          {selectedVersion && !renamingVersion && !confirmDeleteVersion && (
-            <>
-              <button
-                type="button"
-                className="studio-icon-button"
-                aria-label="Rinomina versione Flowgraph"
-                title="Rinomina versione"
-                disabled={disabled}
-                onClick={() => {
-                  setRenameVersionName(selectedVersion.name);
-                  setRenamingVersion(true);
-                }}
-              >
-                <Pencil size={15} />
-              </button>
-              <button
-                type="button"
-                className="studio-icon-button"
-                aria-label="Elimina versione Flowgraph"
-                title="Elimina versione"
-                disabled={disabled}
-                onClick={() => setConfirmDeleteVersion(true)}
-              >
-                <Trash2 size={15} />
-              </button>
-            </>
-          )}
-          {selectedVersion && renamingVersion && (
-            <span className="studio-version-inline">
-              <input
-                aria-label="Nuovo nome versione Flowgraph"
-                maxLength={80}
-                disabled={disabled}
-                value={renameVersionName}
-                onChange={e => setRenameVersionName(e.target.value)}
-              />
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={disabled || !renameVersionName.trim()}
-                onClick={() => void renameSelectedVersion()}
-              >
-                Salva nome
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                disabled={disabled}
-                onClick={() => setRenamingVersion(false)}
-              >
-                Annulla
-              </button>
-            </span>
-          )}
-          {selectedVersion && confirmDeleteVersion && (
-            <span
-              className="studio-version-inline"
-              role="group"
-              aria-label="Conferma eliminazione versione Flowgraph"
+          <div className="studio-pipeline-menu-wrap" ref={pipelineMenuRef}>
+            <button
+              type="button"
+              className={`secondary-button studio-compact-btn ${pipelineMenuOpen ? 'is-active' : ''}`}
+              aria-expanded={pipelineMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setPipelineMenuOpen(open => !open)}
             >
-              <small>Eliminare «{selectedVersion.name}»?</small>
-              <button
-                type="button"
-                className="studio-remove"
-                disabled={disabled}
-                onClick={() => void deleteSelectedVersion()}
-              >
-                <Trash2 size={13} />
-                Conferma
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                disabled={disabled}
-                onClick={() => setConfirmDeleteVersion(false)}
-              >
-                Annulla
-              </button>
-            </span>
-          )}
+              <span>Pipeline</span>
+              <ChevronDown size={13} />
+            </button>
 
+            {pipelineMenuOpen && (
+              <div
+                className="panel studio-pipeline-menu"
+                role="menu"
+                aria-label={tr('Azioni pipeline Flowgraph', 'Flowgraph pipeline actions')}
+              >
+                <label className="studio-pipeline-menu-field">
+                  <span>{tr('Template', 'Templates')}</span>
+                  <select
+                    aria-label="Template Flowgraph"
+                    disabled={disabled}
+                    value=""
+                    onChange={e => {
+                      void chooseTemplate(e.target.value);
+                      setPipelineMenuOpen(false);
+                    }}
+                  >
+                    <option value="">{tr('Template pipeline…', 'Pipeline templates…')}</option>
+                    {templates.map(t => (
+                      <option value={t.id} key={t.id}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="studio-pipeline-menu-field">
+                  <span>{tr('Versioni salvate', 'Saved versions')} ({versions.length})</span>
+                  <div className="studio-pipeline-version-row">
+                    <select
+                      aria-label="Carica versione Flowgraph"
+                      value={selectedVersionId}
+                      disabled={disabled}
+                      onChange={e => {
+                        void chooseVersion(e.target.value);
+                        setPipelineMenuOpen(false);
+                      }}
+                    >
+                      <option value="">{tr('Seleziona versione…', 'Select version…')}</option>
+                      {versions.map(v => (
+                        <option key={v.id} value={v.id}>
+                          {v.name} · {fmtVersionDate(v.created_at)} · {v.id.slice(0, 8)}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedVersion && !renamingVersion && !confirmDeleteVersion && (
+                      <>
+                        <button
+                          type="button"
+                          className="studio-icon-button"
+                          aria-label="Rinomina versione Flowgraph"
+                          title="Rinomina versione"
+                          disabled={disabled}
+                          onClick={() => {
+                            setRenameVersionName(selectedVersion.name);
+                            setRenamingVersion(true);
+                          }}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="studio-icon-button"
+                          aria-label="Elimina versione Flowgraph"
+                          title="Elimina versione"
+                          disabled={disabled}
+                          onClick={() => setConfirmDeleteVersion(true)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {selectedVersion && renamingVersion && (
+                  <div className="studio-version-inline">
+                    <input
+                      aria-label="Nuovo nome versione Flowgraph"
+                      maxLength={80}
+                      disabled={disabled}
+                      value={renameVersionName}
+                      onChange={e => setRenameVersionName(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={disabled || !renameVersionName.trim()}
+                      onClick={() => void renameSelectedVersion()}
+                    >
+                      Salva nome
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={disabled}
+                      onClick={() => setRenamingVersion(false)}
+                    >
+                      Annulla
+                    </button>
+                  </div>
+                )}
+
+                {selectedVersion && confirmDeleteVersion && (
+                  <div
+                    className="studio-version-inline"
+                    role="group"
+                    aria-label="Conferma eliminazione versione Flowgraph"
+                  >
+                    <small>Eliminare «{selectedVersion.name}»?</small>
+                    <button
+                      type="button"
+                      className="studio-remove"
+                      disabled={disabled}
+                      onClick={() => void deleteSelectedVersion()}
+                    >
+                      <Trash2 size={13} />
+                      Conferma
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={disabled}
+                      onClick={() => setConfirmDeleteVersion(false)}
+                    >
+                      Annulla
+                    </button>
+                  </div>
+                )}
+
+                <div className="studio-pipeline-menu-divider" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="studio-pipeline-menu-item"
+                  disabled={disabled || !nodes.length}
+                  onClick={() => {
+                    setPipelineMenuOpen(false);
+                    setTechExportSignal(n => n + 1);
+                  }}
+                >
+                  <FileText size={14} />
+                  {tr('Scheda tecnica', 'Technical Sheet')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="studio-pipeline-menu-item"
+                  disabled={disabled}
+                  onClick={() => {
+                    setPipelineMenuOpen(false);
+                    upload.current?.click();
+                  }}
+                >
+                  <FileUp size={14} />
+                  {tr('Importa JSON', 'Import JSON')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="studio-pipeline-menu-item"
+                  disabled={!nodes.length}
+                  onClick={() => {
+                    setPipelineMenuOpen(false);
+                    exportFile();
+                  }}
+                >
+                  <ArrowDownToLine size={14} />
+                  {tr('Esporta JSON', 'Export JSON')}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="studio-toolbar-actions">
           <div className="studio-tool-cluster" role="group" aria-label="Azioni canvas">
             <button
               type="button"
@@ -1896,7 +2019,7 @@ export function GraphStudio({
               title="Annulla (Cmd/Ctrl+Z)"
               onClick={handleUndo}
             >
-              <Undo2 size={16} />
+              <Undo2 size={15} />
             </button>
             <button
               type="button"
@@ -1906,7 +2029,7 @@ export function GraphStudio({
               title="Ripristina (Cmd/Ctrl+Shift+Z)"
               onClick={handleRedo}
             >
-              <Redo2 size={16} />
+              <Redo2 size={15} />
             </button>
             <button
               type="button"
@@ -1916,7 +2039,7 @@ export function GraphStudio({
               title="Auto-layout nodi"
               onClick={() => load(arranged(graphRef.current), definitions, { historyMode: 'push', fitView: true })}
             >
-              <Layers3 size={16} />
+              <Layers3 size={15} />
             </button>
             <button
               type="button"
@@ -1926,77 +2049,82 @@ export function GraphStudio({
               title="Adatta vista (Fit View)"
               onClick={() => fitCanvasView(nodes)}
             >
-              <ScanSearch size={16} />
+              <ScanSearch size={15} />
             </button>
           </div>
 
           <button
             type="button"
-            className="primary-button studio-autotune-btn"
-            data-testid="flowgraph-autotune-btn"
-            aria-label={tr('Apri Auto-Tune', 'Open Auto-Tune')}
-            title={tr('Trova automaticamente i parametri migliori sul tuo dataset', 'Automatically tune the best parameters for your dataset')}
-            disabled={disabled || !nodes.length}
-            onClick={() => {
-              setDockOpen(true);
-              setDockTab('experiments');
-            }}
-          >
-            <FlaskConical size={14} />
-            Auto-Tune
-          </button>
-
-          <Suspense fallback={null}>
-            <TechnicalExport
-              graph={graph}
-              indexId={index?.id ?? null}
-              name={name}
-              conversationId={conversation?.id}
-              runId={lastRun?.run_id ?? null}
-              generate={generate}
-              maxCalls={maxCalls}
-              maxTokens={maxTokens}
-              disabled={disabled || !nodes.length}
-            />
-          </Suspense>
-
-          <button
-            type="button"
-            className="studio-icon-button"
-            aria-label="Importa Flowgraph JSON"
-            title="Importa JSON"
-            disabled={disabled}
-            onClick={() => upload.current?.click()}
-          >
-            <FileUp size={16} />
-          </button>
-          <button
-            type="button"
-            className="studio-icon-button"
-            aria-label="Esporta Flowgraph JSON"
-            title="Esporta JSON"
-            disabled={!nodes.length}
-            onClick={exportFile}
-          >
-            <ArrowDownToLine size={16} />
-          </button>
-          <input
-            ref={upload}
-            type="file"
-            accept=".json,application/json"
-            hidden
-            onChange={e => importFile(e.target.files?.[0])}
-          />
-
-          <button
-            type="button"
-            className={`secondary-button studio-save-btn ${isDirty ? 'is-dirty' : ''}`}
+            className={`secondary-button studio-compact-btn studio-save-btn ${isDirty ? 'is-dirty' : ''}`}
             disabled={disabled || !nodes.length}
             title={tr('Salva versione (Cmd/Ctrl+S)', 'Save version (Cmd/Ctrl+S)')}
             onClick={() => void save()}
           >
             {saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
-            {tr('Salva versione', 'Save version')}
+            <span className="studio-btn-label-md">{tr('Salva', 'Save')}</span>
+          </button>
+
+          <span className="studio-toolbar-divider" aria-hidden="true" />
+
+          <button
+            type="button"
+            className={`studio-status-trigger ${hasValidationErrors ? 'invalid' : activePlan ? 'valid' : 'draft'} ${drawerTab === 'validation' ? 'active' : ''}`}
+            aria-pressed={drawerTab === 'validation'}
+            aria-label={tr('Validazione Flowgraph', 'Flowgraph Validation')}
+            title={tr('Apri o chiudi Validazione & Collegamenti', 'Toggle Validation & Connections')}
+            onClick={() => setPanelState(s => toggleStudioDrawer(s, 'validation'))}
+          >
+            <ShieldCheck size={13} />
+            <span>
+              {hasValidationErrors
+                ? tr(`Errori (${validationErrors.length || 1})`, `Errors (${validationErrors.length || 1})`)
+                : activePlan?.draft
+                  ? tr('Bozza valida', 'Valid draft')
+                  : activePlan
+                    ? tr('Valido', 'Valid')
+                    : tr('Bozza', 'Draft')}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`secondary-button studio-compact-btn studio-trigger-btn ${drawerTab === 'trace' ? 'active' : ''}`}
+            aria-pressed={drawerTab === 'trace'}
+            aria-label="Live Trace"
+            title={tr('Apri o chiudi Live Trace', 'Toggle Live Trace')}
+            onClick={() => setPanelState(s => toggleStudioDrawer(s, 'trace'))}
+          >
+            <Terminal size={14} />
+            <span className="studio-btn-label-md">Live Trace</span>
+            {(liveEvents.length > 0 || running) && (
+              <span className="count-pill">{liveEvents.length}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`secondary-button studio-compact-btn studio-trigger-btn ${drawerTab === 'experiments' ? 'active' : ''}`}
+            data-testid="flowgraph-autotune-btn"
+            aria-pressed={drawerTab === 'experiments'}
+            aria-label={tr('Apri Esperimenti e Auto-Tune', 'Toggle Experiments & Auto-Tune')}
+            title={tr('Esperimenti e Auto-Tune sul dataset', 'Experiments and Auto-Tune on your dataset')}
+            disabled={disabled || !nodes.length}
+            onClick={() => setPanelState(s => toggleStudioDrawer(s, 'experiments'))}
+          >
+            <FlaskConical size={14} />
+            <span className="studio-btn-label-md">{tr('Esperimenti', 'Experiments')}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`primary-button studio-compact-btn studio-run-trigger ${drawerTab === 'run' ? 'active' : ''}`}
+            aria-pressed={drawerTab === 'run'}
+            aria-label={tr('Apri Esegui & Risultato', 'Toggle Run & Result')}
+            title={tr('Esegui e testa la pipeline', 'Run & test pipeline')}
+            onClick={() => setPanelState(s => toggleStudioDrawer(s, 'run'))}
+          >
+            {running ? <LoaderCircle size={14} className="spin" /> : <Play size={14} />}
+            <span>{running ? tr('In corso…', 'Running…') : tr('Esegui', 'Run')}</span>
           </button>
 
           <button
@@ -2009,10 +2137,34 @@ export function GraphStudio({
               fitCanvasView(nodes);
             }}
           >
-            {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
         </div>
+
+        <input
+          ref={upload}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={e => importFile(e.target.files?.[0])}
+        />
       </header>
+
+      <Suspense fallback={null}>
+        <TechnicalExport
+          graph={graph}
+          indexId={index?.id ?? null}
+          name={name}
+          conversationId={conversation?.id}
+          runId={lastRun?.run_id ?? null}
+          generate={generate}
+          maxCalls={maxCalls}
+          maxTokens={maxTokens}
+          disabled={disabled || !nodes.length}
+          openSignal={techExportSignal}
+          hideTrigger
+        />
+      </Suspense>
 
       {(error || message) && (
         <div role={error ? 'alert' : 'status'} className={error ? 'studio-alert error' : 'studio-alert'}>
@@ -2099,17 +2251,17 @@ export function GraphStudio({
             onNodeClick={(_, node) => {
               setSelectedId(node.id);
               setSelectedEdge(null);
-              setInspectorOpen(true);
+              setPanelState(openStudioInspector);
             }}
             onEdgeClick={(_, edge) => {
               setSelectedEdge(edge.id);
               setSelectedId('');
-              setInspectorOpen(true);
+              setPanelState(openStudioInspector);
             }}
             onPaneClick={() => {
               setSelectedEdge(null);
               setSelectedId('');
-              setInspectorOpen(false);
+              setPanelState(closeStudioInspector);
             }}
             onConnect={connect}
             onConnectStart={handleConnectStart}
@@ -2197,7 +2349,7 @@ export function GraphStudio({
               type="button"
               aria-label="Chiudi impostazioni nodo"
               className="studio-icon-button"
-              onClick={() => setInspectorOpen(false)}
+              onClick={() => setPanelState(closeStudioInspector)}
             >
               <X size={17} />
             </button>
@@ -2282,7 +2434,7 @@ export function GraphStudio({
 
                   {kind === 'query' && (
                     <p>
-                      La domanda si inserisce nel dock inferiore. Ogni nodo usa la versione ricevuta dalla
+                      La domanda si inserisce dal pannello Esegui in alto. Ogni nodo usa la versione ricevuta dalla
                       propria freccia: collega Query Rewrite ai nodi che devono ricevere la domanda riscritta.
                     </p>
                   )}
@@ -2734,114 +2886,91 @@ export function GraphStudio({
             )
           )}
         </aside>
-      </section>
 
-      <section
-        className={`panel studio-dock ${dockOpen ? 'open' : 'collapsed'}`}
-        aria-label="Dock inferiore Flowgraph"
-      >
-        {dockOpen && (
-          <div
-            className="studio-dock-resizer"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="Ridimensiona pannello inferiore"
-            onPointerDown={startDockResize}
-          />
-        )}
+        {drawerTab && (
+          <aside
+            className={`studio-drawer ${getDrawerWidthVariant(drawerTab) === 'wide' ? 'wide' : ''}`}
+            role="complementary"
+            aria-label={tr('Pannello operativo Flowgraph', 'Flowgraph tools drawer')}
+          >
+            <div className="studio-drawer-header">
+              <div className="studio-drawer-tabs" role="tablist" aria-label={tr('Sezioni operative Flowgraph', 'Flowgraph drawer sections')}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'run'}
+                  className={drawerTab === 'run' ? 'selected' : ''}
+                  onClick={() => setPanelState(s => openStudioDrawer(s, 'run'))}
+                >
+                  <Play size={13} />
+                  {tr('Esegui & Risultato', 'Run & Result')}
+                  {running && <LoaderCircle size={12} className="spin" />}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'trace'}
+                  className={drawerTab === 'trace' ? 'selected' : ''}
+                  onClick={() => setPanelState(s => openStudioDrawer(s, 'trace'))}
+                >
+                  <Terminal size={13} />
+                  Live Trace
+                  {(liveEvents.length > 0 || running) && (
+                    <span className="count-pill">{liveEvents.length}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'validation'}
+                  className={drawerTab === 'validation' ? 'selected' : ''}
+                  onClick={() => setPanelState(s => openStudioDrawer(s, 'validation'))}
+                >
+                  <ShieldCheck size={13} />
+                  {tr('Validazione', 'Validation')}
+                  {hasValidationErrors ? (
+                    <span className="count-pill error">{validationErrors.length || '!'}</span>
+                  ) : activePlan ? (
+                    <span className="dock-dot valid" />
+                  ) : null}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'experiments'}
+                  className={drawerTab === 'experiments' ? 'selected' : ''}
+                  onClick={() => setPanelState(s => openStudioDrawer(s, 'experiments'))}
+                >
+                  <FlaskConical size={13} />
+                  {tr('Esperimenti', 'Experiments')}
+                </button>
+              </div>
 
-        <div className="studio-dock-bar">
-          <div className="studio-dock-tabs" role="tablist" aria-label={tr('Sezioni operative Flowgraph', 'Flowgraph dock sections')}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={dockOpen && dockTab === 'run'}
-              className={dockOpen && dockTab === 'run' ? 'selected' : ''}
-              onClick={() => {
-                setDockTab('run');
-                setDockOpen(true);
-              }}
-            >
-              <Play size={13} />
-              {tr('Esegui & Risultato', 'Run & Result')}
-              {running && <LoaderCircle size={12} className="spin" />}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={dockOpen && dockTab === 'trace'}
-              className={dockOpen && dockTab === 'trace' ? 'selected' : ''}
-              onClick={() => {
-                setDockTab('trace');
-                setDockOpen(true);
-              }}
-            >
-              <Terminal size={13} />
-              Live Trace
-              {(liveEvents.length > 0 || running) && (
-                <span className="count-pill">{liveEvents.length}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={dockOpen && dockTab === 'validation'}
-              className={dockOpen && dockTab === 'validation' ? 'selected' : ''}
-              onClick={() => {
-                setDockTab('validation');
-                setDockOpen(true);
-              }}
-            >
-              <ShieldCheck size={13} />
-              {tr('Validazione', 'Validation')}
-              {hasValidationErrors ? (
-                <span className="count-pill error">{validationErrors.length || '!'}</span>
-              ) : activePlan ? (
-                <span className="dock-dot valid" />
-              ) : null}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={dockOpen && dockTab === 'experiments'}
-              className={dockOpen && dockTab === 'experiments' ? 'selected' : ''}
-              onClick={() => {
-                setDockTab('experiments');
-                setDockOpen(true);
-              }}
-            >
-              <FlaskConical size={13} />
-              {tr('Esperimenti', 'Experiments')}
-            </button>
-          </div>
+              <div className="studio-drawer-meta">
+                <span className={`dock-status-pill ${hasValidationErrors ? 'invalid' : activePlan ? 'valid' : 'draft'}`}>
+                  {hasValidationErrors
+                    ? tr(`Da correggere (${validationErrors.length || 1})`, `Fix errors (${validationErrors.length || 1})`)
+                    : activePlan?.draft
+                      ? tr('Bozza valida', 'Valid draft')
+                      : activePlan
+                        ? tr(`Valido · ${activePlan.max_api_calls_estimate} API max`, `Valid · ${activePlan.max_api_calls_estimate} max API`)
+                        : tr('Bozza', 'Draft')}
+                </span>
+                <button
+                  type="button"
+                  className="studio-icon-button"
+                  aria-label={tr('Chiudi pannello Flowgraph', 'Close Flowgraph drawer')}
+                  title={tr('Chiudi pannello (Esc)', 'Close drawer (Esc)')}
+                  onClick={() => setPanelState(closeStudioDrawer)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
 
-          <div className="studio-dock-meta">
-            <span className={`dock-status-pill ${hasValidationErrors ? 'invalid' : activePlan ? 'valid' : 'draft'}`}>
-              {hasValidationErrors
-                ? tr(`Da correggere (${validationErrors.length || 1})`, `Fix errors (${validationErrors.length || 1})`)
-                : activePlan?.draft
-                  ? tr('Bozza valida', 'Valid draft')
-                  : activePlan
-                    ? tr(`Valido · ${activePlan.max_api_calls_estimate} API max`, `Valid · ${activePlan.max_api_calls_estimate} max API`)
-                    : tr('Bozza', 'Draft')}
-            </span>
-            <button
-              type="button"
-              className="studio-icon-button"
-              aria-expanded={dockOpen}
-              aria-label={dockOpen ? tr('Comprimi pannello inferiore', 'Collapse bottom dock') : tr('Espandi pannello inferiore', 'Expand bottom dock')}
-              title={dockOpen ? tr('Comprimi pannello inferiore', 'Collapse bottom dock') : tr('Espandi pannello inferiore', 'Expand bottom dock')}
-              onClick={() => setDockOpen(!dockOpen)}
-            >
-              {dockOpen ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-            </button>
-          </div>
-        </div>
-
-        {dockOpen && (
-          <div className="studio-dock-body" style={{ height: dockHeight }}>
-            {dockTab === 'run' && (
-              <div role="tabpanel" aria-label="Esegui & Risultato" className="studio-dock-pane">
+            <div className="studio-drawer-body">
+              {drawerTab === 'run' && (
+                <div role="tabpanel" aria-label="Esegui & Risultato" className="studio-dock-pane">
                 <FlowLegend run={displayedRun} />
                 <form className="studio-execution" onSubmit={execute}>
                   <fieldset disabled={!index} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
@@ -3021,8 +3150,8 @@ export function GraphStudio({
               </div>
             )}
 
-            {dockTab === 'trace' && (
-              <div role="tabpanel" aria-label="Live Trace" className="studio-dock-pane">
+              {drawerTab === 'trace' && (
+                <div role="tabpanel" aria-label="Live Trace" className="studio-dock-pane">
                 {executionId || running || liveEvents.length > 0 ? (
                   <LiveTrace
                     events={liveEvents}
@@ -3040,8 +3169,8 @@ export function GraphStudio({
               </div>
             )}
 
-            {dockTab === 'validation' && (
-              <div role="tabpanel" aria-label="Validazione" className="studio-dock-pane">
+              {drawerTab === 'validation' && (
+                <div role="tabpanel" aria-label="Validazione" className="studio-dock-pane">
                 <section className="studio-validation">
                   <div className={hasValidationErrors ? 'invalid' : activePlan ? 'valid' : 'pending'}>
                     {hasValidationErrors ? (
@@ -3173,8 +3302,8 @@ export function GraphStudio({
               </div>
             )}
 
-            {dockTab === 'experiments' && (
-              <div role="tabpanel" aria-label="Esperimenti" className="studio-dock-pane">
+              {drawerTab === 'experiments' && (
+                <div role="tabpanel" aria-label="Esperimenti" className="studio-dock-pane">
                 {index ? (
                   <Suspense fallback={<div className="studio-loading">Caricamento esperimenti…</div>}>
                     <ExperimentPanel
@@ -3207,8 +3336,9 @@ export function GraphStudio({
                   </div>
                 )}
               </div>
-            )}
-          </div>
+              )}
+            </div>
+          </aside>
         )}
       </section>
     </div>
