@@ -1429,9 +1429,18 @@ export function GraphStudio({
     URL.revokeObjectURL(url);
   }
 
+  const requiresIndex =
+    activePlan?.requires_index ??
+    nodes.some(n =>
+      ['index_ref', 'retrieve', 'graph_retrieve', 'self_rag', 'graph_agent', 'mmr', 'context'].includes(
+        n.data.kind,
+      ),
+    );
+  const requiresQuestion = activePlan?.requires_question ?? nodes.some(n => n.data.kind === 'query');
+
   const canRunNow =
-    !!index &&
-    Boolean(question.trim()) &&
+    (!requiresIndex || Boolean(index)) &&
+    (!requiresQuestion || Boolean(question.trim())) &&
     !disabled &&
     Boolean(activePlan?.can_run);
 
@@ -1546,21 +1555,35 @@ export function GraphStudio({
   }, [editorLoaded]);
 
   const runExecution = useCallback(async () => {
-    if (!index) {
-      setError('Prepara il laboratorio e indicizza i documenti prima di eseguire il Flowgraph.');
+    if (requiresIndex && !index) {
+      setError(
+        tr(
+          'Questo Flowgraph usa documenti: carica e indicizza almeno un documento prima di eseguire.',
+          'This Flowgraph uses documents: upload and index at least one document before running.',
+        ),
+      );
       return;
     }
-    if (!question.trim() || disabled || !activePlan?.can_run) return;
+    if (requiresQuestion && !question.trim()) {
+      setError(
+        tr(
+          'Inserisci una domanda prima di eseguire questo Flowgraph.',
+          'Enter a question before running this Flowgraph.',
+        ),
+      );
+      return;
+    }
+    if (disabled || !activePlan?.can_run) return;
     historyRef.current?.commitPending(false);
     setError('');
     setMessage('');
     setPanelState(transitionOnRunStart);
     try {
       const started = await api<{ id: string }>('/api/executions', {
-        question,
+        question: question.trim(),
         benchmark_id: exampleId || null,
         graph: graphRef.current,
-        index_id: index.id,
+        index_id: index?.id ?? null,
         generate,
         max_api_calls: maxCalls,
         max_estimated_tokens: maxTokens,
@@ -1597,6 +1620,8 @@ export function GraphStudio({
     }
   }, [
     index,
+    requiresIndex,
+    requiresQuestion,
     question,
     disabled,
     activePlan,
@@ -1608,6 +1633,7 @@ export function GraphStudio({
     conversation?.revision,
     monitorExecution,
     applyExecutionOutcome,
+    tr,
   ]);
 
   function execute(event: FormEvent) {
@@ -1615,18 +1641,22 @@ export function GraphStudio({
     void runExecution();
   }
 
+  const closePipelineMenu = useCallback(() => {
+    setPipelineMenuOpen(false);
+    setRenamingVersion(false);
+    setConfirmDeleteVersion(false);
+  }, []);
+
   useEffect(() => {
     if (!pipelineMenuOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       if (!pipelineMenuRef.current?.contains(event.target as Node)) {
-        setPipelineMenuOpen(false);
-        setRenamingVersion(false);
-        setConfirmDeleteVersion(false);
+        closePipelineMenu();
       }
     };
     window.addEventListener('mousedown', onPointerDown);
     return () => window.removeEventListener('mousedown', onPointerDown);
-  }, [pipelineMenuOpen]);
+  }, [pipelineMenuOpen, closePipelineMenu]);
 
   // Scoped keyboard shortcuts: ONLY active when Flowgraph is active view and focus is not in editable fields or open dialog
   useEffect(() => {
@@ -1637,9 +1667,7 @@ export function GraphStudio({
       if (event.key === 'Escape') {
         if (pipelineMenuOpen && !(event.target instanceof HTMLSelectElement)) {
           event.preventDefault();
-          setPipelineMenuOpen(false);
-          setRenamingVersion(false);
-          setConfirmDeleteVersion(false);
+          closePipelineMenu();
           return;
         }
         if (drawerTab && !(event.target instanceof HTMLSelectElement)) {
@@ -1703,6 +1731,7 @@ export function GraphStudio({
   }, [
     active,
     pipelineMenuOpen,
+    closePipelineMenu,
     drawerTab,
     inspectorOpen,
     selectedEdge,
@@ -1814,6 +1843,7 @@ export function GraphStudio({
             type="button"
             className={`secondary-button studio-compact-btn ${paletteOpen ? 'is-active' : ''}`}
             aria-expanded={paletteOpen}
+            aria-label={tr('Libreria nodi', 'Node library')}
             title={tr('Mostra o nascondi libreria nodi', 'Toggle node library')}
             onClick={() => setPaletteOpen(!paletteOpen)}
           >
@@ -1826,8 +1856,8 @@ export function GraphStudio({
               type="button"
               className={`secondary-button studio-compact-btn ${pipelineMenuOpen ? 'is-active' : ''}`}
               aria-expanded={pipelineMenuOpen}
-              aria-haspopup="menu"
-              onClick={() => setPipelineMenuOpen(open => !open)}
+              aria-controls="studio-pipeline-popover"
+              onClick={() => (pipelineMenuOpen ? closePipelineMenu() : setPipelineMenuOpen(true))}
             >
               <span>Pipeline</span>
               <ChevronDown size={13} />
@@ -1835,8 +1865,9 @@ export function GraphStudio({
 
             {pipelineMenuOpen && (
               <div
+                id="studio-pipeline-popover"
                 className="panel studio-pipeline-menu"
-                role="menu"
+                role="region"
                 aria-label={tr('Azioni pipeline Flowgraph', 'Flowgraph pipeline actions')}
               >
                 <label className="studio-pipeline-menu-field">
@@ -1967,11 +1998,10 @@ export function GraphStudio({
 
                 <button
                   type="button"
-                  role="menuitem"
                   className="studio-pipeline-menu-item"
                   disabled={disabled || !nodes.length}
                   onClick={() => {
-                    setPipelineMenuOpen(false);
+                    closePipelineMenu();
                     setTechExportSignal(n => n + 1);
                   }}
                 >
@@ -1980,11 +2010,10 @@ export function GraphStudio({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
                   className="studio-pipeline-menu-item"
                   disabled={disabled}
                   onClick={() => {
-                    setPipelineMenuOpen(false);
+                    closePipelineMenu();
                     upload.current?.click();
                   }}
                 >
@@ -1993,11 +2022,10 @@ export function GraphStudio({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
                   className="studio-pipeline-menu-item"
                   disabled={!nodes.length}
                   onClick={() => {
-                    setPipelineMenuOpen(false);
+                    closePipelineMenu();
                     exportFile();
                   }}
                 >
@@ -2057,6 +2085,7 @@ export function GraphStudio({
             type="button"
             className={`secondary-button studio-compact-btn studio-save-btn ${isDirty ? 'is-dirty' : ''}`}
             disabled={disabled || !nodes.length}
+            aria-label={tr('Salva versione', 'Save version')}
             title={tr('Salva versione (Cmd/Ctrl+S)', 'Save version (Cmd/Ctrl+S)')}
             onClick={() => void save()}
           >
@@ -2973,7 +3002,6 @@ export function GraphStudio({
                 <div role="tabpanel" aria-label="Esegui & Risultato" className="studio-dock-pane">
                 <FlowLegend run={displayedRun} />
                 <form className="studio-execution" onSubmit={execute}>
-                  <fieldset disabled={!index} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                     <div className="studio-execution-heading">
                       <div>
                         <span className="eyebrow">{tr('ESEGUI LA PIPELINE', 'RUN PIPELINE')}</span>
@@ -2982,7 +3010,7 @@ export function GraphStudio({
                       <select
                         aria-label="Domanda Flowgraph di esempio"
                         value={exampleId}
-                        disabled={disabled}
+                        disabled={disabled || !examples.length}
                         onChange={e => {
                           setExampleId(e.target.value);
                           setQuestion(examples.find(q => q.id === e.target.value)?.question ?? question);
@@ -2998,7 +3026,14 @@ export function GraphStudio({
                     </div>
                     <textarea
                       aria-label="Domanda del Flowgraph"
-                      placeholder={tr('Fai una domanda ai tuoi documenti…', 'Ask a question about your documents…')}
+                      placeholder={
+                        requiresQuestion
+                          ? tr('Scrivi la tua domanda per questo Flowgraph…', 'Ask a question for this Flowgraph…')
+                          : tr(
+                              'Domanda opzionale (questo Flowgraph parte dal prompt del nodo)…',
+                              'Optional question (this Flowgraph runs from the node prompt)…',
+                            )
+                      }
                       value={question}
                       disabled={disabled}
                       maxLength={4000}
@@ -3069,7 +3104,6 @@ export function GraphStudio({
                         'Editing the Flowgraph makes zero AI calls. Disabling final generation still runs retrieval/post-processing nodes.',
                       )}
                     </p>
-                  </fieldset>
                 </form>
 
                 {displayedRun && (

@@ -1694,11 +1694,29 @@
 
 /* Responsive IDE Breakpoints */
 @media (max-width: 1220px) {
+  .studio-toolbar {
+    gap: 6px;
+    padding: 6px 10px;
+  }
+  .studio-toolbar-left,
+  .studio-toolbar-actions {
+    gap: 5px;
+  }
+  .studio-compact-btn {
+    padding: 5px 8px;
+  }
   .studio-btn-label-md {
     display: none;
   }
   .studio-name input {
-    width: 125px;
+    width: 105px;
+    min-width: 60px;
+  }
+}
+
+@media (max-width: 1040px) {
+  .studio-dirty-badge {
+    display: none;
   }
 }
 

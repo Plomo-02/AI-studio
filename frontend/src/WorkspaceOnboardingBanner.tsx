@@ -108,7 +108,7 @@ export function WorkspaceOnboardingBanner({
     >
       <div className="workspace-onboarding-copy">
         <strong>{title}</strong>
-        <p>{body}</p>
+        {!(compact && notice) && <p>{body}</p>}
         {notice && (
           <p className="setup-success workspace-onboarding-notice" role="status">
             <Check size={14} />
