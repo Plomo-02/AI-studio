@@ -297,10 +297,8 @@ def test_cache_key_separates_index_id_and_pregen_chat_provider_and_caps_stage1_a
     from raglab.embeddings import EmbeddingConfig
     from raglab.experiments import (
         _resolved_provider_signature,
-        _select_stage1_questions,
         _trial_cache_key,
     )
-    from raglab.graphs import Edge, Graph, Node
 
     index, store, _, _ = lab
     base_graph = default_graphs(index.chunk_config, RetrievalConfig())[0].model_dump(mode="json")
@@ -318,6 +316,78 @@ def test_cache_key_separates_index_id_and_pregen_chat_provider_and_caps_stage1_a
     k1 = _trial_cache_key(base_graph, index.id, q, False, "evidence_recall_at_5", 5, sig)
     k2 = _trial_cache_key(base_graph, f"{index.id}-other", q, False, "evidence_recall_at_5", 5, sig)
     assert k1 != k2
+
+
+def test_trial_cache_key_separates_immutable_node_revisions(lab):
+    from raglab.embeddings import EmbeddingConfig
+    from raglab.experiments import _resolved_provider_signature, _select_stage1_questions, _trial_cache_key
+    from raglab.graphs import Edge, Graph, Node
+
+    index, store, _, _ = lab
+    emb_cfg = EmbeddingConfig()
+    parameters = {"prompt": "Classify this question."}
+    revision_v1 = store.save_node_definition("Classifier", "agent", parameters)
+    revision_v2 = store.save_node_definition(
+        "Classifier", "agent", parameters, definition_id=revision_v1["definition_id"]
+    )
+
+    def graph(revision):
+        return Graph(
+            kind="query",
+            result_node="worker",
+            nodes=(
+                Node(id="query", type="query"),
+                Node(
+                    id="worker",
+                    type="agent",
+                    parameters=parameters,
+                    library_definition_id=revision["definition_id"],
+                    library_revision_id=revision["id"],
+                ),
+            ),
+            edges=(Edge(source="query", source_port="query", target="worker", target_port="query"),),
+        )
+
+    graph_v1, graph_v2 = graph(revision_v1), graph(revision_v2)
+    assert graph_v1.semantic_hash() == graph_v2.semantic_hash()
+    question = Item(id="q-cache", question="Classify", split="dev")
+    common = (index.id, question, False, "evidence_recall_at_5", 5, {})
+    key_v1 = _trial_cache_key(graph_v1.model_dump(mode="json"), *common, store=store)
+    key_v2 = _trial_cache_key(graph_v2.model_dump(mode="json"), *common, store=store)
+    assert key_v1 != key_v2
+
+    from raglab.endpoint_tools import EndpointTool, save_endpoint
+
+    endpoint_config = EndpointTool(
+        name="cache_probe",
+        description="Cache dependency test",
+        url="https://example.com/v1",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        timeout_seconds=10,
+    )
+    endpoint_record = save_endpoint(store, endpoint_config)
+    http_graph = Graph(
+        kind="query",
+        result_node="answer",
+        nodes=(
+            Node(id="query", type="query"),
+            Node(id="worker", type="http", parameters={"endpoint_id": endpoint_record["id"]}),
+            Node(id="answer", type="generate"),
+        ),
+        edges=(
+            Edge(source="query", source_port="query", target="worker", target_port="query"),
+            Edge(source="worker", source_port="data", target="answer", target_port="data"),
+        ),
+    )
+    http_raw = http_graph.model_dump(mode="json")
+    http_key_before = _trial_cache_key(http_raw, *common, store=store)
+    save_endpoint(
+        store,
+        endpoint_config.model_copy(update={"timeout_seconds": 11}),
+        endpoint_record["id"],
+    )
+    http_key_after = _trial_cache_key(http_raw, *common, store=store)
+    assert http_key_before != http_key_after
 
     # Even with generate_flag=False, a graph using an LLM rewrite node includes generation provider in sig
     rewrite_graph = Graph(

@@ -28,9 +28,19 @@ class Ledger:
         self.max_calls, self.max_tokens = max_calls, max_tokens
         self.calls, self.reserved_calls, self.reserved_tokens = [], 0, 0
         self.node_id = ""
+        self.node_path: tuple[str, ...] = ()
+        self.configuration_node_path: tuple[str, ...] = ()
+        self.current_node = None
+        self.current_graph = None
 
-    def begin(self, node_id):
+    def begin(self, node_id, scope_path=(), node=None, graph=None):
         self.node_id = node_id
+        self.node_path = (*scope_path, node_id)
+        self.configuration_node_path = tuple(
+            part for part in self.node_path if not part.startswith("iteration-")
+        )
+        self.current_node = node
+        self.current_graph = graph
 
     def call(self, kind, estimate, action):
         from raglab.progress import ExecutionCancelledError, checkpoint, emit
@@ -82,6 +92,7 @@ class Ledger:
             self.calls.append(
                 {
                     "node_id": self.node_id,
+                    "node_path": list(self.node_path),
                     "kind": kind,
                     "status": status,
                     "requests_attempted": attempts,

@@ -12,7 +12,7 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from raglab.config import PlatformConfig, is_local_execution_enabled, platform_config_var
@@ -63,7 +63,7 @@ class SemanticIndexRequest(BaseModel):
 
 class QueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    question: str = Field(min_length=1, max_length=4000)
+    question: str = Field(default="", max_length=4000)
     top_k: int = Field(default=5, ge=1, le=20)
     context_tokens: int = Field(default=2400, ge=128, le=8000)
     document_name: str | None = Field(default=None, max_length=300)
@@ -116,6 +116,15 @@ class FlowgraphDraftRequest(BaseModel):
     question: str = Field(default="", max_length=4000)
     example_id: str = Field(default="", max_length=100)
     updated_at: int | None = None
+
+
+class NodeLibraryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    node_type: str = Field(min_length=1, max_length=80)
+    parameters: dict = Field(default_factory=dict)
+    definition_id: str | None = Field(default=None, min_length=1, max_length=64)
+    source_revision_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class UIPreferencesRequest(BaseModel):
@@ -248,18 +257,21 @@ def create_app(
             raise HTTPException(404, str(error)) from None
 
     def public_run(report):
-        index = current_index(report["index_id"])
+        index = current_index(report["index_id"]) if report.get("index_id") else None
         metadata = store.load_web_metadata(report["run_id"])
         return {
             "run_id": report["run_id"],
             "execution_id": report.get("execution_id"),
-            "index_id": index.id,
-            "chunk_config": index.chunk_config.model_dump(mode="json"),
+            "index_id": index.id if index else None,
+            "chunk_config": index.chunk_config.model_dump(mode="json") if index else None,
             "question": report["question"],
             "graph": report.get("graph"),
-            "source_index_ids": report.get("source_index_ids", [index.id]),
+            "source_index_ids": report.get("source_index_ids", [index.id] if index else []),
             "agents": report.get("agents", {}),
             "graph_hash": report.get("graph_hash"),
+            "effective_graph_hash": report.get("effective_graph_hash"),
+            "node_revisions": report.get("node_revisions", []),
+            "workspace_dependencies": report.get("workspace_dependencies", []),
             "flow": report.get("flow"),
             "generation_enabled": report.get("generation_enabled"),
             "pipeline": report.get("pipeline"),
@@ -284,6 +296,7 @@ def create_app(
                     k: e.get(k)
                     for k in (
                         "sequence",
+                        "node_path",
                         "node_id",
                         "node_type",
                         "status",
@@ -291,6 +304,7 @@ def create_app(
                         "error",
                         "diagnostics",
                         "input_bindings",
+                        "node_revision",
                     )
                 }
                 for e in report.get("trace", [])
@@ -400,21 +414,15 @@ def create_app(
         return catalog()
 
     @app.get("/api/graphs/catalog")
-    def graph_catalog():
-        from raglab.graph_studio import node_catalog
+    def graph_catalog(
+        locale: Literal["en", "it"] = "en",
+        scope: Literal["query", "strategy"] = "query",
+    ):
+        from raglab.graph_studio import node_catalog, template_catalog
 
         return {
-            "nodes": node_catalog(),
-            "templates": [
-                {"id": "baseline", "label": "RAG di base"},
-                {"id": "diverse", "label": "Ibrida + MMR"},
-                {"id": "advanced", "label": "Multi-query + HyDE + rerank + MMR"},
-                {"id": "graphrag", "label": "GraphRAG · ricerca sul grafo"},
-                {"id": "agent_graphrag", "label": "Agent Graph · GraphRAG adattivo"},
-                {"id": "conversational", "label": "Conversazionale · rewrite + memoria"},
-                {"id": "complexity", "label": "Router facile / difficile · scelta modello"},
-                {"id": "loop", "label": "Loop agentico · lavoro e verifica"},
-            ],
+            "nodes": node_catalog(locale, include_control=scope == "strategy"),
+            "templates": template_catalog(locale),
         }
 
     @app.get("/api/graphs/template/{name}")
@@ -467,6 +475,77 @@ def create_app(
     @app.get("/api/graphs")
     def saved_graphs():
         return store.list_graphs()
+
+    @app.get("/api/node-library")
+    def saved_node_definitions(search: str = Query(default="", max_length=100)):
+        return store.list_node_definitions(search)
+
+    @app.post("/api/node-library")
+    def save_node_definition(body: NodeLibraryRequest):
+        try:
+            from raglab.graphs import node_parameter_model
+
+            parameter_model = node_parameter_model(body.node_type)
+            if parameter_model is None:
+                raise HTTPException(422, "Tipo di nodo non supportato")
+            source = store.load_node_definition(body.source_revision_id) if body.source_revision_id else None
+            if source and source["node_type"] != body.node_type:
+                raise HTTPException(422, "La revisione sorgente appartiene a un altro tipo di nodo")
+            if source and body.definition_id and source["definition_id"] != body.definition_id:
+                raise HTTPException(422, "La revisione sorgente non corrisponde alla definizione selezionata")
+            parameters = parameter_model.model_validate(body.parameters).model_dump(mode="json")
+            if body.node_type == "http":
+                from raglab.endpoint_tools import endpoint
+
+                endpoint_id = parameters.get("endpoint_id")
+                if not endpoint_id:
+                    raise HTTPException(422, "Seleziona un endpoint HTTP prima di salvarlo")
+                current = endpoint(store, endpoint_id)
+                if body.source_revision_id:
+                    if (
+                        source["node_type"] != "http"
+                        or source["parameters"].get("endpoint_id") != endpoint_id
+                        or not source["parameters"].get("endpoint_manifest")
+                    ):
+                        raise HTTPException(
+                            422,
+                            "La revisione sorgente non corrisponde all'endpoint selezionato",
+                        )
+                    manifest = source["parameters"]["endpoint_manifest"]
+                else:
+                    manifest = {
+                        "endpoint_id": endpoint_id,
+                        "name": current["name"],
+                        "url": current["url"],
+                        "input_schema": current["input_schema"],
+                        "timeout_seconds": current["timeout_seconds"],
+                    }
+                parameters["endpoint_manifest"] = manifest
+                parameters = parameter_model.model_validate(parameters).model_dump(mode="json")
+            return store.save_node_definition(
+                body.name,
+                body.node_type,
+                parameters,
+                definition_id=source["definition_id"] if source else body.definition_id,
+            )
+        except ValidationError as error:
+            raise HTTPException(422, error.errors()) from None
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.get("/api/node-library/{definition_id}")
+    def load_node_definition(definition_id: str):
+        try:
+            return store.load_node_definition(definition_id)
+        except ResourceNotFoundError as error:
+            raise HTTPException(404, str(error)) from None
+
+    @app.get("/api/node-library/{definition_id}/revisions")
+    def list_node_revisions(definition_id: str):
+        try:
+            return store.list_node_revisions(definition_id)
+        except ResourceNotFoundError as error:
+            raise HTTPException(404, str(error)) from None
 
     @app.get("/api/graphs/draft")
     def get_graph_draft():
@@ -537,11 +616,24 @@ def create_app(
             raise HTTPException(404, str(error)) from None
 
     @app.get("/api/runs/{run_id}/nodes/{node_id}")
-    def node_artifacts(run_id: RunId, node_id: str):
+    def node_artifacts(
+        run_id: RunId,
+        node_id: str,
+        scope: Annotated[list[str] | None, Query()] = None,
+    ):
         import json
 
         report = saved_run(run_id)
-        event = next((e for e in report.get("trace", []) if e["node_id"] == node_id), None)
+        expected_path = [*(scope or []), node_id]
+        event = next(
+            (
+                e
+                for e in report.get("trace", [])
+                if e["node_id"] == node_id
+                and e.get("node_path", [e["node_id"]]) == expected_path
+            ),
+            None,
+        )
         if not event:
             raise HTTPException(404, "Nodo non presente nella run")
         return {
@@ -550,7 +642,12 @@ def create_app(
             "output": json.loads(store.read_bytes(event["output_artifact"]))
             if event.get("output_artifact")
             else None,
-            "calls": [c for c in report.get("pipeline", {}).get("calls", []) if c["node_id"] == node_id],
+            "calls": [
+                c
+                for c in report.get("pipeline", {}).get("calls", [])
+                if c["node_id"] == node_id
+                and c.get("node_path", [c["node_id"]]) == expected_path
+            ],
         }
 
     @app.get("/api/indexes")
@@ -800,10 +897,38 @@ def create_app(
 
     @app.post("/api/query")
     def ask(body: QueryRequest):
-        if not body.question.strip():
-            raise HTTPException(422, "Inserisci una domanda")
-        index = current_index(body.index_id)
-        reference = next((q for q in benchmark(index) if q.id == body.benchmark_id), None)
+        preliminary = None
+        if body.graph is None:
+            if not body.question.strip():
+                raise HTTPException(422, "Inserisci una domanda")
+            index = current_index(body.index_id)
+        else:
+            from raglab.graph_studio import execution_plan
+
+            try:
+                preliminary = execution_plan(
+                    body.graph,
+                    None,
+                    store,
+                    embedder.config if embedder else resolve_embedding_config(store),
+                    generate=body.generate,
+                    max_api_calls=body.max_api_calls,
+                    conversation_id=body.conversation_id,
+                    task_generator=task_generator,
+                    generator=generator,
+                )
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+            if preliminary.get("requires_question", True) and not body.question.strip():
+                raise HTTPException(422, "Inserisci una domanda")
+            if body.index_id or preliminary.get("requires_index", True):
+                index = current_index(body.index_id)
+            else:
+                try:
+                    index = store.load_index(body.index_id)
+                except ValueError:
+                    index = None
+        reference = next((q for q in benchmark(index) if q.id == body.benchmark_id), None) if index else None
         if body.benchmark_id and (
             reference is None
             or reference.split != "dev"
@@ -813,7 +938,9 @@ def create_app(
         filters = {"name": body.document_name} if body.document_name else {}
         if body.mode == "hybrid" and body.candidate_k < body.top_k:
             raise HTTPException(422, "Il numero di candidati deve essere almeno top-k")
-        if body.document_name and body.document_name not in {d.name for d in index.documents}:
+        if body.document_name and (
+            index is None or body.document_name not in {d.name for d in index.documents}
+        ):
             raise HTTPException(422, "Documento non presente nell'indice")
         if locks.is_locked("experiment"):
             raise HTTPException(409, "Un esperimento è già in corso. Attendi il completamento.")
@@ -829,7 +956,12 @@ def create_app(
             from raglab.memory import validate_conversation
 
             try:
-                validate_conversation(store, body.conversation_id, index.id, body.conversation_revision)
+                validate_conversation(
+                    store,
+                    body.conversation_id,
+                    index.id if index is not None else None,
+                    body.conversation_revision,
+                )
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
             if body.rewrite is not None:
@@ -897,7 +1029,8 @@ def create_app(
                 conversation_id=body.conversation_id,
                 conversation_revision=body.conversation_revision,
             )
-            metrics = run_metrics(result, current_index(result["index_id"]), reference)
+            result_index = current_index(result["index_id"]) if result.get("index_id") else None
+            metrics = run_metrics(result, result_index, reference)
             store.save_web_metadata(
                 result["run_id"],
                 {

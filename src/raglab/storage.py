@@ -138,6 +138,10 @@ class Store:
                     id TEXT PRIMARY KEY, name TEXT NOT NULL,
                     artifact_hash TEXT NOT NULL, created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS node_definitions (
+                    id TEXT PRIMARY KEY, definition_id TEXT NOT NULL, name TEXT NOT NULL,
+                    node_type TEXT NOT NULL, artifact_hash TEXT NOT NULL, created_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS knowledge_graphs (
                     id TEXT PRIMARY KEY, index_id TEXT NOT NULL, artifact_hash TEXT NOT NULL,
                     created_at TEXT NOT NULL
@@ -170,6 +174,12 @@ class Store:
             columns = {row[1] for row in db.execute("PRAGMA table_info(runs)").fetchall()}
             if "boot_id" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN boot_id TEXT")
+            node_columns = {
+                row[1] for row in db.execute("PRAGMA table_info(node_definitions)").fetchall()
+            }
+            if "definition_id" not in node_columns:
+                db.execute("ALTER TABLE node_definitions ADD COLUMN definition_id TEXT")
+                db.execute("UPDATE node_definitions SET definition_id=id WHERE definition_id IS NULL")
 
     @contextmanager
     def connection(self):
@@ -645,6 +655,104 @@ class Store:
             if result.rowcount != 1:
                 raise ResourceNotFoundError("Versione del grafo non trovata")
 
+    def save_node_definition(
+        self, name: str, node_type: str, parameters: dict, *, definition_id: str | None = None
+    ) -> dict:
+        """Create a definition or append an immutable revision to an existing definition."""
+        clean_name = name.strip()
+        clean_type = node_type.strip()
+        if not clean_name or not clean_type or not isinstance(parameters, dict):
+            raise ValueError("Nome, tipo e parametri del nodo sono obbligatori")
+        existing_definition_id = definition_id
+        definition_id = definition_id or uuid4().hex
+        if existing_definition_id:
+            with self.connection() as db:
+                row = db.execute(
+                    "SELECT node_type FROM node_definitions WHERE definition_id=? LIMIT 1",
+                    (definition_id,),
+                ).fetchone()
+            if not row:
+                raise ResourceNotFoundError("Definizione nodo non trovata")
+            if row[0] != clean_type:
+                raise ValueError("Il tipo del nodo non può cambiare tra le revisioni")
+        definition = {"node_type": clean_type, "parameters": parameters}
+        created = datetime.now(UTC).isoformat()
+        identifier = digest(
+            {"definition_id": definition_id, "name": clean_name, **definition, "created_at": created}
+        )
+        artifact = self.put_json(definition)
+        with self.connection() as db:
+            db.execute(
+                "INSERT INTO node_definitions "
+                "(id,definition_id,name,node_type,artifact_hash,created_at) VALUES (?,?,?,?,?,?)",
+                (identifier, definition_id, clean_name, clean_type, artifact, created),
+            )
+        return {
+            "id": identifier,
+            "definition_id": definition_id,
+            "name": clean_name,
+            **definition,
+            "created_at": created,
+        }
+
+    def list_node_definitions(self, search: str = "") -> list[dict]:
+        """List saved definitions, optionally matching their name or node type."""
+        term = f"%{search.strip().casefold()}%"
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT d.id,d.definition_id,d.name,d.node_type,d.created_at FROM node_definitions d "
+                "WHERE (lower(d.name) LIKE ? OR lower(d.node_type) LIKE ?) AND d.id=("
+                "SELECT latest.id FROM node_definitions latest "
+                "WHERE latest.definition_id=d.definition_id "
+                "ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1) "
+                "ORDER BY d.created_at DESC,d.id DESC,d.name",
+                (term, term),
+            ).fetchall()
+        return [
+            {
+                "id": identifier,
+                "definition_id": definition_id,
+                "name": name,
+                "node_type": node_type,
+                "created_at": created,
+            }
+            for identifier, definition_id, name, node_type, created in rows
+        ]
+
+    def list_node_revisions(self, definition_id: str) -> list[dict]:
+        """List immutable revisions in one saved node definition lineage."""
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT id,definition_id,name,node_type,created_at FROM node_definitions "
+                "WHERE definition_id=? ORDER BY created_at DESC,id DESC",
+                (definition_id,),
+            ).fetchall()
+        if not rows:
+            raise ResourceNotFoundError("Definizione nodo non trovata")
+        return [
+            {
+                "id": identifier,
+                "definition_id": lineage,
+                "name": name,
+                "node_type": node_type,
+                "created_at": created,
+            }
+            for identifier, lineage, name, node_type, created in rows
+        ]
+
+    def load_node_definition(self, identifier: str) -> dict:
+        """Load one immutable node definition revision."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT definition_id,name,node_type,artifact_hash,created_at "
+                "FROM node_definitions WHERE id=?",
+                (identifier,),
+            ).fetchone()
+        if not row:
+            raise ResourceNotFoundError("Definizione nodo non trovata")
+        definition = self.get_json(row[3])
+        return {"id": identifier, "definition_id": row[0], "name": row[1], **definition, "created_at": row[4]}
+
     def finish_run(self, run_id: str, status: str, report: dict) -> dict:
         report = {**report, "run_id": run_id, "status": status}
         from raglab.progress import current
@@ -794,6 +902,32 @@ class Store:
                 if isinstance(report.get("generation_enabled"), bool)
                 else None
             )
+            node_revisions = [
+                {
+                    key: revision[key]
+                    for key in (
+                        "node_path",
+                        "node_id",
+                        "node_type",
+                        "definition_id",
+                        "revision_id",
+                        "name",
+                        "config_hash",
+                    )
+                    if key in revision
+                }
+                for revision in report.get("node_revisions", [])
+                if isinstance(revision, dict)
+            ]
+            workspace_dependencies = [
+                {
+                    key: dependency[key]
+                    for key in ("node_path", "kind", "resource_id", "name", "config_hash")
+                    if key in dependency
+                }
+                for dependency in report.get("workspace_dependencies", [])
+                if isinstance(dependency, dict)
+            ]
             result.append(
                 {
                     "id": run_id,
@@ -807,6 +941,9 @@ class Store:
                     "cost_source": cost_source,
                     "index_id": report.get("index_id"),
                     "graph_hash": report.get("graph_hash"),
+                    "effective_graph_hash": report.get("effective_graph_hash"),
+                    "node_revisions": node_revisions,
+                    "workspace_dependencies": workspace_dependencies,
                     "mode": mode,
                     "generation_enabled": generation_enabled,
                 }

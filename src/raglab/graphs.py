@@ -5,7 +5,16 @@ from typing import Any, Literal
 
 from pydantic import Field, ValidationError, model_validator
 
-from raglab.agent_models import AGENTS, NEW_PARAMETERS, NEW_PORTS, OPTIONAL_INPUTS, is_composable, output_node
+from raglab.agent_models import (
+    AGENTS,
+    CONTROL_RECEIVERS,
+    NEW_PARAMETERS,
+    NEW_PORTS,
+    OPTIONAL_INPUTS,
+    agent_output_ports,
+    is_composable,
+    output_node,
+)
 from raglab.knowledge.agent import GraphAgentConfig
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.models import ChunkConfig, Contract, RetrievalConfig, digest
@@ -29,10 +38,37 @@ def node_parameter_model(kind: str):
     return PARAMETERS.get(kind)
 
 
+def node_ports(node: Node, kind: str = "query", *, allow_control: bool = False):
+    """Resolve static and configuration-declared ports for one node instance."""
+    base = (INGESTION if kind == "ingestion" else QUERY).get(node.type)
+    if base is None:
+        return ({}, {})
+    inputs, outputs = base
+    if allow_control and kind == "query" and node.type in CONTROL_RECEIVERS:
+        inputs = {**inputs, "control": "Control"}
+    if node.type in AGENTS:
+        outputs = {**outputs, **agent_output_ports(node.parameters)}
+    return inputs, outputs
+
+
+def compatible_port_types(source_type: str, target_type: str) -> bool:
+    """A Data input accepts any JSON-compatible typed value; other ports are exact."""
+    return source_type == target_type or target_type == "Data" and source_type in {
+        "Boolean", "Integer", "Number", "String", "Object", "Array"
+    }
+
+
+def _msg(locale: str, it_text: str, en_text: str) -> str:
+    return it_text if locale == "it" else en_text
+
+
 class Node(Contract):
     id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
     type: str
     parameters: dict[str, Any] = Field(default_factory=dict)
+    library_definition_id: str | None = Field(default=None, min_length=1, max_length=64)
+    library_revision_id: str | None = Field(default=None, min_length=1, max_length=64)
+    library_source_revision_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class Edge(Contract):
@@ -105,36 +141,82 @@ class Graph(Contract):
         edges = tuple(e for e in self.edges if not (e.target in mmr and e.target_port == "query"))
         return self.model_copy(update={"edges": edges}) if edges != self.edges else self
 
-    def semantic_hash(self) -> str:
+    def semantic_hash(
+        self,
+        *,
+        external_inputs: dict[str, dict[str, str]] | None = None,
+        _allow_control: bool = False,
+    ) -> str:
         normalized = self.normalized()
         if normalized is not self:
-            return normalized.semantic_hash()
-        self.validate_graph()
+            return normalized.semantic_hash(
+                external_inputs=external_inputs, _allow_control=_allow_control
+            )
+        self.validate_graph(external_inputs=external_inputs, _allow_control=_allow_control)
         return digest(
             {
                 "schema_version": self.schema_version,
                 "kind": self.kind,
                 **({"result_node": self.result_node} if self.result_node else {}),
-                "nodes": [n.model_dump() for n in sorted(self.nodes, key=lambda n: n.id)],
+                "nodes": [
+                    n.model_dump(exclude={
+                        "library_definition_id",
+                        "library_revision_id",
+                        "library_source_revision_id",
+                    })
+                    for n in sorted(self.nodes, key=lambda n: n.id)
+                ],
                 "edges": sorted((e.model_dump() for e in self.edges), key=lambda e: tuple(e.values())),
             }
         )
 
-    def validate_graph(self) -> list[str]:
-        order, errors = self.validate_detailed()
+    def validate_graph(
+        self,
+        *,
+        locale: str = "en",
+        external_inputs: dict[str, dict[str, str]] | None = None,
+        _strategy_depth: int = 0,
+        _allow_control: bool = False,
+    ) -> list[str]:
+        order, errors = self.validate_detailed(
+            locale=locale,
+            external_inputs=external_inputs,
+            _strategy_depth=_strategy_depth,
+            _allow_control=_allow_control,
+        )
         if errors:
             raise ValueError(errors[0]["message"])
         return order
 
-    def validate_detailed(self) -> tuple[list[str], list[dict[str, str | None]]]:
+    def validate_detailed(
+        self,
+        *,
+        locale: str = "en",
+        external_inputs: dict[str, dict[str, str]] | None = None,
+        _strategy_depth: int = 0,
+        _allow_control: bool = False,
+    ) -> tuple[list[str], list[dict[str, Any]]]:
         normalized = self.normalized()
         if normalized is not self:
-            return normalized.validate_detailed()
+            return normalized.validate_detailed(
+                locale=locale,
+                external_inputs=external_inputs,
+                _strategy_depth=_strategy_depth,
+                _allow_control=_allow_control,
+            )
         allowed = INGESTION if self.kind == "ingestion" else QUERY
-        errors: list[dict[str, str | None]] = []
+        errors: list[dict[str, Any]] = []
 
-        def add_error(code: str, message: str, node_id: str | None = None) -> None:
-            errors.append({"code": code, "message": message, "node_id": node_id})
+        def add_error(
+            code: str,
+            message: str,
+            node_id: str | None = None,
+            node_path: list[str] | None = None,
+        ) -> None:
+            error = {"code": code, "message": message, "node_id": node_id}
+            if node_path:
+                error["node_path"] = node_path
+            errors.append(error)
 
         if not self.nodes:
             add_error("empty_graph", "Grafo vuoto o ID dei nodi duplicati/vuoti", None)
@@ -185,11 +267,314 @@ class Graph(Contract):
                     "unknown_node_type", f"Tipo di nodo sconosciuto per {self.kind}: {node.type}", node.id
                 )
             else:
+                if node.type == "condition" and not _allow_control:
+                    add_error(
+                        "condition_scope_only",
+                        "Condition nodes are only available inside strategy graphs",
+                        node.id,
+                    )
+                if node.type == "repeat" and not _allow_control:
+                    add_error(
+                        "repeat_scope_only",
+                        "Repeat nodes are only available inside strategy graphs",
+                        node.id,
+                    )
                 validate_node_params(node)
+
+        for node in self.nodes:
+            if node.type not in {"python", "http"}:
+                continue
+            config = node_parameter_model(node.type)
+            try:
+                configured = config.model_validate(node.parameters)
+            except ValidationError:
+                continue
+            if node.type == "http" and not configured.endpoint_id:
+                add_error("missing_endpoint", f"{node.id}: seleziona un endpoint HTTP", node.id)
+            connected = {e.target_port for e in self.edges if e.target == node.id}
+            connected.update((external_inputs or {}).get(node.id, {}))
+            for name, binding in configured.bindings.items():
+                if binding.port not in connected:
+                    add_error(
+                        "missing_python_binding",
+                        f"{node.id}: binding '{name}' requires connected input {binding.port}",
+                        node.id,
+                    )
+
+        for node in self.nodes:
+            if node.type not in AGENTS or not (node.parameters or {}).get("strategy_graph"):
+                continue
+            try:
+                config = node_parameter_model(node.type).model_validate(node.parameters)
+                strategy = Graph.model_validate(config.strategy_graph)
+            except (ValidationError, ValueError) as error:
+                add_error("invalid_strategy", f"{node.id}: strategia non valida ({error})", node.id)
+                continue
+            if _strategy_depth >= 3:
+                add_error(
+                    "strategy_depth_limit",
+                    f"{node.id}: profondità massima delle strategie annidate raggiunta",
+                    node.id,
+                )
+                continue
+            outer_inputs, outer_outputs = node_ports(node, self.kind, allow_control=_allow_control)
+            inner_nodes = {item.id: item for item in strategy.nodes}
+            inner_external: dict[str, dict[str, str]] = {}
+            for outer_port, endpoint in config.strategy_inputs.items():
+                if outer_port not in outer_inputs:
+                    add_error(
+                        "unknown_strategy_input",
+                        f"{node.id}: input esterno sconosciuto {outer_port}",
+                        node.id,
+                    )
+                    continue
+                target = inner_nodes.get(endpoint.node_id)
+                if target is None:
+                    add_error(
+                        "missing_strategy_input_node",
+                        f"{node.id}: manca {endpoint.node_id}.{endpoint.port}",
+                        node.id,
+                    )
+                    continue
+                target_type = node_ports(target, strategy.kind, allow_control=True)[0].get(endpoint.port)
+                if target_type is None:
+                    add_error(
+                        "unknown_strategy_input",
+                        f"{node.id}: input interno sconosciuto {endpoint.node_id}.{endpoint.port}",
+                        node.id,
+                    )
+                    continue
+                target_bindings = inner_external.setdefault(endpoint.node_id, {})
+                if endpoint.port in target_bindings:
+                    add_error(
+                        "duplicate_strategy_input",
+                        f"{node.id}: più ingressi esterni puntano a {endpoint.node_id}.{endpoint.port}",
+                        node.id,
+                    )
+                    continue
+                target_bindings[endpoint.port] = outer_inputs[outer_port]
+                if not compatible_port_types(outer_inputs[outer_port], target_type):
+                    add_error(
+                        "incompatible_strategy_input",
+                        f"{node.id}: {outer_port} ({outer_inputs[outer_port]}) non è compatibile "
+                        f"con {endpoint.node_id}.{endpoint.port} ({target_type})",
+                        node.id,
+                    )
+            for outer_port, endpoint in config.strategy_outputs.items():
+                if outer_port not in outer_outputs:
+                    add_error(
+                        "unknown_strategy_output",
+                        f"{node.id}: uscita esterna sconosciuta {outer_port}",
+                        node.id,
+                    )
+                    continue
+                source = inner_nodes.get(endpoint.node_id)
+                source_type = (
+                    node_ports(source, strategy.kind, allow_control=True)[1].get(endpoint.port)
+                    if source
+                    else None
+                )
+                if source_type is None:
+                    add_error(
+                        "unknown_strategy_output",
+                        f"{node.id}: uscita interna sconosciuta {endpoint.node_id}.{endpoint.port}",
+                        node.id,
+                    )
+                elif not compatible_port_types(source_type, outer_outputs[outer_port]):
+                    add_error(
+                        "incompatible_strategy_output",
+                        f"{node.id}: {endpoint.node_id}.{endpoint.port} ({source_type}) non è "
+                        f"compatibile con {outer_port} ({outer_outputs[outer_port]})",
+                        node.id,
+                    )
+            answer_binding = config.strategy_outputs.get("answer")
+            if answer_binding and strategy.result_node != answer_binding.node_id:
+                add_error(
+                    "invalid_strategy_result",
+                    f"{node.id}: l'uscita answer deve provenire dal nodo risultato interno",
+                    node.id,
+                )
+            _, inner_errors = strategy.validate_detailed(
+                locale=locale,
+                external_inputs=inner_external,
+                _strategy_depth=_strategy_depth + 1,
+                _allow_control=True,
+            )
+            for inner_error in inner_errors:
+                leaf = inner_error.get("node_id")
+                inner_path = inner_error.get("node_path") or ([leaf] if leaf else [])
+                add_error(
+                    f"strategy_{inner_error['code']}",
+                    f"{node.id}/{inner_error['message']}",
+                    leaf or node.id,
+                    [node.id, *inner_path],
+                )
+
+        for node in self.nodes:
+            if node.type != "repeat" or not (node.parameters or {}).get("body_graph"):
+                continue
+            try:
+                config = node_parameter_model("repeat").model_validate(node.parameters)
+                body = Graph.model_validate(config.body_graph)
+            except (ValidationError, ValueError) as error:
+                add_error("invalid_repeat", f"{node.id}: body graph is invalid ({error})", node.id)
+                continue
+            if _strategy_depth >= 3:
+                add_error(
+                    "strategy_depth_limit",
+                    f"{node.id}: maximum nested strategy depth reached",
+                    node.id,
+                )
+                continue
+            outer_inputs, outer_outputs = node_ports(node, self.kind, allow_control=_allow_control)
+            body_nodes = {item.id: item for item in body.nodes}
+            inner_external: dict[str, dict[str, str]] = {}
+
+            def input_endpoint(
+                label: str,
+                endpoint,
+                port_type: str,
+                body_nodes=body_nodes,
+                body_kind=body.kind,
+                repeat_node=node,
+                inner_external=inner_external,
+            ) -> None:
+                target = body_nodes.get(endpoint.node_id)
+                accepted = node_ports(target, body_kind, allow_control=True)[0] if target else {}
+                target_type = accepted.get(endpoint.port)
+                if target_type is None:
+                    add_error(
+                        "invalid_repeat_input",
+                        f"{repeat_node.id}: unknown body input {endpoint.node_id}.{endpoint.port}",
+                        repeat_node.id,
+                    )
+                    return
+                target_bindings = inner_external.setdefault(endpoint.node_id, {})
+                if endpoint.port in target_bindings:
+                    add_error(
+                        "duplicate_repeat_input",
+                        f"{repeat_node.id}: multiple inputs target {endpoint.node_id}.{endpoint.port}",
+                        repeat_node.id,
+                    )
+                    return
+                target_bindings[endpoint.port] = port_type
+                if not compatible_port_types(port_type, target_type):
+                    add_error(
+                        "incompatible_repeat_input",
+                        f"{repeat_node.id}: {label} ({port_type}) is incompatible with "
+                        f"{endpoint.node_id}.{endpoint.port} ({target_type})",
+                        repeat_node.id,
+                    )
+
+            for outer_port, endpoint in config.inputs.items():
+                source_type = outer_inputs.get(outer_port)
+                if source_type is None:
+                    add_error("unknown_repeat_input", f"{node.id}: unknown input {outer_port}", node.id)
+                    continue
+                input_endpoint(outer_port, endpoint, source_type)
+            input_endpoint("state", config.state_input, "Data")
+
+            for outer_port, endpoint in config.outputs.items():
+                target_type = outer_outputs.get(outer_port)
+                source = body_nodes.get(endpoint.node_id)
+                source_type = (
+                    node_ports(source, body.kind, allow_control=True)[1].get(endpoint.port)
+                    if source
+                    else None
+                )
+                if target_type is None or source_type is None:
+                    add_error(
+                        "unknown_repeat_output",
+                        f"{node.id}: unknown output {endpoint.node_id}.{endpoint.port} -> {outer_port}",
+                        node.id,
+                    )
+                elif not compatible_port_types(source_type, target_type):
+                    add_error(
+                        "incompatible_repeat_output",
+                        f"{node.id}: {endpoint.node_id}.{endpoint.port} ({source_type}) is incompatible "
+                        f"with {outer_port} ({target_type})",
+                        node.id,
+                    )
+            state_node = body_nodes.get(config.state_output.node_id)
+            state_type = (
+                node_ports(state_node, body.kind, allow_control=True)[1].get(config.state_output.port)
+                if state_node
+                else None
+            )
+            if state_type is None or not compatible_port_types(state_type, "Data"):
+                add_error("invalid_repeat_state", f"{node.id}: state_output must be JSON-compatible", node.id)
+            continue_node = body_nodes.get(config.continue_output.node_id)
+            continue_type = (
+                node_ports(continue_node, body.kind, allow_control=True)[1].get(config.continue_output.port)
+                if continue_node
+                else None
+            )
+            if continue_type != "Boolean":
+                add_error("invalid_repeat_condition", f"{node.id}: continue_output must be Boolean", node.id)
+            _, body_errors = body.validate_detailed(
+                locale=locale,
+                external_inputs=inner_external,
+                _strategy_depth=_strategy_depth + 1,
+                _allow_control=True,
+            )
+            for body_error in body_errors:
+                leaf = body_error.get("node_id")
+                child_path = body_error.get("node_path") or ([leaf] if leaf else [])
+                add_error(
+                    f"repeat_{body_error['code']}",
+                    f"{node.id}/{body_error['message']}",
+                    leaf or node.id,
+                    [node.id, *child_path],
+                )
+
+        if _strategy_depth == 0:
+            def embedded_node_count(graph: Graph, depth: int = 0) -> int:
+                if depth > 3:
+                    return 257
+                count = len(graph.nodes)
+                for item in graph.nodes:
+                    raw = (item.parameters or {}).get("strategy_graph") or (
+                        item.parameters or {}
+                    ).get("body_graph")
+                    if raw:
+                        try:
+                            count += embedded_node_count(Graph.model_validate(raw), depth + 1)
+                        except ValidationError:
+                            continue
+                return count
+
+            if embedded_node_count(self) > 256:
+                add_error("strategy_node_limit", "Nested strategies may contain at most 256 nodes per run")
+
+        for node_id, ports in (external_inputs or {}).items():
+            node = by_id.get(node_id)
+            if node is None:
+                add_error(
+                    "missing_strategy_input_node",
+                    f"External input references missing node {node_id}",
+                    node_id,
+                )
+                continue
+            accepted = node_ports(node, self.kind, allow_control=_allow_control)[0]
+            for port, source_type in ports.items():
+                if port not in accepted:
+                    add_error("unknown_strategy_input", f"Unknown external input {node_id}.{port}", node_id)
+                elif not compatible_port_types(source_type, accepted[port]):
+                    add_error(
+                        "incompatible_strategy_input",
+                        f"Incompatible external input type {source_type} for {node_id}.{port} "
+                        f"({accepted[port]})",
+                        node_id,
+                    )
 
         incoming: dict[str, list[str]] = {n.id: [] for n in self.nodes if n.id}
         outgoing: dict[str, list[str]] = {n.id: [] for n in self.nodes if n.id}
         occupied: set[tuple[str, str]] = set()
+        occupied.update(
+            (node_id, port)
+            for node_id, ports in (external_inputs or {}).items()
+            for port in ports
+        )
         for edge in self.edges:
             if edge.source not in by_id or edge.target not in by_id:
                 existing = (
@@ -201,8 +586,8 @@ class Graph(Contract):
             target_node = by_id[edge.target]
             if source_node.type not in allowed or target_node.type not in allowed:
                 continue
-            source_ports = allowed[source_node.type][1]
-            target_ports = allowed[target_node.type][0]
+            source_ports = node_ports(source_node, self.kind, allow_control=_allow_control)[1]
+            target_ports = node_ports(target_node, self.kind, allow_control=_allow_control)[0]
             if edge.source_port not in source_ports or edge.target_port not in target_ports:
                 offending = edge.source if edge.source_port not in source_ports else edge.target
                 add_error(
@@ -214,7 +599,7 @@ class Graph(Contract):
                     offending,
                 )
                 continue
-            if source_ports[edge.source_port] != target_ports[edge.target_port]:
+            if not compatible_port_types(source_ports[edge.source_port], target_ports[edge.target_port]):
                 add_error(
                     "incompatible_port_type",
                     f"Porte di tipo incompatibile: {edge.source}.{edge.source_port} "
@@ -292,8 +677,33 @@ class Graph(Contract):
             if node.type not in allowed:
                 continue
             if node.type.endswith("_merge") and not incoming.get(node.id):
-                add_error("missing_input", f"Collega almeno un ingresso al nodo {node.id}", node.id)
-            for port in allowed[node.type][0]:
+                add_error(
+                    "missing_input",
+                    _msg(
+                        locale,
+                        f"Collega almeno un ingresso al nodo {node.id}",
+                        f"Connect at least one input to node {node.id}",
+                    ),
+                    node.id,
+                )
+            if node.type == "generate":
+                has_data_input = any(
+                    (node.id, p) in occupied for p in ("query", "context", "evidence", "previous", "data")
+                )
+                has_prompt = bool(str((node.parameters or {}).get("prompt") or "").strip())
+                if not has_data_input and not has_prompt:
+                    add_error(
+                        "missing_input",
+                        _msg(
+                            locale,
+                            f"Collega almeno un ingresso (domanda, contesto, evidenze o risposta precedente) "
+                            f"oppure configura un prompt per {node.id}",
+                            f"Connect at least one input (query, context, evidence, or previous answer) "
+                            f"or configure a prompt for {node.id}",
+                        ),
+                        node.id,
+                    )
+            for port in node_ports(node, self.kind)[0]:
                 if port not in OPTIONAL_INPUTS.get(node.type, set()) and (node.id, port) not in occupied:
                     add_error("missing_input", f"Input obbligatorio non collegato: {node.id}.{port}", node.id)
 
@@ -561,7 +971,17 @@ QUERY = {
     "mmr": ({"evidence": "Evidence[]"}, {"evidence": "Evidence[]"}),
     "rerank": ({"query": "Query", "evidence": "Evidence[]"}, {"evidence": "Evidence[]"}),
     "context": ({"evidence": "Evidence[]"}, {"context": "Context"}),
-    "generate": ({"query": "Query", "context": "Context", "model": "ModelRef"}, {"answer": "Answer"}),
+    "generate": (
+        {
+            "query": "Query",
+            "context": "Context",
+            "evidence": "Evidence[]",
+            "previous": "Answer",
+            "model": "ModelRef",
+            "data": "Data",
+        },
+        {"answer": "Answer"},
+    ),
 }
 QUERY.update(NEW_PORTS)
 

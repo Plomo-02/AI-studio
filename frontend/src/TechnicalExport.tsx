@@ -42,6 +42,7 @@ export function TechnicalExport({
   disabled,
   openSignal,
   hideTrigger = false,
+  includeLastRunDefault = false,
 }: {
   graph: Graph;
   indexId?: string | null;
@@ -54,12 +55,13 @@ export function TechnicalExport({
   disabled: boolean;
   openSignal?: number;
   hideTrigger?: boolean;
+  includeLastRunDefault?: boolean;
 }) {
   const { locale, tr } = useUIPreferences();
   const [value, setValue] = useState<{ markdown: string; filename: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [includeLastRun, setIncludeLastRun] = useState(false);
+  const [includeLastRun, setIncludeLastRun] = useState(includeLastRunDefault);
   const [copied, setCopied] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const copyTimer = useRef<number | null>(null);

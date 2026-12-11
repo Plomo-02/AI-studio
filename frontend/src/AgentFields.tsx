@@ -8,6 +8,7 @@ import { MemoryFields } from './MemoryFields';
 import { ProviderOverrideField } from './ProviderOverrideField';
 import { SearchablePicker, type PickerItem } from './SearchablePicker';
 import { StringListInput } from './StringListInput';
+import { useUIPreferences } from './uiPreferences';
 import {
   computeEffectiveAgentTools,
   normalizeInlineMcpConnections,
@@ -84,6 +85,7 @@ export function AgentFields({
   onRefreshCatalogs?: () => void;
   onRegistryChange?: () => void;
 }) {
+  const { tr } = useUIPreferences();
   const [modalKind, setModalKind] = useState<InlineResourceKind | null>(null);
   const [inspectedMcpTools, setInspectedMcpTools] = useState<Record<string, DiscoveredMcpTool[]>>({});
   const [inspectingId, setInspectingId] = useState<string | null>(null);
@@ -355,6 +357,54 @@ export function AgentFields({
           onChange={e => onChange('prompt', e.target.value)}
         />
       </label>
+
+      <fieldset className="agent-choices">
+        <legend>{tr('Campi strutturati in uscita', 'Structured output fields')}</legend>
+        <small>{tr('L’agente produce anche questi valori tipizzati. Collega l’uscita Data per passarli insieme a un altro nodo.', 'The agent also returns these typed values. Connect the Data output to pass them together to another node.')}</small>
+        {((value.output_fields ?? []) as Array<{ name: string; type: string }>).map((field, index, fields) => (
+          <div className="agent-output-field" key={`${index}:${field.name}`}>
+            <label>
+              {tr('Nome campo', 'Field name')}
+              <input aria-label={tr(`Nome campo ${index + 1}`, `Field name ${index + 1}`)} disabled={disabled} value={field.name} maxLength={48} onChange={event => {
+                const next = [...fields]; next[index] = { ...field, name: event.target.value }; onChange('output_fields', next);
+              }}/>
+            </label>
+            <label>
+              {tr('Tipo campo', 'Field type')}
+              <select aria-label={tr(`Tipo campo ${index + 1}`, `Field type ${index + 1}`)} disabled={disabled} value={field.type} onChange={event => {
+                const next = [...fields]; next[index] = { ...field, type: event.target.value }; onChange('output_fields', next);
+              }}>
+                {['Boolean', 'Integer', 'Number', 'String', 'Object', 'Array'].map(type => <option key={type}>{type}</option>)}
+              </select>
+            </label>
+            <button type="button" className="secondary-button" disabled={disabled} aria-label={tr(`Rimuovi campo ${index + 1}`, `Remove field ${index + 1}`)} onClick={() => onChange('output_fields', fields.filter((_, current) => current !== index))}><Trash2 size={14}/></button>
+          </div>
+        ))}
+        <button type="button" className="secondary-button" disabled={disabled || ((value.output_fields ?? []) as unknown[]).length >= 16} onClick={() => {
+          const fields = (value.output_fields ?? []) as Array<{ name: string; type: string }>;
+          let name = `field_${fields.length + 1}`; let suffix = fields.length + 1;
+          while (fields.some(field => field.name === name)) name = `field_${++suffix}`;
+          onChange('output_fields', [...fields, { name, type: 'String' }]);
+        }}><Plus size={14}/>{tr('Aggiungi campo', 'Add field')}</button>
+      </fieldset>
+
+      {['self_rag', 'reflection_agent'].includes(kind) && (
+        <label>
+          {tr('Prompt di critica / verifica', 'Critique / verification prompt')}
+          <textarea
+            aria-label={tr('Prompt di critica dell’agente', 'Agent critique prompt')}
+            rows={4}
+            maxLength={12000}
+            disabled={disabled}
+            placeholder={tr(
+              'Opzionale: personalizza come questo agente valuta la bozza e decide se cercare altre fonti.',
+              'Optional: customize how this agent critiques drafts and decides whether to retrieve again.',
+            )}
+            value={String(value.critique_prompt ?? '')}
+            onChange={e => onChange('critique_prompt', e.target.value)}
+          />
+        </label>
+      )}
 
       <ProviderOverrideField
         providerId={value.provider_id as string | null | undefined}

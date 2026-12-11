@@ -4,6 +4,7 @@ import {
   arranged,
   duplicateNode,
   graphSignature,
+  incompatibleRevisionEdges,
   insertOptional,
   isGraphDirty,
   normalizeGraph,
@@ -416,5 +417,35 @@ describe('GraphFlow pure projection helpers', () => {
     expect(projected[2].className).toBe('flow-edge-excluded');
     expect(projected[2].style?.opacity).toBe(0.28);
     expect(projected[2].ariaLabel).toContain('Fuori percorso');
+  });
+
+  it('checks incident revision links even when another graph edge is invalid', () => {
+    const graph: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'answer',
+      layout: {},
+      nodes: [
+        { id: 'agent', type: 'agent', parameters: { output_fields: [{ name: 'result', type: 'String' }] } },
+        node('answer', 'generate'),
+        node('unrelated', 'query'),
+      ],
+      edges: [
+        edge('agent', 'result', 'answer', 'data'),
+        edge('unrelated', 'missing-output', 'answer', 'missing-input'),
+      ],
+    };
+    const agentDefinition = { ...def('agent'), outputs: { answer: 'Answer' } };
+    const definitions = [agentDefinition, { ...def('generate'), inputs: { data: 'Data' } }, def('query')];
+    const issues = incompatibleRevisionEdges(
+      graph,
+      'agent',
+      agentDefinition,
+      { output_fields: [{ name: 'result', type: 'Query' }] },
+      definitions,
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0].message).toContain('agent.result → answer.data');
+    expect(issues[0].message).toContain('Query → Data');
   });
 });

@@ -1,5 +1,6 @@
 """Runtime DAG per più ricerche, versioni di indice e nodi agente."""
 
+import json
 import time
 
 import numpy as np
@@ -15,9 +16,10 @@ from raglab.agent_models import (
 )
 from raglab.agent_tools import connection
 from raglab.embeddings import read_vectors
-from raglab.endpoint_tools import endpoint
+from raglab.endpoint_tools import call_endpoint, endpoint, same_endpoint_origin
 from raglab.engine import execute_graph
 from raglab.generation import ConfigurationError, GenerationError, OpenRouterGenerator
+from raglab.graphs import Graph, node_ports
 from raglab.models import Answer, IndexSnapshot, RetrievalConfig, digest
 from raglab.pipeline import (
     Ledger,
@@ -38,7 +40,12 @@ from raglab.pipeline_models import (
     split_provider_override,
 )
 from raglab.progress import ExecutionCancelledError
-from raglab.python_tools import get_python_tool
+from raglab.python_tools import (
+    PythonToolDefinition,
+    execute_python_tool_with_meta,
+    get_python_tool,
+    validate_graph_python_result,
+)
 from raglab.skills_store import get_skill
 
 
@@ -122,9 +129,13 @@ def execution_plan(
     llm_injected: bool | None = None,
     check_credentials: bool = False,
     allow_invalid=False,
+    locale: str = "en",
+    external_input_types: dict[str, dict[str, str]] | None = None,
+    strategy_scope: bool = False,
 ):
     from pydantic import ValidationError
 
+    from raglab.graphs import Graph, node_ports
     from raglab.knowledge.agent import GraphAgentConfig, capabilities
     from raglab.knowledge.models import GraphRetrievalConfig
     from raglab.knowledge.retrieval import knowledge_requirements, validate_knowledge_query
@@ -132,7 +143,11 @@ def execution_plan(
     from raglab.pipeline_models import MultiQueryConfig
 
     graph = graph.normalized()
-    order, struct_errors = graph.validate_detailed()
+    order, struct_errors = graph.validate_detailed(
+        locale=locale,
+        external_inputs=external_input_types,
+        _allow_control=strategy_scope,
+    )
     errors: list[dict[str, str | None]] = list(struct_errors)
     if graph.kind != "query":
         errors.append(
@@ -148,6 +163,12 @@ def execution_plan(
     error_nodes = {err["node_id"] for err in struct_errors if err.get("node_id")}
     by_id = {n.id: n for n in graph.nodes if n.id}
     order_set = set(order)
+    requires_index = any(
+        n.id in order_set
+        and n.type in {"index_ref", "retrieve", "graph_retrieve", "self_rag", "graph_agent", "mmr", "context"}
+        for n in graph.nodes
+    )
+    requires_question = any(n.id in order_set and n.type == "query" for n in graph.nodes)
     check_nodes = [
         n
         for n in graph.nodes
@@ -188,7 +209,7 @@ def execution_plan(
     index_ids = {k: v.id for k, v in references.items() if v is not None}
     needs_dense = False
     requires_embedder = False
-    if base is None:
+    if base is None and requires_index:
         warnings.append(
             "Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline."
         )
@@ -222,6 +243,29 @@ def execution_plan(
     for node in check_nodes:
         if node.id in error_nodes:
             continue
+        if node.library_definition_id or node.library_revision_id:
+            try:
+                if not node.library_definition_id or not node.library_revision_id:
+                    raise ValueError("Metadati della revisione libreria incompleti")
+                saved_revision = store.load_node_definition(node.library_revision_id)
+                saved_parameters = saved_revision.get("parameters", {})
+                effective_parameters = node.parameters
+                if node.type in {"python", "http"}:
+                    saved_parameters = {
+                        key: value for key, value in saved_parameters.items() if key != "bindings"
+                    }
+                    effective_parameters = {
+                        key: value for key, value in effective_parameters.items() if key != "bindings"
+                    }
+                if (
+                    saved_revision["definition_id"] != node.library_definition_id
+                    or saved_revision["node_type"] != node.type
+                    or saved_parameters != effective_parameters
+                ):
+                    raise ValueError("La revisione libreria non corrisponde alla configurazione del nodo")
+            except ValueError as error:
+                ready = False
+                warnings.append(f"{node.id}: {error}")
         node_provider_id = (node.parameters or {}).get("provider_id")
         if isinstance(node_provider_id, str) and node_provider_id:
             from raglab.providers import get_provider
@@ -257,6 +301,36 @@ def execution_plan(
                 except ValueError as error:
                     ready = False
                     warnings.append(f"{node.id}: {error}")
+        if node.type == "http":
+            calls += 1
+            try:
+                tool = endpoint(store, node.parameters.get("endpoint_id"))
+                configured = NEW_PARAMETERS["http"].model_validate(node.parameters)
+                schema = (
+                    configured.endpoint_manifest.input_schema
+                    if configured.endpoint_manifest and node.library_revision_id
+                    else tool["input_schema"]
+                )
+                if (
+                    configured.endpoint_manifest
+                    and node.library_revision_id
+                    and not same_endpoint_origin(tool["url"], configured.endpoint_manifest.url)
+                ):
+                    raise ValueError(
+                        "Origine endpoint cambiata dalla revisione; aggiorna la revisione prima di "
+                        "inviare la credenziale"
+                    )
+                properties = schema.get("properties", {})
+                missing = set(schema.get("required", ())) - configured.bindings.keys()
+                unknown = set(configured.bindings) - properties.keys()
+                if missing or (unknown and schema.get("additionalProperties") is False):
+                    raise ValueError(
+                        "Binding argomenti non compatibili con endpoint: "
+                        + ", ".join(sorted(missing | unknown))
+                    )
+            except ValueError as error:
+                ready = False
+                warnings.append(f"{node.id}: {error}")
         if node.type == "graph_agent":
             targets = [
                 by_id[e.target]
@@ -273,6 +347,9 @@ def execution_plan(
                 )
         if node.type in AGENTS:
             config = NEW_PARAMETERS[node.type].model_validate(node.parameters)
+            if config.strategy_graph is not None:
+                # The nested plan below accounts for its real nodes and shared run budget.
+                continue
             iterations = getattr(config, "max_iterations", 1)
             calls += iterations * (
                 config.max_steps * (2 if node.type in {"self_rag", "reflection_agent"} else 1)
@@ -578,6 +655,137 @@ def execution_plan(
                     warnings.append(f"{node.id}: {error}")
     from raglab.graphs import validate_provider_capabilities
 
+    nested_plans = []
+    for node in check_nodes:
+        if node.type == "repeat":
+            config = NEW_PARAMETERS["repeat"].model_validate(node.parameters)
+            body = Graph.model_validate(config.body_graph)
+            repeat_types = node_ports(node, graph.kind)[0]
+            body_external: dict[str, dict[str, str]] = {}
+            for outer_port, binding in config.inputs.items():
+                if outer_port in repeat_types:
+                    body_external.setdefault(binding.node_id, {})[binding.port] = repeat_types[outer_port]
+            body_external.setdefault(config.state_input.node_id, {})[config.state_input.port] = "Data"
+            nested_plan = execution_plan(
+                body,
+                input_index(graph, node, references, base),
+                store,
+                embedding_config,
+                generate=generate,
+                max_api_calls=max_api_calls,
+                conversation_id=conversation_id,
+                task_generator=task_generator,
+                generator=generator,
+                llm_injected=llm_injected,
+                check_credentials=check_credentials,
+                allow_invalid=allow_invalid,
+                locale=locale,
+                external_input_types=body_external,
+                strategy_scope=True,
+            )
+            nested_plans.append((node, nested_plan))
+            index_ids.update(
+                {
+                    f"{node.id}/{identifier}": index_id
+                    for identifier, index_id in nested_plan.get("index_refs", {}).items()
+                }
+            )
+            knowledge_graphs.update(
+                {
+                    f"{node.id}/{identifier}": identifier_value
+                    for identifier, identifier_value in nested_plan.get("knowledge_graphs", {}).items()
+                }
+            )
+            graph_ready &= nested_plan.get("knowledge_ready", True)
+            calls += config.max_iterations * nested_plan.get("max_api_calls_estimate", 0)
+            searches += config.max_iterations * nested_plan.get("max_search_queries", 0)
+            requires_index |= nested_plan.get("requires_index", False)
+            requires_question |= nested_plan.get("requires_question", False)
+            needs_dense |= nested_plan.get("requires_dense_index", False)
+            requires_embedder |= nested_plan.get("requires_embedder", False)
+            dense_ready &= nested_plan.get("dense_ready", True)
+            ready &= nested_plan.get("can_run", False)
+            for warning in nested_plan.get("warnings", []):
+                warnings.append(f"{node.id}/{warning}")
+            for error in nested_plan.get("errors", []):
+                leaf = error.get("node_id")
+                child_path = error.get("node_path") or ([leaf] if leaf else [])
+                errors.append(
+                    {
+                        **error,
+                        "message": f"{node.id}/{error['message']}",
+                        "node_path": [node.id, *child_path],
+                    }
+                )
+            continue
+        if node.type not in AGENTS:
+            continue
+        config = NEW_PARAMETERS[node.type].model_validate(node.parameters)
+        if config.strategy_graph is None:
+            continue
+        strategy = Graph.model_validate(config.strategy_graph)
+        strategy_index = input_index(graph, node, references, base)
+        strategy_external: dict[str, dict[str, str]] = {}
+        available_outer_ports = node_ports(node, graph.kind)[0]
+        for outer_port, binding in config.strategy_inputs.items():
+            if outer_port in available_outer_ports:
+                strategy_external.setdefault(binding.node_id, {})[binding.port] = (
+                    available_outer_ports[outer_port]
+                )
+        nested_plan = execution_plan(
+            strategy,
+            strategy_index,
+            store,
+            embedding_config,
+            generate=generate,
+            max_api_calls=max_api_calls,
+            conversation_id=conversation_id,
+            task_generator=task_generator,
+            generator=generator,
+            llm_injected=llm_injected,
+            check_credentials=check_credentials,
+            allow_invalid=allow_invalid,
+            locale=locale,
+            external_input_types=strategy_external,
+            strategy_scope=True,
+        )
+        nested_plans.append((node, nested_plan))
+        index_ids.update(
+            {
+                f"{node.id}/{identifier}": index_id
+                for identifier, index_id in nested_plan.get("index_refs", {}).items()
+            }
+        )
+        knowledge_graphs.update(
+            {
+                f"{node.id}/{identifier}": identifier_value
+                for identifier, identifier_value in nested_plan.get("knowledge_graphs", {}).items()
+            }
+        )
+        graph_ready &= nested_plan.get("knowledge_ready", True)
+        calls += nested_plan.get("max_api_calls_estimate", 0)
+        searches += nested_plan.get("max_search_queries", 0)
+        requires_index |= nested_plan.get("requires_index", False)
+        requires_question |= nested_plan.get("requires_question", False)
+        requires_index |= "index" in config.strategy_inputs
+        requires_question |= "query" in config.strategy_inputs
+        needs_dense |= nested_plan.get("requires_dense_index", False)
+        requires_embedder |= nested_plan.get("requires_embedder", False)
+        dense_ready &= nested_plan.get("dense_ready", True)
+        ready &= nested_plan.get("can_run", False)
+        for warning in nested_plan.get("warnings", []):
+            warnings.append(f"{node.id}/{warning}")
+        for error in nested_plan.get("errors", []):
+            leaf = error.get("node_id")
+            child_path = error.get("node_path") or ([leaf] if leaf else [])
+            errors.append(
+                {
+                    **error,
+                    "message": f"{node.id}/{error['message']}",
+                    "node_path": [node.id, *child_path],
+                }
+            )
+
     effective_llm_injected = (
         bool(task_generator is not None or generator is not None)
         if llm_injected is None
@@ -609,10 +817,19 @@ def execution_plan(
         "valid": valid,
         "errors": errors,
         "draft": base is None,
-        "graph_hash": graph.semantic_hash() if not struct_errors else None,
+        "graph_hash": (
+            graph.semantic_hash(
+                external_inputs=external_input_types,
+                _allow_control=strategy_scope,
+            )
+            if not struct_errors
+            else None
+        ),
         "order": order,
         "index_id": base.id if base is not None else None,
         "index_refs": index_ids,
+        "requires_index": requires_index,
+        "requires_question": requires_question,
         "requires_dense_index": needs_dense,
         "requires_embedder": requires_embedder or needs_dense,
         "dense_ready": dense_ready,
@@ -628,7 +845,7 @@ def execution_plan(
             for n in graph.nodes
         ),
         "can_run": valid
-        and base is not None
+        and (base is not None or not requires_index)
         and ready
         and dense_ready
         and graph_ready
@@ -677,7 +894,9 @@ def query(
     from raglab.retrieval import retrieve
     from raglab.service import build_context
 
-    session = validate_conversation(store, conversation_id, base.id, conversation_revision)
+    session = validate_conversation(
+        store, conversation_id, base.id if base is not None else None, conversation_revision
+    )
     references = selected_indexes(graph, base, store)
     snapshot = combined_index(references, base, store)
     run_id, trace, retrieved, context, retrieval = store.start_run(), [], [], {}, {"nodes": {}}
@@ -695,14 +914,39 @@ def query(
         task_generator=task_generator,
         generator=generator,
     )
+    from raglab.graph_revisions import (
+        graph_dependency_snapshot,
+        node_revision_snapshot,
+        resolve_http_tools,
+        safe_graph_snapshot,
+    )
+
+    node_revisions = node_revision_snapshot(graph, store)
+    resolved_http_tools = resolve_http_tools(graph, store)
+    graph_dependencies = graph_dependency_snapshot(graph, store, resolved_http_tools)
+    graph_hash = graph.semantic_hash()
+    effective_graph_hash = (
+        digest(
+            {
+                "graph_hash": graph_hash,
+                "node_revisions": node_revisions,
+                "workspace_dependencies": graph_dependencies,
+            }
+        )
+        if node_revisions or graph_dependencies
+        else None
+    )
     started = time.perf_counter()
     report = {
         "question": question,
-        "index_id": snapshot.id,
-        "collection_id": snapshot.collection_id,
+        "index_id": snapshot.id if snapshot is not None else None,
+        "collection_id": snapshot.collection_id if snapshot is not None else None,
         "source_index_ids": sorted({i.id for i in references.values()}),
-        "graph": graph.model_dump(mode="json"),
-        "graph_hash": graph.semantic_hash(),
+        "graph": safe_graph_snapshot(graph),
+        "graph_hash": graph_hash,
+        "effective_graph_hash": effective_graph_hash,
+        "node_revisions": node_revisions,
+        "workspace_dependencies": graph_dependencies,
         "pipeline_implementation": "composable-v2",
         "execution_plan": plan,
         "answer": None,
@@ -717,15 +961,43 @@ def query(
     answer_details = {}
     by_id = {n.id: n for n in graph.nodes}
 
+    def active_node():
+        return ledger.current_node or by_id[ledger.node_id]
+
+    def active_graph():
+        return ledger.current_graph or graph
+
+    def active_key(node_id=None):
+        identifier = node_id or ledger.node_id
+        path = (*ledger.node_path[:-1], identifier)
+        return identifier if len(path) == 1 else path
+
     def node_index(inputs):
         return inputs.get("index") or base
 
     def input_view(port):
-        edge = next((e for e in graph.edges if e.target == ledger.node_id and e.target_port == port), None)
-        return node_views.get(edge.source) if edge else None
+        current_graph = active_graph()
+        edge = next(
+            (e for e in current_graph.edges if e.target == ledger.node_id and e.target_port == port),
+            None,
+        )
+        return node_views.get(active_key(edge.source)) if edge else None
+
+    def references_for(active):
+        if active is graph:
+            return references
+        return {
+            item.id: (
+                store.load_index(item.parameters["index_id"])
+                if item.parameters.get("index_id")
+                else base
+            )
+            for item in active.nodes
+            if item.type == "index_ref" and item.id
+        }
 
     def retrieve_node(inputs, params):
-        node = by_id[ledger.node_id]
+        node = active_node()
         selected = node_index(inputs)
         is_graph = node.type == "graph_retrieve"
         configured = (
@@ -735,7 +1007,11 @@ def query(
         )
         if inputs.get("plan"):
             configured = GraphRetrievalConfig.model_validate(inputs["plan"]["configuration"])
-            if inputs["plan"]["knowledge_graph_id"] != plan["knowledge_graphs"].get(node.id):
+            path_key = "/".join(ledger.configuration_node_path)
+            expected_graph_id = plan["knowledge_graphs"].get(
+                path_key, plan["knowledge_graphs"].get(node.id)
+            )
+            if inputs["plan"]["knowledge_graph_id"] != expected_graph_id:
                 raise ValueError("Il piano appartiene a un altro grafo di conoscenza")
         rankings, details = [], []
         for item in inputs["query"].searches:
@@ -769,7 +1045,7 @@ def query(
             "configuration": configured.model_dump(mode="json"),
         }
         retrieval.update(metadata)
-        retrieval["nodes"][node.id] = metadata
+        retrieval["nodes"]["/".join(ledger.node_path)] = metadata
         retrieved[:] = hits
         report["quality_k"] = configured.top_k
         evidence_meta[id(hits)] = {"retrieval": metadata, "quality_k": configured.top_k}
@@ -784,8 +1060,166 @@ def query(
             },
         }
 
+    def run_strategy_node(node_id, node, inputs, params):
+        configured = NEW_PARAMETERS[node.type].model_validate(params)
+        strategy = Graph.model_validate(configured.strategy_graph).normalized()
+        inner_inputs: dict[str, dict[str, object]] = {}
+        inner_types: dict[str, dict[str, str]] = {}
+        inner_ports: dict[str, dict[str, str]] = {}
+        outer_types = node_ports(node, graph.kind)[0]
+        for outer_port, binding in configured.strategy_inputs.items():
+            inner_inputs.setdefault(binding.node_id, {})[binding.port] = inputs.get(outer_port)
+            inner_types.setdefault(binding.node_id, {})[binding.port] = outer_types[outer_port]
+            inner_ports.setdefault(binding.node_id, {})[binding.port] = outer_port
+        parent_path = ledger.node_path[:-1]
+        parent_node, parent_graph = ledger.current_node, ledger.current_graph
+        trace_start = len(trace)
+        try:
+            inner_outputs = execute_graph(
+                strategy,
+                handlers,
+                store,
+                trace,
+                on_node=ledger.begin,
+                scope_path=ledger.node_path,
+                external_inputs=inner_inputs,
+                external_input_types=inner_types,
+                external_input_ports=inner_ports,
+            )
+        finally:
+            ledger.begin(node_id, parent_path, parent_node, parent_graph)
+        values = {
+            name: inner_outputs[endpoint.node_id][endpoint.port]
+            for name, endpoint in configured.strategy_outputs.items()
+        }
+        result = {
+            "answer": values["answer"],
+            "query": values.get("query", inputs.get("query")),
+            "evidence": values.get("evidence", inputs.get("evidence") or []),
+        }
+        fields = [field.name for field in configured.output_fields]
+        if fields or "data" in values:
+            data = values.get("data", {name: values[name] for name in fields})
+            result["data"] = data
+            result.update({name: values[name] for name in fields})
+        result["diagnostics"] = {
+            "strategy": True,
+            "executed_nodes": [event["node_path"] for event in trace[trace_start:]],
+        }
+        return result
+
+    def repeat_node(inputs, params):
+        from raglab.agent_models import RepeatConfig
+        from raglab.progress import checkpoint
+
+        node_id, node = ledger.node_id, active_node()
+        configured = RepeatConfig.model_validate(params)
+        body = Graph.model_validate(configured.body_graph).normalized()
+        body_types = {}
+        outer_types = node_ports(node, graph.kind)[0]
+        for outer_port, binding in configured.inputs.items():
+            body_types.setdefault(binding.node_id, {})[binding.port] = outer_types[outer_port]
+        body_types.setdefault(configured.state_input.node_id, {})[configured.state_input.port] = "Data"
+
+        state = inputs.get("state")
+        if state is None:
+            state = configured.initial_state
+        parent_path = ledger.node_path[:-1]
+        parent_node, parent_graph = ledger.current_node, ledger.current_graph
+        latest_outputs = None
+        iteration_inputs = dict(inputs)
+        stopped = False
+        for iteration in range(1, configured.max_iterations + 1):
+            checkpoint()
+            external_inputs: dict[str, dict[str, object]] = {}
+            for outer_port, binding in configured.inputs.items():
+                external_inputs.setdefault(binding.node_id, {})[binding.port] = iteration_inputs.get(
+                    outer_port
+                )
+            external_inputs.setdefault(configured.state_input.node_id, {})[
+                configured.state_input.port
+            ] = state
+            try:
+                inner_outputs = execute_graph(
+                    body,
+                    handlers,
+                    store,
+                    trace,
+                    on_node=ledger.begin,
+                    scope_path=(*ledger.node_path, f"iteration-{iteration}"),
+                    external_inputs=external_inputs,
+                    external_input_types=body_types,
+                    external_input_ports={
+                        target_node_id: {
+                            endpoint.port: outer_port
+                            for outer_port, endpoint in configured.inputs.items()
+                            if endpoint.node_id == target_node_id
+                        }
+                        for target_node_id in {endpoint.node_id for endpoint in configured.inputs.values()}
+                    },
+                )
+            finally:
+                ledger.begin(node_id, parent_path, parent_node, parent_graph)
+            state = inner_outputs[configured.state_output.node_id][configured.state_output.port]
+            should_continue = inner_outputs[configured.continue_output.node_id][
+                configured.continue_output.port
+            ]
+            if type(should_continue) is not bool:
+                raise ValueError("Repeat continue output must be a Boolean")
+            latest_outputs = {
+                name: inner_outputs[endpoint.node_id][endpoint.port]
+                for name, endpoint in configured.outputs.items()
+            }
+            if "evidence" in latest_outputs:
+                iteration_inputs["evidence"] = latest_outputs["evidence"]
+            if not should_continue:
+                stopped = True
+                break
+
+        if not stopped and configured.limit_outcome == "error":
+            raise ValueError(f"Repeat reached its limit of {configured.max_iterations} iterations")
+        if latest_outputs is None:
+            raise ValueError("Repeat body did not execute")
+        answer = latest_outputs.get("answer")
+        if answer is None:
+            from raglab.agent_models import output_node
+
+            result_node = output_node(body).id
+            answer = inner_outputs[result_node]["answer"]
+        result = {
+            "answer": answer,
+            "query": inputs.get("query"),
+            "evidence": latest_outputs.get("evidence", inputs.get("evidence") or []),
+            "data": latest_outputs.get("data", state),
+            "diagnostics": {
+                "repeat": True,
+                "iterations": iteration,
+                "exit_reason": "condition" if stopped else "limit_last_result",
+                "limit_outcome": configured.limit_outcome,
+            },
+        }
+        return result
+
     def agent(inputs, params):
-        configured = NEW_PARAMETERS[by_id[ledger.node_id].type].model_validate(params)
+        from raglab.agent_models import attach_validated_agent_outputs
+
+        node_id, node = ledger.node_id, active_node()
+        configured = NEW_PARAMETERS[node.type].model_validate(params)
+        if inputs.get("query") is None:
+            inputs = {
+                **inputs,
+                "query": QueryBundle(original="", searches=(SearchInput(query=" "),)),
+            }
+        if configured.strategy_graph is not None:
+            result = run_strategy_node(node_id, node, inputs, params)
+            meta = evidence_meta.get(id(inputs.get("evidence")), {"quality_k": len(result["evidence"])})
+            node_views[node_id] = (
+                build_context(result["evidence"], snapshot, counter, configured.context_tokens),
+                result["evidence"],
+                meta,
+            )
+            report.setdefault("agents", {})[node_id] = result["diagnostics"]
+            return result
         policy = configured.memory or policy_for(RewriteConfig(), session)
         memory = build_memory(
             inputs["query"].effective,
@@ -801,9 +1235,9 @@ def query(
             "memory" not in report or memory["entries"] or memory["candidate_turns"]
         ):
             report["memory"] = memory
-        audit = report.setdefault("agents", {}).setdefault(ledger.node_id, {})
+        audit = report.setdefault("agents", {}).setdefault(node_id, {})
         result = run_agent(
-            by_id[ledger.node_id].type,
+            node.type,
             inputs,
             params,
             inputs.get("index"),
@@ -816,22 +1250,28 @@ def query(
             memory=memory,
             embedder=actual_embedder,
         )
+        result = attach_validated_agent_outputs(node_id, params, result)
         meta = evidence_meta.get(id(inputs.get("evidence")), {"quality_k": len(result["evidence"])})
-        node_views[ledger.node_id] = (
+        node_views[active_key(node_id)] = (
             build_context(result["evidence"], snapshot, counter, configured.context_tokens),
             result["evidence"],
             meta,
         )
         evidence_meta[id(result["evidence"])] = meta
-        report.setdefault("agents", {})[ledger.node_id] = result["diagnostics"]
+        report.setdefault("agents", {})["/".join(ledger.node_path)] = result["diagnostics"]
         return result
 
     def graph_agent(inputs, params):
+        current_graph = active_graph()
+        current_nodes = {item.id: item for item in current_graph.nodes}
         target = next(
             (
-                by_id[e.target]
-                for e in graph.edges
-                if e.source == ledger.node_id and e.target_port == "plan" and e.target in plan["order"]
+                current_nodes[e.target]
+                for e in current_graph.edges
+                if e.source == ledger.node_id
+                and e.target_port == "plan"
+                and e.target in current_nodes
+                and current_nodes[e.target].type == "graph_retrieve"
             ),
             None,
         )
@@ -839,7 +1279,12 @@ def query(
             raise ValueError("Collega il piano di Agent Graph a GraphRAG")
         selected = node_index(inputs)
         configured = GraphRetrievalConfig.model_validate(target.parameters)
-        knowledge = store.load_knowledge_graph(configured.knowledge_graph_id, index_id=selected.id)
+        knowledge_id = plan.get("knowledge_graphs", {}).get(
+            "/".join(ledger.configuration_node_path)
+        )
+        knowledge = store.load_knowledge_graph(
+            knowledge_id or configured.knowledge_graph_id, index_id=selected.id
+        )
         report["agent_decision"] = {"status": "planning", "knowledge_graph_id": knowledge.id}
         agent_provider_id, agent_params = split_provider_override(params)
         try:
@@ -864,7 +1309,7 @@ def query(
         return {"query": inputs["query"], "plan": decision, "diagnostics": decision}
 
     def transform(inputs, params):
-        fn = multi_query if by_id[ledger.node_id].type == "multi_query" else hypothetical_documents
+        fn = multi_query if active_node().type == "multi_query" else hypothetical_documents
         bundle, diagnostics = fn(inputs["query"], params, ledger, task_generator)
         return {"query": bundle, "diagnostics": diagnostics}
 
@@ -928,7 +1373,7 @@ def query(
         ctx["evidence_meta"] = evidence_meta.get(
             id(inputs["evidence"]), {"quality_k": len(inputs["evidence"])}
         )
-        node_views[ledger.node_id] = (ctx, inputs["evidence"], ctx["evidence_meta"])
+        node_views[active_key()] = (ctx, inputs["evidence"], ctx["evidence_meta"])
         context.clear()
         context.update(ctx)
         retrieved[:] = inputs["evidence"]
@@ -944,8 +1389,31 @@ def query(
             gen_params["model"] = model_input["model"]
         configured = GenerateConfig.model_validate(gen_params)
         effective_provider_id = gen_provider_id or model_input.get("provider_id")
-        ctx = inputs["context"]
-        node_views[ledger.node_id] = (ctx, ctx.get("evidence", []), ctx.get("evidence_meta", {}))
+        ctx = inputs.get("context")
+        raw_evidence = inputs.get("evidence")
+        structured_data = inputs.get("data")
+        if ctx is not None:
+            ctx = dict(ctx)
+        if ctx is None:
+            if raw_evidence and snapshot is not None:
+                ctx = build_context(raw_evidence, snapshot, counter, 2400)
+                ctx["evidence"] = raw_evidence
+                ctx["evidence_meta"] = evidence_meta.get(
+                    id(raw_evidence), {"quality_k": len(raw_evidence)}
+                )
+            else:
+                ctx = {
+                    "text": "",
+                    "citations": [],
+                    "included_chunk_ids": [],
+                    "excluded": [],
+                    "tokens_e5": 0,
+                    "expansions": [],
+                }
+        if structured_data is not None:
+            data_text = json.dumps(structured_data, ensure_ascii=False, allow_nan=False, sort_keys=True)
+            ctx["text"] = (ctx.get("text", "") + "\n\nStructured input:\n" + data_text).strip()
+        node_views[active_key()] = (ctx, ctx.get("evidence", []), ctx.get("evidence_meta", {}))
         if not generate:
             return {"answer": None, "diagnostics": {"bypassed": True, "reason": "Generazione disattivata"}}
         if not ctx["citations"]:
@@ -1005,13 +1473,13 @@ def query(
         }
 
     def merge(inputs, params):
-        kind = by_id[ledger.node_id].type
+        kind = active_node().type
         if kind == "answer_merge":
             selected_port = next((p for p in ("a", "b") if inputs.get(p)), None)
             if selected_port is None:
                 selected_port = next((p for p in ("a", "b") if input_view(p)), None)
             if selected_port and input_view(selected_port):
-                node_views[ledger.node_id] = input_view(selected_port)
+                node_views[active_key()] = input_view(selected_port)
             answer = inputs.get(selected_port) if selected_port else None
             return {
                 "answer": answer,
@@ -1073,7 +1541,9 @@ def query(
         if not hits:
             return {"evidence": []}
         vectors, vector_ids = {}, []
-        for selected in evidence_indexes(graph, ledger.node_id, references, base):
+        for selected in evidence_indexes(
+            active_graph(), ledger.node_id, references_for(active_graph()), base
+        ):
             descriptor = dense_descriptor(selected, store, actual_embedder.config)
             vector_ids.append(descriptor["id"])
             matrix = read_vectors(store, descriptor["vectors_artifact"])
@@ -1105,10 +1575,60 @@ def query(
             else decide(inputs, params, store, ledger)
         )
         if "decision" in out:
-            report.setdefault("decisions", {})[ledger.node_id] = out["decision"]
+            report.setdefault("decisions", {})["/".join(ledger.node_path)] = out["decision"]
         return out
 
+    def python_node(inputs, params):
+        from raglab.graph_values import bound_arguments
+
+        args = bound_arguments(params["bindings"], inputs)
+        tool = PythonToolDefinition(
+            name="graph_transform",
+            description="FlowGraph Python transform",
+            input_schema={
+                "type": "object",
+                "properties": {key: True for key in args},
+                "required": list(args),
+                "additionalProperties": False,
+            },
+            code=params["code"],
+            timeout_seconds=params.get("timeout_seconds", 10),
+            max_output_bytes=params.get("max_output_bytes", 65536),
+        )
+        meta = execute_python_tool_with_meta(tool, args, {})
+        result = validate_graph_python_result(params, meta["result"])
+        return {"data": result, "diagnostics": {"duration_ms": meta["duration_ms"]}}
+
+    def http_node(inputs, params):
+        from raglab.graph_values import bound_arguments, validate_json_output
+
+        tool = resolved_http_tools.get(tuple(ledger.configuration_node_path))
+        if tool is None:
+            raise ValueError("Configurazione endpoint HTTP non disponibile all'avvio della run")
+        arguments = bound_arguments(params["bindings"], inputs)
+        result = call_endpoint(tool, arguments, ledger=ledger)
+        data = validate_json_output(
+            params.get("output_schema", {"type": "object"}),
+            params.get("output_path", ""),
+            result,
+            secret=tool.get("token") or None,
+        )
+        return {"data": data, "diagnostics": {"endpoint_id": params["endpoint_id"]}}
+
+    def condition_node(inputs, params):
+        value = inputs.get("value")
+        if type(value) is not bool:
+            raise ValueError("Condition input must be a Boolean")
+        route = "true" if value else "false"
+        return {
+            "true": True if value else None,
+            "false": None if value else True,
+            "diagnostics": {"selected_route": route, "operation": params.get("operation", "is_true")},
+        }
+
     handlers = {
+        "condition": condition_node,
+        "repeat": repeat_node,
         "query": lambda i, p: {
             "query": QueryBundle(original=question, searches=(SearchInput(query=question),))
         },
@@ -1128,6 +1648,8 @@ def query(
         "rewrite": rewrite,
         "context": context_node,
         "generate": generate_node,
+        "python": python_node,
+        "http": http_node,
         "router": lambda i, p: decision_node(i, p, router=True),
         "complexity_router": lambda i, p: decision_node(i, p, router=True, complexity=True),
         "decision": lambda i, p: decision_node(i, p),
@@ -1190,6 +1712,27 @@ def query(
         }
     except Exception as error:
         status, report["error"] = "failed", str(error)
+    revisions_by_path = {tuple(item["node_path"]): item for item in node_revisions}
+    for event in trace:
+        config_path = tuple(
+            part for part in event.get("node_path", ())
+            if not (
+                isinstance(part, str)
+                and part.startswith("iteration-")
+                and part.removeprefix("iteration-").isdigit()
+            )
+        )
+        revision = revisions_by_path.get(config_path)
+        if revision is not None:
+            event["node_revision"] = {
+                key: revision[key]
+                for key in (
+                    "definition_id",
+                    "revision_id",
+                    "name",
+                    "config_hash",
+                )
+            }
     report.update(
         trace=trace,
         retrieval=retrieval,
@@ -1211,5 +1754,6 @@ def query(
         except ValueError as error:
             report["conversation_save_error"] = str(error)
     report = store.finish_run(run_id, status, report)
-    export_html(store, snapshot, report)
+    if snapshot is not None:
+        export_html(store, snapshot, report)
     return report

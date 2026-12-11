@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './api';
+import { TechnicalExport } from './TechnicalExport';
 import { shortName } from './formatters';
 import { formatLocalCostSuffix } from './providerCapabilities';
 import {
@@ -20,7 +21,9 @@ import {
   diffRunConfigs,
   type MetricDelta,
 } from './runDiff';
+import { diffNodeRevisions, diffWorkspaceDependencies, nodeRevisionKey } from './runRevisions';
 import type { Hit, Recent, Run } from './types';
+import { useUIPreferences } from './uiPreferences';
 
 type Props = {
   recent: Recent[];
@@ -135,6 +138,7 @@ export function RunHistoryCompare({
   onDeleteRun,
   onOpenSource,
 }: Props) {
+  const { locale, tr } = useUIPreferences();
   const [runAId, setRunAId] = useState<string | null>(null);
   const [runBId, setRunBId] = useState<string | null>(null);
   const [compareIds, setCompareIds] = useState<{ a: string; b: string } | null>(null);
@@ -144,6 +148,7 @@ export function RunHistoryCompare({
   const [expandedChunks, setExpandedChunks] = useState<Record<string, boolean>>({});
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyCategory, setHistoryCategory] = useState<'all' | 'completed' | 'retrieval_only' | 'issues'>('all');
+  const [technicalExportSignals, setTechnicalExportSignals] = useState<Record<string, number>>({});
 
   const filteredRecent = useMemo(() => {
     const q = historyQuery.trim().toLocaleLowerCase('it');
@@ -154,8 +159,8 @@ export function RunHistoryCompare({
         return false;
       }
       if (!q) return true;
-      return `${item.question} ${item.model ?? ''} ${item.mode ?? ''} ${item.status} ${item.id}`
-        .toLocaleLowerCase('it')
+      return `${item.question} ${item.model ?? ''} ${item.mode ?? ''} ${item.status} ${item.id} ${(item.node_revisions ?? []).map(node => `${node.name} ${node.revision_id}`).join(' ')} ${(item.workspace_dependencies ?? []).map(dependency => dependency.name).join(' ')}`
+        .toLocaleLowerCase(locale)
         .includes(q);
     });
   }, [recent, historyQuery, historyCategory]);
@@ -252,6 +257,18 @@ export function RunHistoryCompare({
     () => (comparedRunA && comparedRunB ? diffRunConfigs(comparedRunA, comparedRunB) : null),
     [comparedRunA, comparedRunB],
   );
+  const revisionDiff = useMemo(
+    () => comparedRunA && comparedRunB
+      ? diffNodeRevisions(comparedRunA.node_revisions, comparedRunB.node_revisions)
+      : [],
+    [comparedRunA, comparedRunB],
+  );
+  const workspaceDependencyDiff = useMemo(
+    () => comparedRunA && comparedRunB
+      ? diffWorkspaceDependencies(comparedRunA.workspace_dependencies, comparedRunB.workspace_dependencies)
+      : [],
+    [comparedRunA, comparedRunB],
+  );
 
   function toggleChunkExpanded(key: string) {
     setExpandedChunks(prev => ({ ...prev, [key]: !prev[key] }));
@@ -286,13 +303,44 @@ export function RunHistoryCompare({
             )}
           </span>
         </div>
-        {item.answer?.abstained && <span className="tag orange">Astensione</span>}
+        {item.answer?.abstained && <span className="tag orange">{tr('Astensione', 'Abstention')}</span>}
+        {item.node_revisions?.length ? (
+          <details className="run-revision-summary">
+            <summary>{item.node_revisions.length} {tr('revisioni nodo usate', 'node revisions used')}</summary>
+            <ul>{item.node_revisions.map(revision => (
+              <li key={`${revision.node_path.join('/')}/${revision.node_id}`}>
+                <strong>{revision.name}</strong> · {revision.revision_id.slice(0, 12)}
+                <small>{nodeRevisionKey(revision)} · {tr('config', 'config')} {revision.config_hash.slice(0, 12)}</small>
+              </li>
+            ))}</ul>
+          </details>
+        ) : null}
+        {!!item.workspace_dependencies?.length && <small className="run-workspace-dependencies">HTTP: {item.workspace_dependencies.map(dependency => `${dependency.name} ${dependency.config_hash.slice(0, 8)}`).join(' · ')}</small>}
         <div className="ab-answer-text">
           {item.answer?.text ??
             (item.status === 'retrieval_only'
               ? 'Solo retrieval: nessuna risposta generata.'
               : item.error ?? 'Nessuna risposta disponibile.')}
         </div>
+        {item.graph && <div className="run-technical-export">
+          <button type="button" className="secondary-button" onClick={() => setTechnicalExportSignals(prev => ({ ...prev, [item.run_id]: (prev[item.run_id] ?? 0) + 1 }))}>
+            <BookOpen size={13} /> {tr('Scheda tecnica della run', 'Run technical sheet')}
+          </button>
+          <TechnicalExport
+            graph={item.graph}
+            indexId={item.index_id}
+            name={`${tr('Run', 'Run')} ${item.run_id.slice(0, 8)}`}
+            conversationId={item.conversation_id}
+            runId={item.run_id}
+            generate={item.generation_enabled !== false}
+            maxCalls={12}
+            maxTokens={8192}
+            disabled={false}
+            openSignal={technicalExportSignals[item.run_id] ?? 0}
+            hideTrigger
+            includeLastRunDefault
+          />
+        </div>}
       </div>
     );
   }
@@ -483,6 +531,37 @@ export function RunHistoryCompare({
               {renderCompareAnswerColumn('Run A', comparedRunA)}
               {renderCompareAnswerColumn('Run B', comparedRunB)}
             </div>
+          </div>
+
+          <div className="ab-section">
+            <h4>{tr('Revisioni dei nodi salvati', 'Saved node revisions')}</h4>
+            {revisionDiff.length ? (
+              <div className="ab-revision-diff">
+                {revisionDiff.map(change => {
+                  const before = change.runA;
+                  const after = change.runB;
+                  return <article key={change.key}>
+                    <strong>{after?.name ?? before?.name ?? change.key}</strong>
+                    <small>{change.key}</small>
+                    <span>{before ? `${tr('A', 'A')}: ${before.revision_id.slice(0, 12)} · ${before.config_hash.slice(0, 12)}` : tr('A: assente', 'A: absent')}</span>
+                    <span>{after ? `${tr('B', 'B')}: ${after.revision_id.slice(0, 12)} · ${after.config_hash.slice(0, 12)}` : tr('B: assente', 'B: absent')}</span>
+                  </article>;
+                })}
+              </div>
+            ) : (
+              <p className="ab-empty-note">{tr('Nessuna differenza nelle revisioni salvate usate.', 'No differences in the saved revisions used.')}</p>
+            )}
+          </div>
+
+          <div className="ab-section">
+            <h4>{tr('Dipendenze HTTP effettive', 'Effective HTTP dependencies')}</h4>
+            {workspaceDependencyDiff.length ? <div className="ab-revision-diff">
+              {workspaceDependencyDiff.map(change => <article key={change.key}>
+                <strong>{change.name}</strong><small>{change.key}</small>
+                <span>{change.before ? `A: ${change.before.slice(0, 12)}` : tr('A: assente', 'A: absent')}</span>
+                <span>{change.after ? `B: ${change.after.slice(0, 12)}` : tr('B: assente', 'B: absent')}</span>
+              </article>)}
+            </div> : <p className="ab-empty-note">{tr('Nessuna differenza nelle dipendenze HTTP.', 'No differences in HTTP dependencies.')}</p>}
           </div>
 
           <div className="ab-section">
@@ -741,6 +820,9 @@ export function RunHistoryCompare({
                           <span className="tag orange workspace-history-partial">parziale</span>
                         )}
                       </span>
+                      {!!item.node_revisions?.length && <span className="workspace-history-revisions">
+                        {tr('Revisioni', 'Revisions')}: <strong>{item.node_revisions.map(revision => `${revision.name} ${revision.revision_id.slice(0, 8)}`).join(' · ')}</strong>
+                      </span>}
                     </div>
                   </div>
                 </button>

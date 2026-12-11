@@ -132,6 +132,24 @@ class PythonToolTestRequest(BaseModel):
     context: dict[str, Any] = Field(default_factory=dict)
 
 
+class GraphPythonTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    parameters: Any
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+def validate_graph_python_result(config, result: Any) -> Any:
+    from raglab.graph_values import validate_json_output
+
+    schema = (
+        config.get("output_schema", {"type": "object"})
+        if isinstance(config, dict)
+        else config.output_schema
+    )
+    output_path = config.get("output_path", "") if isinstance(config, dict) else config.output_path
+    return validate_json_output(schema, output_path, result)
+
+
 def directory(store) -> Path:
     path = store.root / ".python-tools"
     path.mkdir(exist_ok=True)
@@ -366,6 +384,7 @@ def install(app, store) -> None:
             raise HTTPException(404, str(error)) from None
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
+
         try:
             allowed = is_local_execution_enabled(app_state=request.app.state)
             return execute_python_tool_with_meta(
@@ -377,4 +396,37 @@ def install(app, store) -> None:
         except LocalExecutionDisabledError as error:
             raise HTTPException(403, str(error)) from None
         except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.post("/api/tools/python/graph-test")
+    def test_graph_node(body: GraphPythonTestRequest, request: Request):
+        from raglab.agent_models import PythonNodeConfig
+
+        try:
+            config = PythonNodeConfig.model_validate(body.parameters)
+            properties = {key: True for key in body.args}
+            tool = PythonToolDefinition(
+                name="graph_transform",
+                description="FlowGraph Python transform",
+                input_schema={
+                    "type": "object",
+                    "properties": properties,
+                    "required": list(body.args),
+                    "additionalProperties": False,
+                },
+                code=config.code,
+                timeout_seconds=config.timeout_seconds,
+                max_output_bytes=config.max_output_bytes,
+            )
+            meta = execute_python_tool_with_meta(
+                tool,
+                body.args,
+                {},
+                allow_local_execution=is_local_execution_enabled(app_state=request.app.state),
+            )
+            result = validate_graph_python_result(config, meta["result"])
+            return {"result": result, "duration_ms": meta["duration_ms"]}
+        except LocalExecutionDisabledError as error:
+            raise HTTPException(403, str(error)) from None
+        except (ValueError, PydanticValidationError) as error:
             raise HTTPException(422, str(error)) from None

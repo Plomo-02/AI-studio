@@ -40,6 +40,7 @@ import { formatLocalCostSuffix } from './providerCapabilities';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConversationTopbar } from './ConversationTopbar';
 import { FlowIcon, stateLabels } from './GraphFlow';
+import { repeatExitSummary } from './runRevisions';
 import { GraphAgentResult } from './GraphAgentResult';
 import type { StudioIndex } from './GraphStudio';
 import type { Graph } from './graphTypes';
@@ -808,7 +809,7 @@ function App() {
                     ) : (
                       run &&
                       index &&
-                      run.index_id !== index.id && (
+                      run.index_id && run.chunk_config && run.index_id !== index.id && (
                         <p className="run-version-note">
                           {tr(
                             `Questa esecuzione usa la versione ${run.index_id.slice(0, 8)} (${chunkingLabel(run.chunk_config.strategy)}). La prossima domanda userà l’indice attivo.`,
@@ -1565,7 +1566,7 @@ function App() {
                               </span>
                               <div>
                                 <strong>
-                                  {({
+                                  {event.node_revision?.name ?? ({
                                     query: tr('Domanda', 'Query'),
                                     index_ref: tr('Indice', 'Index'),
                                     rewrite: tr('Riscrittura e memoria', 'Rewrite & memory'),
@@ -1587,12 +1588,14 @@ function App() {
                                     event.node_type}
                                 </strong>
                                 <small>
+                                  {event.node_revision?.revision_id && `${event.node_revision.revision_id.slice(0, 10)} · `}
                                   {event.error ??
                                     (typeof event.diagnostics?.reason === 'string'
                                       ? event.diagnostics.reason
                                       : stateLabels[
                                           event.diagnostics?.skipped ? 'skipped' : event.status
                                         ] ?? event.status)}
+                                  {event.node_type === 'repeat' && repeatExitSummary(event.diagnostics, locale) && ` · ${repeatExitSummary(event.diagnostics, locale)}`}
                                 </small>
                               </div>
                               <span>{time(event.duration_ms)}</span>

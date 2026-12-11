@@ -504,6 +504,30 @@ def _last_run_rows(store, run_id: str | None, locale: str = "it"):
         )
     )
     rows.append(block(summary))
+    if report.get("node_revisions") or report.get("workspace_dependencies"):
+        rows.extend(
+            [
+                "",
+                _tr(locale, "### Revisioni e dipendenze salvate", "### Saved revisions and dependencies"),
+                "",
+                block(
+                    {
+                        "effective_graph_hash": report.get("effective_graph_hash"),
+                        "node_revisions": report.get("node_revisions", []),
+                        "workspace_dependencies": report.get("workspace_dependencies", []),
+                    }
+                ),
+            ]
+        )
+    if isinstance(report.get("graph"), dict):
+        rows.extend(
+            [
+                "",
+                _tr(locale, "### Snapshot grafo della run", "### Run graph snapshot"),
+                "",
+                block(report["graph"]),
+            ]
+        )
     return rows
 
 
@@ -524,6 +548,8 @@ def _load_for_node(fn, store, identifier, label, active_node, rows, locale: str 
 
 
 def technical_document(body, store):
+    from raglab.graph_revisions import safe_graph_snapshot
+
     locale = getattr(body, "locale", "it")
     graph = body.graph.normalized()
     order = graph.validate_graph()
@@ -801,6 +827,9 @@ def technical_document(body, store):
                     values["provider_id"] = node_provider_id
             else:
                 values = model.model_validate(values).model_dump(mode="json")
+        values = safe_graph_snapshot({"nodes": [{"id": node.id, "parameters": values}]})["nodes"][0][
+            "parameters"
+        ]
         rows += [
             f"### {node.id} — {definition['label']}",
             definition["description"],
@@ -990,7 +1019,7 @@ def technical_document(body, store):
         "",
         _tr(locale, "## Grafo da ricostruire", "## Graph to rebuild"),
         "",
-        block(graph.model_dump(mode="json")),
+        block(safe_graph_snapshot(graph)),
     ]
     if body.include_last_run:
         rows += _last_run_rows(store, body.run_id, locale=locale)

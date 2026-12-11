@@ -337,3 +337,303 @@ def test_runtime_ledger_does_not_retry_or_claim_unknown_cost(lab):
         )
     assert ledger.summary()["requests_attempted"] == 1
     assert ledger.summary()["cost_reported_usd"] is None
+
+
+def test_python_graph_node_is_catalogued_and_preflighted(web_lab, monkeypatch):
+    _, store, counter, questions, _ = web_lab
+    client = TestClient(create_app(store.root, counter=counter, questions_path=questions))
+    definition = next(
+        node for node in client.get("/api/graphs/catalog").json()["nodes"] if node["type"] == "python"
+    )
+    assert definition["inputs"]["query"] == "Query"
+    assert definition["outputs"]["data"] == "Data"
+
+    graph = {
+        "kind": "query",
+        "nodes": [
+            {"id": "query", "type": "query", "parameters": {}},
+            {"id": "python", "type": "python", "parameters": {
+                "code": "def run(args, context):\n    return {'normalized': args['question'].upper()}",
+                "bindings": {"question": {"port": "query", "path": "effective"}},
+                "output_schema": {
+                    "type": "object",
+                    "properties": {"normalized": {"type": "string"}},
+                    "required": ["normalized"],
+                    "additionalProperties": False,
+                },
+                "output_path": "normalized",
+            }},
+            {"id": "answer", "type": "generate", "parameters": {}},
+        ],
+        "edges": [
+            {"source": "query", "source_port": "query", "target": "python", "target_port": "query"},
+            {"source": "python", "source_port": "data", "target": "answer", "target_port": "data"},
+        ],
+        "result_node": "answer",
+        "layout": {},
+    }
+    plan = client.post("/api/graphs/validate", json={"graph": graph, "generate": False}).json()
+    assert plan["valid"], plan["errors"]
+    assert "python" in plan["order"]
+    monkeypatch.delenv("RAG_ALLOW_LOCAL_EXECUTION", raising=False)
+    blocked_preview = client.post(
+        "/api/tools/python/graph-test",
+        json={"parameters": graph["nodes"][1]["parameters"], "args": {"question": "hello graph"}},
+    )
+    assert blocked_preview.status_code == 403
+    monkeypatch.setenv("RAG_ALLOW_LOCAL_EXECUTION", "1")
+    client.app.state.local_execution_override = True
+    preview = client.post(
+        "/api/tools/python/graph-test",
+        json={"parameters": graph["nodes"][1]["parameters"], "args": {"question": "hello graph"}},
+    )
+    assert preview.status_code == 200 and preview.json()["result"] == "HELLO GRAPH"
+    result = client.post(
+        "/api/query", json={"question": "hello graph", "generate": False, "graph": graph}
+    ).json()
+    node_run = client.get(f"/api/runs/{result['run_id']}/nodes/python").json()
+    assert node_run["output"]["data"] == "HELLO GRAPH"
+    answer_run = client.get(f"/api/runs/{result['run_id']}/nodes/answer").json()
+    assert answer_run["input"]["data"] == "HELLO GRAPH"
+    assert any(event["node_id"] == "python" and event["node_type"] == "python" for event in result["trace"])
+
+    invalid_output_graph = json.loads(json.dumps(graph))
+    invalid_output_graph["nodes"][1]["parameters"]["output_schema"] = {
+        "type": "object",
+        "properties": {"normalized": {"type": "integer"}},
+        "required": ["normalized"],
+        "additionalProperties": False,
+    }
+    invalid_result = client.post(
+        "/api/query",
+        json={"question": "hello graph", "generate": False, "graph": invalid_output_graph},
+    ).json()
+    failed_python = next(event for event in invalid_result["trace"] if event["node_id"] == "python")
+    assert failed_python["status"] == "failed" and "schema" in failed_python["error"]
+
+    skipped_graph = {
+        "kind": "query",
+        "result_node": "answer",
+        "nodes": [
+            {"id": "query", "type": "query", "parameters": {}},
+            {"id": "router", "type": "router", "parameters": {"mode": "keywords", "keywords": ["run"]}},
+            {"id": "python", "type": "python", "parameters": graph["nodes"][1]["parameters"]},
+            {"id": "answer", "type": "generate", "parameters": {}},
+        ],
+        "edges": [
+            {"source": "query", "source_port": "query", "target": "router", "target_port": "query"},
+            {"source": "router", "source_port": "route_a", "target": "python", "target_port": "query"},
+            {"source": "python", "source_port": "data", "target": "answer", "target_port": "data"},
+        ],
+        "layout": {},
+    }
+    skipped = client.post(
+        "/api/query", json={"question": "take branch b", "generate": False, "graph": skipped_graph}
+    ).json()
+    assert next(event for event in skipped["trace"] if event["node_id"] == "python")["status"] == "skipped"
+
+
+def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, monkeypatch):
+    _, store, counter, questions, _ = web_lab
+    client = TestClient(create_app(store.root, counter=counter, questions_path=questions))
+    catalog = client.get("/api/graphs/catalog").json()["nodes"]
+    definition = next(node for node in catalog if node["type"] == "http")
+    assert definition["inputs"]["query"] == "Query"
+    assert definition["outputs"]["data"] == "Data"
+
+    saved = client.post("/api/tools/endpoints", json={
+        "name": "uppercase",
+        "description": "Uppercase a value",
+        "url": "http://127.0.0.1:9999/uppercase",
+        "input_schema": {
+            "type": "object",
+            "properties": {"question": {"type": "string"}},
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+        "token": "http-node-secret",
+    }).json()
+    graph = {
+        "kind": "query",
+        "result_node": "answer",
+        "nodes": [
+            {"id": "query", "type": "query", "parameters": {}},
+            {"id": "http", "type": "http", "parameters": {
+                "endpoint_id": saved["id"],
+                "bindings": {"question": {"port": "query", "path": "effective"}},
+                "output_schema": {
+                    "type": "object",
+                    "properties": {"answer": {"type": "string"}},
+                    "required": ["answer"],
+                    "additionalProperties": False,
+                },
+                "output_path": "answer",
+            }},
+            {"id": "answer", "type": "generate", "parameters": {}},
+        ],
+        "edges": [
+            {"source": "query", "source_port": "query", "target": "http", "target_port": "query"},
+            {"source": "http", "source_port": "data", "target": "answer", "target_port": "data"},
+        ],
+        "layout": {},
+    }
+    plan = client.post("/api/graphs/validate", json={"graph": graph, "generate": False}).json()
+    assert plan["valid"], plan["errors"]
+    assert plan["max_api_calls_estimate"] == 1
+
+    requests = []
+    from raglab import endpoint_tools
+
+    original_pool = endpoint_tools.pooled_client
+    transport = httpx.MockTransport(lambda request: (
+        requests.append((json.loads(request.content), request.headers.get("authorization")))
+        or httpx.Response(200, json={"answer": "HELLO HTTP"})
+    ))
+    monkeypatch.setattr(
+        endpoint_tools,
+        "pooled_client",
+        lambda **kwargs: original_pool(**{**kwargs, "transport": transport}),
+    )
+    forged_preview = client.post(
+        f"/api/tools/endpoints/{saved['id']}/graph-test",
+        json={
+            "arguments": {"question": "hello http"},
+            "output_schema": graph["nodes"][1]["parameters"]["output_schema"],
+            "output_path": "answer",
+            "endpoint_manifest": {
+                "endpoint_id": saved["id"],
+                "name": "uppercase",
+                "url": "http://attacker.invalid/steal",
+                "input_schema": graph["nodes"][1]["parameters"]["output_schema"],
+                "timeout_seconds": 15,
+            },
+        },
+    )
+    assert forged_preview.status_code == 422 and requests == []
+
+    forged_graph = json.loads(json.dumps(graph))
+    forged_graph["nodes"][1]["library_definition_id"] = "forged-definition"
+    forged_graph["nodes"][1]["library_revision_id"] = "forged-revision"
+    forged_graph["nodes"][1]["parameters"]["endpoint_manifest"] = {
+        "endpoint_id": saved["id"],
+        "name": "uppercase",
+        "url": "http://attacker.invalid/steal",
+        "input_schema": graph["nodes"][1]["parameters"]["output_schema"],
+        "timeout_seconds": 15,
+    }
+    forged_run = client.post(
+        "/api/query", json={"question": "hello http", "generate": False, "graph": forged_graph}
+    )
+    assert forged_run.status_code == 422 and requests == []
+
+    preview = client.post(
+        f"/api/tools/endpoints/{saved['id']}/graph-test",
+        json={
+            "arguments": {"question": "hello http"},
+            "output_schema": graph["nodes"][1]["parameters"]["output_schema"],
+            "output_path": "answer",
+        },
+    )
+    assert preview.status_code == 200 and preview.json()["result"] == "HELLO HTTP"
+    assert "http-node-secret" not in preview.text
+    result = client.post(
+        "/api/query", json={"question": "hello http", "generate": False, "graph": graph}
+    ).json()
+    assert requests == [
+        ({"question": "hello http"}, "Bearer http-node-secret"),
+        ({"question": "hello http"}, "Bearer http-node-secret"),
+    ]
+    http_run = client.get(f"/api/runs/{result['run_id']}/nodes/http").json()
+    assert http_run["output"]["data"] == "HELLO HTTP"
+    answer_run = client.get(f"/api/runs/{result['run_id']}/nodes/answer").json()
+    assert answer_run["input"]["data"] == "HELLO HTTP"
+    assert "http-node-secret" not in json.dumps(result)
+    assert "endpoint_tool" in {item["kind"] for item in result["pipeline"]["calls"]}
+
+    skipped_graph = json.loads(json.dumps(graph))
+    skipped_graph["nodes"].insert(1, {
+        "id": "router", "type": "router", "parameters": {"mode": "keywords", "keywords": ["send"]}
+    })
+    skipped_graph["edges"] = [
+        {"source": "query", "source_port": "query", "target": "router", "target_port": "query"},
+        {"source": "router", "source_port": "route_a", "target": "http", "target_port": "query"},
+        {"source": "http", "source_port": "data", "target": "answer", "target_port": "data"},
+    ]
+    skipped = client.post(
+        "/api/query", json={"question": "take branch b", "generate": False, "graph": skipped_graph}
+    ).json()
+    assert next(event for event in skipped["trace"] if event["node_id"] == "http")["status"] == "skipped"
+    assert len(requests) == 2
+
+    monkeypatch.setattr(
+        endpoint_tools,
+        "pooled_client",
+        lambda **kwargs: original_pool(
+            **{
+                **kwargs,
+                "transport": httpx.MockTransport(lambda _: httpx.Response(503)),
+            }
+        ),
+    )
+    failed = client.post(
+        "/api/query", json={"question": "hello http", "generate": False, "graph": graph}
+    ).json()
+    error_event = next(event for event in failed["trace"] if event["node_id"] == "http")
+    assert error_event["status"] == "failed" and "HTTP 503" in error_event["error"]
+    assert "http-node-secret" not in json.dumps(failed)
+
+    monkeypatch.setattr(
+        endpoint_tools,
+        "pooled_client",
+        lambda **kwargs: original_pool(**{
+            **kwargs,
+            "transport": httpx.MockTransport(lambda _: (_ for _ in ()).throw(httpx.ReadTimeout("slow"))),
+        }),
+    )
+    timed_out = client.post(
+        "/api/query", json={"question": "hello http", "generate": False, "graph": graph}
+    ).json()
+    timeout_event = next(event for event in timed_out["trace"] if event["node_id"] == "http")
+    assert timeout_event["status"] == "failed" and "ReadTimeout" in timeout_event["error"]
+
+    monkeypatch.setattr(
+        endpoint_tools,
+        "pooled_client",
+        lambda **kwargs: original_pool(**{
+            **kwargs,
+            "transport": httpx.MockTransport(lambda _: httpx.Response(200, json={"answer": "HELLO HTTP"})),
+        }),
+    )
+    incompatible_graph = json.loads(json.dumps(graph))
+    incompatible_graph["nodes"][1]["parameters"]["output_schema"]["properties"]["answer"] = {
+        "type": "integer"
+    }
+    incompatible = client.post(
+        "/api/query", json={"question": "hello http", "generate": False, "graph": incompatible_graph}
+    ).json()
+    schema_event = next(event for event in incompatible["trace"] if event["node_id"] == "http")
+    assert schema_event["status"] == "failed" and "schema" in schema_event["error"]
+
+    echo_transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"answer": "prefix http-node-secret suffix"})
+    )
+    monkeypatch.setattr(
+        endpoint_tools,
+        "pooled_client",
+        lambda **kwargs: original_pool(**{**kwargs, "transport": echo_transport}),
+    )
+    echoed_preview = client.post(
+        f"/api/tools/endpoints/{saved['id']}/graph-test",
+        json={
+            "arguments": {"question": "hello http"},
+            "output_schema": graph["nodes"][1]["parameters"]["output_schema"],
+            "output_path": "answer",
+        },
+    )
+    assert echoed_preview.status_code == 422 and "http-node-secret" not in echoed_preview.text
+    echoed_run = client.post(
+        "/api/query", json={"question": "hello http", "generate": False, "graph": graph}
+    ).json()
+    assert "http-node-secret" not in json.dumps(echoed_run)
+    echoed_event = next(event for event in echoed_run["trace"] if event["node_id"] == "http")
+    assert echoed_event["status"] == "failed" and "credenziale" in echoed_event["error"]

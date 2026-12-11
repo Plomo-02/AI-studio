@@ -52,6 +52,32 @@ class InlineMCPConnectionRef(Contract):
         return value
 
 
+class AgentOutputField(Contract):
+    name: str = Field(min_length=1, max_length=48, pattern=r"^[A-Za-z][A-Za-z0-9_]*$")
+    type: Literal["Boolean", "Integer", "Number", "String", "Object", "Array"]
+
+
+class StrategyEndpoint(Contract):
+    node_id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    port: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+class ConditionConfig(Contract):
+    operation: Literal["is_true"] = "is_true"
+
+
+class RepeatConfig(Contract):
+    body_graph: dict[str, Any]
+    inputs: dict[str, StrategyEndpoint] = Field(default_factory=dict, max_length=16)
+    outputs: dict[str, StrategyEndpoint] = Field(default_factory=dict, max_length=16)
+    state_input: StrategyEndpoint
+    state_output: StrategyEndpoint
+    continue_output: StrategyEndpoint
+    initial_state: dict[str, Any] = Field(default_factory=dict)
+    max_iterations: int = Field(default=3, ge=1, le=8)
+    limit_outcome: Literal["last_result", "error"] = "last_result"
+
+
 class AgentConfig(Contract):
     prompt: str = Field(
         default="Rispondi alla domanda in italiano. Usa gli strumenti collegati quando servono.",
@@ -74,11 +100,27 @@ class AgentConfig(Contract):
     skills: tuple[InlineSkillRef, ...] = Field(default=(), max_length=50)
     inline_tools: InlineToolsSpec | None = None
     inline_mcp_connections: tuple[InlineMCPConnectionRef, ...] = Field(default=(), max_length=32)
+    output_fields: tuple[AgentOutputField, ...] = Field(default=(), max_length=16)
+    strategy_graph: dict[str, Any] | None = None
+    strategy_inputs: dict[str, StrategyEndpoint] = Field(default_factory=dict, max_length=16)
+    strategy_outputs: dict[str, StrategyEndpoint] = Field(default_factory=dict, max_length=24)
 
     @model_validator(mode="after")
     def candidate_budget(self) -> "AgentConfig":
         if self.retrieval_mode == "hybrid" and self.candidate_k < self.top_k:
             raise ValueError("candidate_k deve essere almeno top_k per la ricerca ibrida")
+        names = [item.name for item in self.output_fields]
+        reserved = {"answer", "query", "evidence", "data", "diagnostics"}
+        if len(names) != len(set(names)) or set(names) & reserved:
+            raise ValueError("I nomi dei campi di output devono essere univoci e non riservati")
+        if self.strategy_graph is None:
+            if self.strategy_inputs or self.strategy_outputs:
+                raise ValueError("I binding richiedono una strategy_graph")
+        else:
+            if "answer" not in self.strategy_outputs:
+                raise ValueError("La strategia deve associare l'uscita answer")
+            if not set(names).issubset(self.strategy_outputs):
+                raise ValueError("La strategia deve associare tutte le uscite dichiarate")
         return self
 
 
@@ -151,7 +193,141 @@ class MergeConfig(Contract):
     top_k: int = Field(default=20, ge=1, le=200)
 
 
+class PythonBinding(Contract):
+    port: Literal["query", "data", "previous"]
+    path: str = Field(default="", max_length=200, pattern=r"^(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?$")
+
+
+class PythonNodeConfig(Contract):
+    code: str = Field(
+        default="def run(args, context):\n    return {\"value\": args[\"question\"]}\n",
+        min_length=1,
+        max_length=100_000,
+    )
+    bindings: dict[str, PythonBinding] = Field(
+        default_factory=lambda: {"question": PythonBinding(port="query", path="effective")},
+        min_length=1,
+        max_length=32,
+    )
+    output_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object"}, max_length=64)
+    output_path: str = Field(
+        default="",
+        max_length=200,
+        pattern=r"^(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?$",
+    )
+    timeout_seconds: float = Field(default=10, ge=1, le=30)
+    max_output_bytes: int = Field(default=65536, ge=1024, le=262144)
+
+    @model_validator(mode="after")
+    def validate_code_and_schema(self):
+        import ast
+
+        from raglab.python_tools import _validate_draft2020_schema
+
+        try:
+            tree = ast.parse(self.code)
+        except SyntaxError as error:
+            raise ValueError(f"Errore di sintassi Python alla riga {error.lineno}: {error.msg}") from None
+        if not any(isinstance(item, ast.FunctionDef) and item.name == "run" for item in tree.body):
+            raise ValueError("Lo script deve definire def run(args, context)")
+        for name in self.bindings:
+            if not name or not name[0].isalpha() or not all(char.isalnum() or char == "_" for char in name):
+                raise ValueError("I nomi degli argomenti devono essere identificatori Python semplici")
+        _validate_draft2020_schema(self.output_schema)
+        return self
+
+
+class HttpEndpointManifest(Contract):
+    endpoint_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: str = Field(min_length=1, max_length=64)
+    url: str = Field(min_length=1, max_length=2000)
+    input_schema: dict[str, Any]
+    timeout_seconds: float = Field(ge=1, le=60)
+
+
+class HttpNodeConfig(Contract):
+    endpoint_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    endpoint_manifest: HttpEndpointManifest | None = None
+    bindings: dict[str, PythonBinding] = Field(
+        default_factory=lambda: {"question": PythonBinding(port="query", path="effective")},
+        min_length=1,
+        max_length=32,
+    )
+    output_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object"}, max_length=64)
+    output_path: str = Field(
+        default="",
+        max_length=200,
+        pattern=r"^(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?$",
+    )
+
+    @model_validator(mode="after")
+    def validate_output_schema(self):
+        from raglab.python_tools import _validate_draft2020_schema
+
+        if self.endpoint_manifest and self.endpoint_manifest.endpoint_id != self.endpoint_id:
+            raise ValueError("Il manifest HTTP deve riferirsi all'endpoint selezionato")
+        _validate_draft2020_schema(self.output_schema)
+        return self
+
+
 AGENTS = {"agent", "react_agent", "self_rag", "reflection_agent", "agent_loop"}
+
+
+def agent_output_ports(parameters: dict[str, Any] | None) -> dict[str, str]:
+    """Return the declared typed outputs for an agent configuration."""
+    fields = (parameters or {}).get("output_fields", ())
+    strategy_outputs = (parameters or {}).get("strategy_outputs", {})
+    if not fields and "data" not in strategy_outputs:
+        return {}
+    result = {"data": "Data"}
+    for item in fields:
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("type"), str):
+            result[item["name"]] = item["type"]
+    return result
+
+
+def attach_validated_agent_outputs(
+    node_id: str, parameters: dict[str, Any], result: dict[str, Any]
+) -> dict[str, Any]:
+    fields = (parameters or {}).get("output_fields", ())
+    if not fields:
+        return result
+    from jsonschema import Draft202012Validator
+    from referencing import Registry
+
+    json_types = {
+        "Boolean": "boolean",
+        "Integer": "integer",
+        "Number": "number",
+        "String": "string",
+        "Object": "object",
+        "Array": "array",
+    }
+    properties = {item["name"]: {"type": json_types[item["type"]]} for item in fields}
+    schema = {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+    values = result.get("diagnostics", {}).get("responses", [])
+    final = next(
+        (
+            item
+            for item in reversed(values)
+            if item.get("stage") == "act" and item.get("action") == "final"
+        ),
+        {},
+    )
+    data = final.get("data")
+    try:
+        Draft202012Validator(schema, registry=Registry()).validate(data)
+    except Exception as error:
+        details = getattr(error, "message", "output non valido")
+        path = next(iter(getattr(error, "path", ())), None)
+        field = str(path) if path is not None else next(iter(properties), "data")
+        raise ValueError(f"{node_id}.{field}: output agent non valido ({details})") from None
+    return {**result, "data": data, **data}
 NEW_PARAMETERS = {
     **dict.fromkeys(AGENTS, AgentConfig),
     "agent_loop": LoopConfig,
@@ -164,6 +340,10 @@ NEW_PARAMETERS = {
     "evidence_merge": MergeConfig,
     "answer_merge": None,
     "index_ref": IndexRefConfig,
+    "python": PythonNodeConfig,
+    "http": HttpNodeConfig,
+    "condition": ConditionConfig,
+    "repeat": RepeatConfig,
 }
 NEW_PORTS = {
     **{
@@ -176,6 +356,7 @@ NEW_PORTS = {
                 "tools": "Toolset",
                 "mcp": "Toolset",
                 "model": "ModelRef",
+                "data": "Data",
             },
             {"answer": "Answer", "query": "Query", "evidence": "Evidence[]"},
         )
@@ -195,19 +376,37 @@ NEW_PORTS = {
     "tools_merge": ({"a": "Toolset", "b": "Toolset"}, {"tools": "Toolset"}),
     "evidence_merge": ({"a": "Evidence[]", "b": "Evidence[]"}, {"evidence": "Evidence[]"}),
     "answer_merge": ({"a": "Answer", "b": "Answer"}, {"answer": "Answer"}),
+    "python": ({"query": "Query", "data": "Data", "previous": "Answer"}, {"data": "Data"}),
+    "http": ({"query": "Query", "data": "Data", "previous": "Answer"}, {"data": "Data"}),
+    "condition": ({"value": "Boolean"}, {"true": "Control", "false": "Control"}),
+    "repeat": (
+        {"query": "Query", "evidence": "Evidence[]", "data": "Data", "state": "Data"},
+        {"answer": "Answer", "evidence": "Evidence[]", "data": "Data"},
+    ),
 }
 OPTIONAL_INPUTS = {
-    **{kind: {"index", "evidence", "previous", "tools", "mcp", "model"} for kind in AGENTS},
-    "self_rag": {"evidence", "previous", "tools", "mcp", "model"},
+    **{kind: {"query", "index", "evidence", "previous", "tools", "mcp", "model", "data"} for kind in AGENTS},
+    "self_rag": {"evidence", "previous", "tools", "mcp", "model", "data"},
     "router": {"previous"},
     "decision": {"previous"},
     "complexity_router": {"previous"},
-    "generate": {"model"},
     "tools_merge": {"a", "b"},
     "evidence_merge": {"a", "b"},
     "answer_merge": {"a", "b"},
+    "repeat": {"query", "evidence", "state", "data"},
     "graph_retrieve": {"plan"},
+    "python": {"query", "data", "previous"},
+    "http": {"query", "data", "previous"},
+    "generate": {"query", "context", "evidence", "previous", "model", "data"},
 }
+
+CONTROL_RECEIVERS = AGENTS | {
+    "rewrite", "multi_query", "hyde", "graph_agent", "retrieve", "graph_retrieve", "mmr",
+    "rerank", "context", "generate", "router", "complexity_router", "decision", "tools",
+    "mcp_tools", "tools_merge", "evidence_merge", "answer_merge", "python", "http", "repeat",
+}
+for _kind in CONTROL_RECEIVERS:
+    OPTIONAL_INPUTS.setdefault(_kind, set()).add("control")
 
 
 def is_composable(graph):

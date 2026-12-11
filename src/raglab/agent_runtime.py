@@ -488,8 +488,10 @@ def _execute_agent_steps(
             available_tools=list(tools.catalog),
             warnings=warnings,
         )
+    query_text = query.effective if query is not None else ""
+    query_text = query_text or ""
     if kind == "self_rag":
-        initial, _ = retrieve(index, store, query.effective, retrieval_config, embedder)
+        initial, _ = retrieve(index, store, query_text, retrieval_config, embedder)
         hits.extend(initial)
 
     def context():
@@ -536,9 +538,16 @@ def _execute_agent_steps(
                     " Nessun indice collegato: non è possibile eseguire nuove ricerche "
                     "(imposta retrieve=false)."
                 )
+        elif config.output_fields:
+            fields = ", ".join(f"{field.name}: {field.type}" for field in config.output_fields)
+            system += (
+                " Include a data object in the final JSON response with exactly these declared "
+                f"fields: {fields}."
+            )
         payload = {
-            "question": query.effective,
+            "question": query_text,
             "previous": inputs.get("previous").text if inputs.get("previous") else None,
+            "data": inputs.get("data"),
             "sources": ctx["text"],
             "tools": list(tools.catalog.values()),
             "observations": history,
@@ -574,6 +583,7 @@ def _execute_agent_steps(
                         "query",
                         "feedback",
                         "answer_kind",
+                        "data",
                     )
                     if key in value
                 },
@@ -663,7 +673,7 @@ def _execute_agent_steps(
                 more, _ = retrieve(
                     index,
                     store,
-                    str(critique.get("query") or query.effective)[:4000],
+                    str(critique.get("query") or query_text)[:4000],
                     retrieval_config,
                     embedder,
                 )
@@ -824,6 +834,7 @@ def run_loop(
             "evidence": result["evidence"],
         }
     accepted = iterations[-1]["accepted"]
+    final_responses = result["diagnostics"].get("responses", [])
     if not accepted and config.on_limit == "abstain":
         result["answer"] = Answer(
             text="Il loop ha raggiunto il limite senza una risposta approvata dal revisore.", abstained=True
@@ -836,6 +847,7 @@ def run_loop(
         "tool_calls": tool_calls,
         "available_tools": result["diagnostics"]["available_tools"],
         "configuration": config.model_dump(mode="json"),
+        "responses": final_responses,
         "memory": memory,
         "reason": f"{len(iterations)} iterazioni · "
         + ("risposta approvata" if accepted else "limite raggiunto"),

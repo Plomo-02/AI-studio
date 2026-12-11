@@ -324,15 +324,24 @@ def query(
     conversation_id=None,
     conversation_revision=None,
 ) -> dict:
-    if not question.strip():
-        raise ValueError("Domanda vuota")
-    if counter.file_hash != index.tokenizer_hash:
-        raise ValueError("Tokenizer diverso da quello usato per l'indice")
-    graph = (graph or default_graphs(index.chunk_config, config)[1]).normalized()
+    if graph is None:
+        if not question.strip():
+            raise ValueError("Domanda vuota")
+        if index is None:
+            raise ValueError("Indice non selezionato")
+        graph = default_graphs(index.chunk_config, config)[1]
+    graph = graph.normalized()
     if graph.kind != "query":
         raise ValueError("Serve un grafo query")
     graph.validate_graph()
     from raglab.agent_models import is_composable
+
+    if not question.strip() and not is_composable(graph):
+        raise ValueError("Domanda vuota")
+    if index is None and not is_composable(graph):
+        raise ValueError("Indice non selezionato")
+    if index is not None and counter.file_hash != index.tokenizer_hash:
+        raise ValueError("Tokenizer diverso da quello usato per l'indice")
 
     if is_composable(graph):
         from raglab.composable import query as composable_query

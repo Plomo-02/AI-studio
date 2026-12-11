@@ -191,7 +191,17 @@ def set_path(target, path, value):
     target[keys[-1]] = value
 
 
-def _multi_graph_variants(body):
+def _graph_variant_fingerprint(graph: Graph, chunks: dict, store) -> str:
+    material = {"graph": graph.semantic_hash(), "chunks": chunks}
+    if store is not None:
+        from raglab.graph_revisions import effective_revision_signature
+
+        if signature := effective_revision_signature(graph, store):
+            material["effective_dependencies"] = signature
+    return digest(material)
+
+
+def _multi_graph_variants(body, store):
     if body.axes or body.structural_toggles:
         raise ValueError("Il confronto multi-grafo valuta i grafi salvati così come sono, senza assi")
     if len(body.candidate_graphs) < 2:
@@ -216,7 +226,7 @@ def _multi_graph_variants(body):
         }
         try:
             normalized.validate_graph()
-            fingerprint = digest({"graph": normalized.semantic_hash(), "chunks": {}})
+            fingerprint = _graph_variant_fingerprint(normalized, {}, store)
             if fingerprint in seen and i > 0:
                 candidate["error"] = "Grafo identico a una configurazione già presente nel confronto"
             seen.add(fingerprint)
@@ -463,7 +473,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
 
 def variants(body, base, store):
     if body.mode == "multi_graph":
-        return _multi_graph_variants(body)
+        return _multi_graph_variants(body, store)
     if body.candidate_graphs:
         raise ValueError("I grafi candidati appartengono solo alla modalità Confronta grafi salvati")
     if not body.axes and not body.structural_toggles:
@@ -507,7 +517,7 @@ def variants(body, base, store):
             "chunking": {},
         }
     ]
-    seen = {digest({"graph": graph.semantic_hash(), "chunks": {}})}
+    seen = {_graph_variant_fingerprint(graph, {}, store)}
     combo_index = 0
     for t_vals in toggle_combos:
         off_nodes = {
@@ -547,7 +557,7 @@ def variants(body, base, store):
                             "Per confrontare chunking semantico usa versioni di indice già preparate, "
                             "variando index_id"
                         )
-                fingerprint = digest({"graph": configured.semantic_hash(), "chunks": chunks})
+                fingerprint = _graph_variant_fingerprint(configured, chunks, store)
                 if fingerprint in seen:
                     continue
                 seen.add(fingerprint)
@@ -714,20 +724,27 @@ def _trial_cache_key(
     objective: str,
     evaluation_k: int,
     provider_signature: dict,
+    *,
+    store=None,
 ) -> str:
-    return digest(
-        {
-            "v": 2,
-            "graph_hash": Graph.model_validate(graph_raw).semantic_hash(),
-            "index_id": index_id,
-            "question_id": question.id,
-            "question_hash": digest(question.model_dump(mode="json")),
-            "generate": generate_flag,
-            "objective": objective,
-            "evaluation_k": evaluation_k,
-            "provider_signature": provider_signature,
-        }
-    )
+    graph = Graph.model_validate(graph_raw)
+    material = {
+        "v": 2,
+        "graph_hash": graph.semantic_hash(),
+        "index_id": index_id,
+        "question_id": question.id,
+        "question_hash": digest(question.model_dump(mode="json")),
+        "generate": generate_flag,
+        "objective": objective,
+        "evaluation_k": evaluation_k,
+        "provider_signature": provider_signature,
+    }
+    if store is not None:
+        from raglab.graph_revisions import effective_revision_signature
+
+        if revision_signature := effective_revision_signature(graph, store):
+            material["node_revisions"] = revision_signature
+    return digest(material)
 
 
 def _read_cached_trial(store, key: str) -> dict | None:
@@ -1020,6 +1037,7 @@ def plan(
                     check_obj,
                     body.evaluation_k,
                     sig,
+                    store=store,
                 )
                 if _read_cached_trial(store, key) is not None:
                     est_cache_hits += 1
@@ -1210,6 +1228,7 @@ def search(
             effective_objective,
             body.evaluation_k,
             sig,
+            store=store,
         )
         if not body.ignore_cache:
             cached = _read_cached_trial(store, cache_key)

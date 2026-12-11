@@ -195,9 +195,41 @@ def call_endpoint(tool, arguments, *, ledger=None, transport=None):
     return ledger.call("endpoint_tool", 0, perform)[0] if ledger else perform()[0]
 
 
+def same_endpoint_origin(current_url: str, revision_url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    current, revision = urlsplit(current_url), urlsplit(revision_url)
+    current_port = current.port or (443 if current.scheme == "https" else 80)
+    revision_port = revision.port or (443 if revision.scheme == "https" else 80)
+    return (
+        current.scheme.casefold(), (current.hostname or "").casefold(), current_port
+    ) == (
+        revision.scheme.casefold(), (revision.hostname or "").casefold(), revision_port
+    )
+
+
 class ToolTest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     arguments: dict = Field(default_factory=dict)
+
+
+class GraphEndpointTest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    arguments: dict = Field(default_factory=dict)
+    library_revision_id: str | None = Field(default=None, min_length=1, max_length=64)
+    output_schema: dict = Field(default_factory=lambda: {"type": "object"})
+    output_path: str = Field(
+        default="",
+        max_length=200,
+        pattern=r"^(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?$",
+    )
+
+    @field_validator("output_schema")
+    @classmethod
+    def valid_output_schema(cls, value):
+        from raglab.python_tools import _validate_draft2020_schema
+
+        return _validate_draft2020_schema(value)
 
 
 def install(app, store):
@@ -242,4 +274,37 @@ def install(app, store):
         try:
             return {"result": call_endpoint(endpoint(store, identifier, private=True), body.arguments)}
         except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.post("/api/tools/endpoints/{identifier}/graph-test")
+    def test_graph_node(identifier: str, body: GraphEndpointTest):
+        from raglab.graph_values import validate_json_output
+
+        try:
+            tool = endpoint(store, identifier, private=True)
+            if body.library_revision_id:
+                from raglab.agent_models import NEW_PARAMETERS, HttpEndpointManifest
+
+                saved = store.load_node_definition(body.library_revision_id)
+                if saved["node_type"] != "http" or saved["parameters"].get("endpoint_id") != identifier:
+                    raise ValueError("La revisione HTTP non corrisponde all'endpoint selezionato")
+                config = NEW_PARAMETERS["http"].model_validate(saved["parameters"])
+                manifest = HttpEndpointManifest.model_validate(config.endpoint_manifest)
+                if not same_endpoint_origin(tool["url"], manifest.url):
+                    raise ValueError(
+                        "Origine endpoint cambiata: aggiorna la revisione prima di inviare la credenziale"
+                    )
+                tool.update(manifest.model_dump(exclude={"endpoint_id"}))
+            result = call_endpoint(tool, body.arguments)
+            return {
+                "result": validate_json_output(
+                    body.output_schema,
+                    body.output_path,
+                    result,
+                    secret=tool.get("token") or None,
+                )
+            }
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        except GenerationError as error:
             raise HTTPException(422, str(error)) from None

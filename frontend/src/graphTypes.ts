@@ -1,10 +1,71 @@
-export type GraphNode = { id: string; type: string; parameters: Record<string, unknown> };
+export type GraphNode = { id: string; type: string; parameters: Record<string, unknown>; library_definition_id?: string; library_revision_id?: string; library_source_revision_id?: string };
 export type GraphEdge = { source: string; source_port: string; target: string; target_port: string };
 export type Graph = { schema_version: 1; kind: 'query'; result_node?: string; nodes: GraphNode[]; edges: GraphEdge[]; layout: Record<string, { x: number; y: number; reverse?: boolean }> };
 export type NodeDefinition = { type: string; label: string; description: string; cost: string; category?: string; category_label?: string; inputs: Record<string, string>; outputs: Record<string, string>; defaults: Record<string, unknown>; optional: boolean; optional_inputs?: string[] };
-export type GraphPlanError = { code: string; message: string; node_id: string | null };
-export type GraphPlan = { valid: boolean; errors?: GraphPlanError[]; draft?: boolean; graph_hash: string | null; order: string[]; index_id?: string | null; index_refs?: Record<string, string>; requires_dense_index: boolean; requires_llm?: boolean; dense_ready: boolean; knowledge_ready: boolean; knowledge_vectors_ready: boolean; knowledge_graph_id: string | null; max_search_queries: number; max_api_calls_estimate: number; can_run: boolean; warnings: string[]; cache_note: string };
+export type GraphPlanError = { code: string; message: string; node_id: string | null; node_path?: string[] };
+export type GraphPlan = { valid: boolean; errors?: GraphPlanError[]; draft?: boolean; graph_hash: string | null; order: string[]; index_id?: string | null; index_refs?: Record<string, string>; requires_index?: boolean; requires_question?: boolean; requires_dense_index: boolean; requires_llm?: boolean; dense_ready: boolean; knowledge_ready: boolean; knowledge_vectors_ready: boolean; knowledge_graph_id: string | null; max_search_queries: number; max_api_calls_estimate: number; can_run: boolean; warnings: string[]; cache_note: string };
 export type GraphVersion = { id: string; name: string; created_at: string };
+
+const AGENT_KINDS = new Set(['agent', 'react_agent', 'self_rag', 'reflection_agent', 'agent_loop']);
+
+export function effectiveNodeDefinition<T extends { type?: string; inputs: Record<string, string>; outputs: Record<string, string> }>(
+  definition: T,
+  parameters: Record<string, unknown>,
+): T {
+  if (!definition.type || !AGENT_KINDS.has(definition.type)) return definition;
+  const fields = Array.isArray(parameters.output_fields) ? parameters.output_fields : [];
+  const outputs = { ...definition.outputs };
+  if (fields.length) outputs.data = 'Data';
+  for (const raw of fields) {
+    if (!raw || typeof raw !== 'object') continue;
+    const field = raw as { name?: unknown; type?: unknown };
+    if (typeof field.name === 'string' && typeof field.type === 'string') outputs[field.name] = field.type;
+  }
+  return { ...definition, outputs: outputs as T['outputs'] };
+}
+
+export function compatiblePortTypes(sourceType: string, targetType: string): boolean {
+  return sourceType === targetType || targetType === 'Data' &&
+    ['Boolean', 'Integer', 'Number', 'String', 'Object', 'Array'].includes(sourceType);
+}
+
+export type RevisionPortProblem = { edge: GraphEdge; message: string };
+
+/** Check every preserved edge incident to a node without relying on whole-graph validity. */
+export function incompatibleRevisionEdges(
+  graph: Graph,
+  nodeId: string,
+  nextDefinition: NodeDefinition,
+  nextParameters: Record<string, unknown>,
+  definitions: NodeDefinition[],
+): RevisionPortProblem[] {
+  const byId = new Map(graph.nodes.map(node => [node.id, node]));
+  const byType = new Map(definitions.map(definition => [definition.type, definition]));
+  const next = effectiveNodeDefinition(nextDefinition, nextParameters);
+  const problems: RevisionPortProblem[] = [];
+
+  for (const edge of graph.edges.filter(item => item.source === nodeId || item.target === nodeId)) {
+    const source = byId.get(edge.source);
+    const target = byId.get(edge.target);
+    const sourceBase = edge.source === nodeId ? next : source ? byType.get(source.type) : undefined;
+    const targetBase = edge.target === nodeId ? next : target ? byType.get(target.type) : undefined;
+    const sourceDefinition = sourceBase && source
+      ? edge.source === nodeId ? sourceBase : effectiveNodeDefinition(sourceBase, source.parameters)
+      : undefined;
+    const targetDefinition = targetBase && target
+      ? edge.target === nodeId ? targetBase : effectiveNodeDefinition(targetBase, target.parameters)
+      : undefined;
+    const sourceType = sourceDefinition?.outputs[edge.source_port];
+    const targetType = targetDefinition?.inputs[edge.target_port];
+    if (sourceType && targetType && compatiblePortTypes(sourceType, targetType)) continue;
+    const link = `${edge.source}.${edge.source_port} → ${edge.target}.${edge.target_port}`;
+    problems.push({
+      edge,
+      message: `${link}: ${sourceType ?? 'missing output'} → ${targetType ?? 'missing input'}`,
+    });
+  }
+  return problems;
+}
 
 export function pipelineOrder(graph: Graph): string[] {
   const seen = new Set<string>(); const result: string[] = [];
@@ -62,7 +123,8 @@ export function removeNodeWithAutoSplice(graph: Graph, nodeId: string, definitio
 
   const byId = new Map(graph.nodes.map(n => [n.id, n]));
   const defByType = new Map((definitions ?? []).map(d => [d.type, d]));
-  const targetPorts = defByType.get(target.type) ?? PASS_THROUGH_PORTS[target.type];
+    const targetBase = defByType.get(target.type) ?? PASS_THROUGH_PORTS[target.type];
+    const targetPorts = targetBase ? effectiveNodeDefinition(targetBase, target.parameters) : undefined;
   const incoming = graph.edges.filter(e => e.target === nodeId);
   const outgoing = graph.edges.filter(e => e.source === nodeId);
   const baseEdges = graph.edges.filter(e => e.source !== nodeId && e.target !== nodeId);
@@ -78,9 +140,11 @@ export function removeNodeWithAutoSplice(graph: Graph, nodeId: string, definitio
 
     const srcNode = byId.get(match.source);
     const dstNode = byId.get(outEdge.target);
-    const srcType = srcNode ? defByType.get(srcNode.type)?.outputs[match.source_port] : undefined;
-    const dstType = dstNode ? defByType.get(dstNode.type)?.inputs[outEdge.target_port] : undefined;
-    if (srcType && dstType && srcType !== dstType) continue;
+    const srcBase = srcNode ? defByType.get(srcNode.type) : undefined;
+    const dstBase = dstNode ? defByType.get(dstNode.type) : undefined;
+    const srcType = srcNode && srcBase ? effectiveNodeDefinition(srcBase, srcNode.parameters).outputs[match.source_port] : undefined;
+    const dstType = dstNode && dstBase ? effectiveNodeDefinition(dstBase, dstNode.parameters).inputs[outEdge.target_port] : undefined;
+    if (srcType && dstType && !compatiblePortTypes(srcType, dstType)) continue;
 
     const targetKey = `${outEdge.target}\0${outEdge.target_port}`;
     if (occupiedTargets.has(targetKey)) continue;

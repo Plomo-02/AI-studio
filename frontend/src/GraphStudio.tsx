@@ -88,6 +88,9 @@ import {
   duplicateNode,
   graphSemanticSignature,
   graphSignature,
+  compatiblePortTypes,
+  effectiveNodeDefinition,
+  incompatibleRevisionEdges,
   insertOptional,
   isGraphDirty,
   isValidNodeId,
@@ -99,6 +102,7 @@ import {
   type Graph,
   type GraphEdge,
   type GraphPlan,
+  type GraphNode,
   type GraphVersion,
   type NodeDefinition,
 } from './graphTypes';
@@ -107,7 +111,33 @@ import { LiveTrace, type LiveEvent } from './LiveTrace';
 import { RewriteFields } from './MemoryFields';
 import type { Conversation } from './memoryTypes';
 import { NodePalette } from './NodePalette';
+import { NodeRevisionFields } from './NodeRevisionFields';
+import { SaveNodeToLibrary } from './SaveNodeToLibrary';
+import { StrategyBindingsPanel } from './StrategyBindingsPanel';
+import { RepeatNodeFields } from './RepeatNodeFields';
+import {
+  activeStrategyLevel,
+  commitActiveStrategyGraph,
+  createStrategySession,
+  enterStrategy,
+  leaveStrategy,
+  rootStrategyGraph,
+  strategyBreadcrumbs,
+  strategyHistoryKey,
+  visibleNodeDefinitions,
+  splitStrategyTracePath,
+  type GraphViewport,
+  type StrategyEditorSession,
+} from './strategyNavigation';
+import {
+  listNodeDefinitions,
+  loadNodeDefinition,
+  type NodeDefinitionSummary,
+  type SavedNodeDefinition,
+} from './nodeLibrary';
 import { ProviderOverrideField } from './ProviderOverrideField';
+import { PythonNodeFields } from './PythonNodeFields';
+import { HttpNodeFields } from './HttpNodeFields';
 import { RewriteResult } from './RewriteResult';
 import {
   INITIAL_STUDIO_PANEL_STATE,
@@ -125,6 +155,7 @@ import { collectConnectedToolNodes, summarizeAgentBadges } from './toolHelpers';
 import type { Example, Run, Status } from './types';
 import { useUIPreferences } from './uiPreferences';
 import { userStorage } from './userStorage';
+import { nodeRevisionKey, redactRunConfig, repeatExitSummary, resolveRunGraphNode } from './runRevisions';
 
 const ExperimentPanel = lazy(() => import('./ExperimentPanel').then(m => ({ default: m.ExperimentPanel })));
 const TechnicalExport = lazy(() => import('./TechnicalExport').then(m => ({ default: m.TechnicalExport })));
@@ -148,6 +179,8 @@ const fmtVersionDate = (value?: string) => {
     ? value
     : parsed.toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
 };
+const traceBranchRoute = (event: { diagnostics?: Record<string, unknown> }) =>
+  typeof event.diagnostics?.selected_route === 'string' ? event.diagnostics.selected_route : undefined;
 const edgeId = (e: GraphEdge) => `${e.source}.${e.source_port}-${e.target}.${e.target_port}`;
 
 type ArtifactView = { input: unknown; output: unknown; event: { error?: string }; calls: unknown[] };
@@ -156,6 +189,29 @@ function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   return Boolean(target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], dialog'));
+}
+
+function actionBindingProblems(
+  graph: Graph,
+  nodeId: string,
+  bindings: unknown,
+  definition: NodeDefinition,
+  externalPorts: Set<string>,
+): string[] {
+  if (!bindings || typeof bindings !== 'object' || Array.isArray(bindings)) return ['Bindings must be an object.'];
+  const problems: string[] = [];
+  for (const [argument, raw] of Object.entries(bindings as Record<string, unknown>)) {
+    const binding = raw && typeof raw === 'object' ? raw as { port?: unknown } : {};
+    if (typeof binding.port !== 'string' || !definition.inputs[binding.port]) {
+      problems.push(`Binding “${argument}” targets an inactive input.`);
+      continue;
+    }
+    const connected = graph.edges.some(edge => edge.target === nodeId && edge.target_port === binding.port);
+    if (!connected && !externalPorts.has(`${nodeId}.${binding.port}`)) {
+      problems.push(`Input “${binding.port}” is not connected.`);
+    }
+  }
+  return problems;
 }
 
 export function GraphStudio({
@@ -204,12 +260,18 @@ export function GraphStudio({
   localeRef.current = locale;
   const catalogLocaleRef = useRef<string | null>(null);
   const [definitions, setDefinitions] = useState<NodeDefinition[]>([]);
+  const [savedDefinitions, setSavedDefinitions] = useState<NodeDefinitionSummary[]>([]);
+  const [libraryWorkspaceId, setLibraryWorkspaceId] = useState('');
   const [templates, setTemplates] = useState<{ id: string; label: string }[]>([]);
   const [editorLoaded, setEditorLoaded] = useState(false);
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedId, setSelectedId] = useState('');
+  const [artifactScope, setArtifactScope] = useState<string[]>([]);
+  const [traceIteration, setTraceIteration] = useState<string | null>(null);
+  const [historicalNode, setHistoricalNode] = useState<{ run: Run; path: string[]; revisionPath: string[]; node: GraphNode | null } | null>(null);
   const [panelState, setPanelState] = useState<StudioPanelState>(INITIAL_STUDIO_PANEL_STATE);
+  const [strategySession, setStrategySession] = useState<StrategyEditorSession | null>(null);
   const { drawerTab, inspectorOpen } = panelState;
   const [paletteOpen, setPaletteOpen] = useState(() => window.innerWidth > 900);
   const [resultNode, setResultNode] = useState('generate');
@@ -260,6 +322,20 @@ export function GraphStudio({
   const [renameError, setRenameError] = useState('');
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
 
+  useEffect(() => {
+    setSavedDefinitions([]);
+    if (!active || !libraryWorkspaceId) return;
+    const controller = new AbortController();
+    listNodeDefinitions('', controller.signal)
+      .then(items => {
+        if (!controller.signal.aborted) setSavedDefinitions(items);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSavedDefinitions([]);
+      });
+    return () => controller.abort();
+  }, [active, libraryWorkspaceId]);
+
   const rf = useRef<ReactFlowInstance<StudioFlowNode, Edge> | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const upload = useRef<HTMLInputElement>(null);
@@ -267,26 +343,50 @@ export function GraphStudio({
   const executionAbortRef = useRef<AbortController | null>(null);
   const reconnectCheckedRef = useRef(false);
   const workspaceIdRef = useRef<string | null>(null);
+  const strategySessionRef = useRef<StrategyEditorSession | null>(null);
+  const strategyCacheRef = useRef<StrategyEditorSession['cachedLevels']>({});
+  const activeHistoryKeyRef = useRef('root');
+  const historyManagersRef = useRef(new Map<string, GraphHistory<Graph>>());
   const hydratingDraftRef = useRef(false);
   const syncLocalDraftOnHydrateRef = useRef(false);
   const draftSaveTimerRef = useRef<number | null>(null);
 
-  const historyRef = useRef<GraphHistory<Graph> | null>(null);
-  if (!historyRef.current) {
-    historyRef.current = new GraphHistory<Graph>(emptyGraph, {
+  function createHistoryManager(key: string, initial: Graph) {
+    const manager = new GraphHistory<Graph>(initial, {
       maxSize: 50,
       isEqual: (a, b) => graphSignature(a) === graphSignature(b),
       onChange: () => {
-        const h = historyRef.current;
-        if (h) setHistoryState({ canUndo: h.canUndo, canRedo: h.canRedo });
+        if (activeHistoryKeyRef.current !== key) return;
+        const activeManager = historyManagersRef.current.get(key);
+        if (activeManager) setHistoryState({ canUndo: activeManager.canUndo, canRedo: activeManager.canRedo });
       },
     });
+    historyManagersRef.current.set(key, manager);
+    return manager;
   }
+
+  const historyRef = useRef<GraphHistory<Graph> | null>(null);
+  if (!historyRef.current) {
+    historyRef.current = createHistoryManager('root', emptyGraph);
+  }
+
+  function activateHistory(key: string, initial: Graph) {
+    const manager = historyManagersRef.current.get(key) ?? createHistoryManager(key, initial);
+    activeHistoryKeyRef.current = key;
+    historyRef.current = manager;
+    setHistoryState({ canUndo: manager.canUndo, canRedo: manager.canRedo });
+  }
+
+  const setStrategyNavigation = useCallback((next: StrategyEditorSession | null) => {
+    if (next) strategyCacheRef.current = next.cachedLevels;
+    strategySessionRef.current = next;
+    setStrategySession(next);
+  }, []);
 
   useEffect(() => {
     return () => {
       if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
-      historyRef.current?.dispose();
+      historyManagersRef.current.forEach(manager => manager.dispose());
       executionAbortRef.current?.abort();
     };
   }, []);
@@ -342,12 +442,19 @@ export function GraphStudio({
   }, [lastRun?.run_id]);
 
   const index = status.index;
-  const graph = useMemo<Graph>(
+  const canvasGraph = useMemo<Graph>(
     () => ({
       schema_version: 1,
       kind: 'query',
       result_node: resultNode || undefined,
-      nodes: nodes.map(n => ({ id: n.id, type: n.data.kind, parameters: n.data.parameters })),
+      nodes: nodes.map(n => ({
+        id: n.id,
+        type: n.data.kind,
+        parameters: n.data.parameters,
+        ...(n.data.libraryDefinitionId ? { library_definition_id: n.data.libraryDefinitionId } : {}),
+        ...(n.data.libraryRevisionId ? { library_revision_id: n.data.libraryRevisionId } : {}),
+        ...(n.data.librarySourceRevisionId ? { library_source_revision_id: n.data.librarySourceRevisionId } : {}),
+      })),
       edges: edges.map(e => ({
         source: e.source,
         source_port: e.sourceHandle ?? '',
@@ -360,6 +467,16 @@ export function GraphStudio({
     }),
     [nodes, edges, resultNode],
   );
+  const graph = useMemo<Graph>(() => {
+    if (!strategySession) return canvasGraph;
+    const active = activeStrategyLevel(strategySession);
+    return rootStrategyGraph(commitActiveStrategyGraph(
+      strategySession,
+      canvasGraph,
+      selectedId,
+      active.viewport,
+    ));
+  }, [canvasGraph, strategySession, selectedId]);
 
   const graphSig = useMemo(() => graphSignature(graph), [graph]);
   useEffect(() => {
@@ -367,9 +484,11 @@ export function GraphStudio({
   }, [graphSig]);
 
   const graphRef = useRef(graph);
-  graphRef.current = graph;
+  graphRef.current = canvasGraph;
   const definitionsRef = useRef(definitions);
   definitionsRef.current = definitions;
+  const rootDefinitionsRef = useRef<NodeDefinition[]>([]);
+  const strategyCatalogActiveRef = useRef(false);
 
   const isDirty = useMemo(() => {
     if (!editorLoaded) return false;
@@ -395,6 +514,25 @@ export function GraphStudio({
   );
 
   const selected = nodes.find(n => n.id === selectedId);
+  const strategyCrumbs = strategySession
+    ? strategyBreadcrumbs(strategySession, Object.fromEntries(strategySession.levels.flatMap(level => {
+        const ownerId = level.ownerNodeId;
+        if (!ownerId) return [];
+        const parentIndex = strategySession.levels.indexOf(level) - 1;
+        const owner = strategySession.levels[parentIndex]?.graph.nodes.find(node => node.id === ownerId);
+        const definition = owner && definitions.find(item => item.type === owner.type);
+        return [[ownerId, definition?.label ?? ownerId]];
+      })))
+    : [];
+  const activeStrategyOwner = strategySession && strategySession.levels.length > 1
+    ? (() => {
+        const parent = strategySession.levels.at(-2)!;
+        const ownerId = strategySession.levels.at(-1)?.ownerNodeId;
+        return parent.graph.nodes.find(node => node.id === ownerId);
+      })()
+    : undefined;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
   useEffect(() => {
     setNodeIdDraft(selected?.id ?? '');
     setRenameError('');
@@ -442,6 +580,8 @@ export function GraphStudio({
 
   const displayedRun =
     !running && lastRun && lastRun.flow && dismissedRunId !== lastRun.run_id ? lastRun : null;
+  const displayedRunRef = useRef<Run | null>(null);
+  displayedRunRef.current = displayedRun;
   const runOverlayModified = useMemo(
     () => isRunOverlayModified(graph, displayedRun, activePlan, generate),
     [graph, displayedRun, activePlan, generate],
@@ -464,6 +604,8 @@ export function GraphStudio({
     [edges, projectedNodeStates, running, displayedRun, activePlan],
   );
   const disabled = locked || running || saving;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
 
   const openSettings = useCallback((id: string) => {
     setSelectedId(id);
@@ -471,10 +613,36 @@ export function GraphStudio({
     setPanelState(openStudioInspector);
   }, []);
 
-  const inspectNodeArtifacts = useCallback((id: string) => {
+  const inspectNodeArtifacts = useCallback((id: string, nodePath?: string[]) => {
     if (!id) return;
+    const run = displayedRunRef.current;
+    if (nodePath?.length && !run) {
+      navigateToNodePath(nodePath);
+      return;
+    }
+    const tracePath = nodePath?.length ? nodePath : run?.trace.some(event => event.node_id === id) ? [id] : null;
+    if (tracePath?.length && run) {
+      const split = run.graph ? splitStrategyTracePath(run.graph, tracePath) : null;
+      if (!run) return;
+      setHistoricalNode({
+        run,
+        path: tracePath,
+        revisionPath: [...(split?.ownerIds ?? []), id],
+        node: run.graph ? resolveRunGraphNode(run.graph, tracePath) : null,
+      });
+      setSelectedId(id);
+      setSelectedEdge(null);
+      setArtifactScope(split?.artifactScopes ?? []);
+      setTraceIteration(split?.iteration ?? null);
+      setPanelState(openStudioInspector);
+      setArtifactExpanded(true);
+      return;
+    }
+    setHistoricalNode(null);
     setSelectedId(id);
     setSelectedEdge(null);
+    setArtifactScope(strategySessionRef.current?.levels.slice(1).map(level => level.ownerNodeId ?? '').filter(Boolean) ?? []);
+    setTraceIteration(null);
     setPanelState(openStudioInspector);
     setArtifactExpanded(true);
   }, []);
@@ -547,7 +715,10 @@ export function GraphStudio({
           data: {
             kind: n.type,
             parameters: n.parameters,
-            definition: catalog.find(d => d.type === n.type)!,
+            libraryDefinitionId: n.library_definition_id,
+            libraryRevisionId: n.library_revision_id,
+            librarySourceRevisionId: n.library_source_revision_id,
+            definition: effectiveNodeDefinition(catalog.find(d => d.type === n.type)!, n.parameters),
             reverse: layout?.reverse,
           },
         };
@@ -563,6 +734,14 @@ export function GraphStudio({
         result_node: nextResultNode || undefined,
       };
       graphRef.current = canonicalGraph;
+      const activeSession = strategySessionRef.current;
+      if (activeSession) {
+        const viewport = rf.current?.getViewport() ?? activeStrategyLevel(activeSession).viewport;
+        const activeSelection = canonicalGraph.nodes.some(node => node.id === selectedIdRef.current)
+          ? selectedIdRef.current
+          : '';
+        setStrategyNavigation(commitActiveStrategyGraph(activeSession, canonicalGraph, activeSelection, viewport));
+      }
 
       setResultNode(nextResultNode);
       setNodes(nextNodes);
@@ -578,9 +757,13 @@ export function GraphStudio({
           style: {
             stroke:
               portColors[
-                catalog.find(d => d.type === canonicalGraph.nodes.find(n => n.id === e.source)?.type)?.outputs[
-                  e.source_port
-                ] ?? ''
+                (() => {
+                  const sourceNode = canonicalGraph.nodes.find(n => n.id === e.source);
+                  const definition = sourceNode && catalog.find(d => d.type === sourceNode.type);
+                  return sourceNode && definition
+                    ? effectiveNodeDefinition(definition, sourceNode.parameters).outputs[e.source_port] ?? ''
+                    : '';
+                })()
               ] ?? '#a0b4ae',
             strokeWidth: 1.6,
           },
@@ -603,7 +786,7 @@ export function GraphStudio({
 
       return canonicalGraph;
     },
-    [setNodes, setEdges, fitCanvasView],
+    [setNodes, setEdges, fitCanvasView, setStrategyNavigation],
   );
 
   const indexSummaryMap = useMemo(() => {
@@ -754,9 +937,12 @@ export function GraphStudio({
         if (cancelled) return;
         catalogLocaleRef.current = initialLocale;
         setDefinitions(catalog.nodes);
+        rootDefinitionsRef.current = catalog.nodes;
+        definitionsRef.current = catalog.nodes;
         setTemplates(catalog.templates);
         setVersions(saved);
         workspaceIdRef.current = draftResp.workspace_id ?? null;
+        setLibraryWorkspaceId(draftResp.workspace_id ?? '');
 
         const isMeaningfulDraft = (d: unknown): d is Record<string, unknown> & { graph: Graph } => {
           if (!d || typeof d !== 'object') return false;
@@ -873,12 +1059,17 @@ export function GraphStudio({
     if (!editorLoaded || catalogLocaleRef.current === locale) return;
     let cancelled = false;
     api<{ nodes: NodeDefinition[]; templates: { id: string; label: string }[] }>(
-      `/api/graphs/catalog?locale=${locale}`,
+      `/api/graphs/catalog?locale=${locale}${strategyCatalogActiveRef.current ? '&scope=strategy' : ''}`,
     )
       .then(catalog => {
         if (cancelled) return;
         catalogLocaleRef.current = locale;
         setDefinitions(catalog.nodes);
+        if (strategyCatalogActiveRef.current) definitionsRef.current = catalog.nodes;
+        else {
+          rootDefinitionsRef.current = catalog.nodes;
+          definitionsRef.current = catalog.nodes;
+        }
         setTemplates(catalog.templates);
         const byType = new Map(catalog.nodes.map(d => [d.type, d]));
         setNodes(prev =>
@@ -960,7 +1151,7 @@ export function GraphStudio({
     const controller = new AbortController();
     setValidationError(null);
     const payload = {
-      graph: graphRef.current,
+      graph,
       index_id: index?.id ?? null,
       generate,
       max_api_calls: maxCalls,
@@ -993,11 +1184,14 @@ export function GraphStudio({
     };
   }, [validationKey, nodes.length, index?.id, generate, maxCalls, conversation?.id, conversation?.revision]);
 
+  const artifactRun = historicalNode?.run ?? displayedRun;
   useEffect(() => {
     setArtifacts(null);
-    if (!displayedRun || !selectedId || !displayedRun.trace.some(e => e.node_id === selectedId)) return;
+    if (!artifactRun || !selectedId || !artifactRun.trace.some(e => e.node_id === selectedId)) return;
     let cancelled = false;
-    api<ArtifactView>(`/api/runs/${displayedRun.run_id}/nodes/${encodeURIComponent(selectedId)}`)
+    const scope = artifactScope.map(value => `scope=${encodeURIComponent(value)}`).join('&');
+    const query = scope ? `?${scope}` : '';
+    api<ArtifactView>(`/api/runs/${artifactRun.run_id}/nodes/${encodeURIComponent(selectedId)}${query}`)
       .then(data => {
         if (!cancelled) setArtifacts(data);
       })
@@ -1007,7 +1201,7 @@ export function GraphStudio({
     return () => {
       cancelled = true;
     };
-  }, [displayedRun?.run_id, selectedId]);
+  }, [artifactRun?.run_id, selectedId, artifactScope]);
 
   const handleUndo = useCallback(() => {
     if (disabled) return;
@@ -1096,6 +1290,7 @@ export function GraphStudio({
   const addAtPosition = useCallback(
     (kind: string, position?: { x: number; y: number }, allowAutoWire = false) => {
       if (disabled) return;
+      if (['condition', 'repeat'].includes(kind) && !strategySessionRef.current) return;
       const current = graphRef.current;
       if (current.nodes.length >= 64) {
         setError('Limite di 64 nodi raggiunto.');
@@ -1119,6 +1314,7 @@ export function GraphStudio({
           const next = { ...inserted, layout: nextLayout };
           load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
           setSelectedId(kind);
+          rememberStrategySelection(kind);
           setSelectedEdge(null);
           setPanelState(openStudioInspector);
           return;
@@ -1135,6 +1331,7 @@ export function GraphStudio({
       };
       load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
       setSelectedId(id);
+      rememberStrategySelection(id);
       setSelectedEdge(null);
       setPanelState(openStudioInspector);
     },
@@ -1142,6 +1339,389 @@ export function GraphStudio({
   );
 
   const add = useCallback((kind: string) => addAtPosition(kind, undefined, true), [addAtPosition]);
+
+  function currentCanvasViewport(): GraphViewport {
+    return rf.current?.getViewport() ?? strategySessionRef.current?.levels.at(-1)?.viewport ?? { x: 0, y: 0, zoom: 1 };
+  }
+
+  function rememberStrategySelection(nodeId: string) {
+    const session = strategySessionRef.current;
+    if (!session) return;
+    setStrategyNavigation(commitActiveStrategyGraph(
+      session, graphRef.current, nodeId, currentCanvasViewport(),
+    ));
+  }
+
+  function rememberStrategyViewport(viewport: GraphViewport) {
+    const session = strategySessionRef.current;
+    if (!session) return;
+    setStrategyNavigation(commitActiveStrategyGraph(
+      session, graphRef.current, selectedIdRef.current, viewport,
+    ));
+  }
+
+  async function enterStrategyEditor(nodeId: string) {
+    if (disabled) return;
+    const viewport = currentCanvasViewport();
+    const current = strategySessionRef.current
+      ? commitActiveStrategyGraph(
+          strategySessionRef.current, graphRef.current, selectedIdRef.current, viewport,
+        )
+      : createStrategySession(graphRef.current, nodeId, viewport, strategyCacheRef.current);
+    try {
+      const next = enterStrategy(current, nodeId, viewport);
+      const catalog = await api<{ nodes: NodeDefinition[] }>(`/api/graphs/catalog?locale=${localeRef.current}&scope=strategy`);
+      if (disabledRef.current || selectedIdRef.current !== nodeId) return;
+      strategyCatalogActiveRef.current = true;
+      definitionsRef.current = catalog.nodes;
+      setDefinitions(catalog.nodes);
+      setStrategyNavigation(next);
+      const level = activeStrategyLevel(next);
+      activateHistory(strategyHistoryKey(next), level.graph);
+      setSelectedId('');
+      setSelectedEdge(null);
+      setPanelState(openStudioInspector);
+      load(level.graph, catalog.nodes, { historyMode: 'none', fitView: false });
+      window.requestAnimationFrame(() => {
+        rf.current?.setViewport(level.viewport, { duration: 0 });
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  async function returnToStrategyLevel(targetLevel: number) {
+    const current = strategySessionRef.current;
+    if (!current || targetLevel < 0 || targetLevel >= current.levels.length - 1) return;
+    setTraceIteration(null);
+    let next = commitActiveStrategyGraph(
+      current, graphRef.current, selectedIdRef.current, currentCanvasViewport(),
+    );
+    historyRef.current?.commitPending(false);
+    while (next.levels.length - 1 > targetLevel) {
+      next = leaveStrategy(next) ?? next;
+      const parent = activeStrategyLevel(next);
+      activateHistory(strategyHistoryKey(next), parent.graph);
+      historyRef.current?.pushSnapshot(parent.graph);
+    }
+    const target = activeStrategyLevel(next);
+    const exitingToRoot = targetLevel === 0;
+    let catalog = definitionsRef.current;
+    if (exitingToRoot) {
+      try {
+        catalog = rootDefinitionsRef.current.length
+          ? rootDefinitionsRef.current
+          : (await api<{ nodes: NodeDefinition[] }>(`/api/graphs/catalog?locale=${localeRef.current}`)).nodes;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        return;
+      }
+      strategyCatalogActiveRef.current = false;
+      definitionsRef.current = catalog;
+      setDefinitions(catalog);
+    }
+    if (exitingToRoot) {
+      strategyCacheRef.current = next.cachedLevels;
+      setStrategyNavigation(null);
+      activateHistory('root', target.graph);
+    } else {
+      next = commitActiveStrategyGraph(next, target.graph, target.selectedNodeId, target.viewport);
+      setStrategyNavigation(next);
+      activateHistory(strategyHistoryKey(next), target.graph);
+    }
+    load(target.graph, catalog, { historyMode: 'none', fitView: false });
+    setSelectedId(target.selectedNodeId);
+    setSelectedEdge(null);
+    setPanelState(target.selectedNodeId ? openStudioInspector : closeStudioInspector);
+    if (!exitingToRoot) {
+      setStrategyNavigation(commitActiveStrategyGraph(next, target.graph, target.selectedNodeId, target.viewport));
+    }
+    window.requestAnimationFrame(() => {
+      rf.current?.setViewport(target.viewport, { duration: 0 });
+    });
+  }
+
+  async function navigateToNodePath(path: string[]) {
+    const nodeId = path.at(-1);
+    if (!nodeId) return;
+    const active = strategySessionRef.current;
+    const committed = active
+      ? commitActiveStrategyGraph(active, graphRef.current, selectedIdRef.current, currentCanvasViewport())
+      : null;
+    const rootGraph = committed ? rootStrategyGraph(committed) : graphRef.current;
+    const rootLevel = committed?.levels[0];
+    const viewport = rootLevel?.viewport ?? currentCanvasViewport();
+    const cached = committed?.cachedLevels ?? strategyCacheRef.current;
+    const tracePath = splitStrategyTracePath(rootGraph, path);
+    const ancestors = tracePath.ownerIds;
+    try {
+      const catalog = ancestors.length
+        ? (await api<{ nodes: NodeDefinition[] }>(`/api/graphs/catalog?locale=${localeRef.current}&scope=strategy`)).nodes
+        : rootDefinitionsRef.current.length
+          ? rootDefinitionsRef.current
+          : (await api<{ nodes: NodeDefinition[] }>(`/api/graphs/catalog?locale=${localeRef.current}`)).nodes;
+      strategyCatalogActiveRef.current = ancestors.length > 0;
+      definitionsRef.current = catalog;
+      setDefinitions(catalog);
+      let nested: StrategyEditorSession | null = null;
+      if (ancestors.length) {
+        nested = createStrategySession(rootGraph, rootLevel?.selectedNodeId ?? selectedIdRef.current, viewport, cached);
+        for (const ownerId of ancestors) nested = enterStrategy(nested, ownerId, activeStrategyLevel(nested).viewport);
+        nested = commitActiveStrategyGraph(
+          nested,
+          activeStrategyLevel(nested).graph,
+          nodeId,
+          activeStrategyLevel(nested).viewport,
+        );
+        setStrategyNavigation(nested);
+        const level = activeStrategyLevel(nested);
+        activateHistory(strategyHistoryKey(nested), level.graph);
+        load(level.graph, catalog, { historyMode: 'none', fitView: false });
+      } else {
+        setStrategyNavigation(null);
+        activateHistory('root', rootGraph);
+        load(rootGraph, catalog, { historyMode: 'none', fitView: false });
+      }
+      setSelectedId(nodeId);
+      setSelectedEdge(null);
+      setArtifactScope(tracePath.artifactScopes);
+      setTraceIteration(tracePath.iteration);
+      setPanelState(openStudioInspector);
+      setArtifactExpanded(true);
+      setHighlightedErrorNodeId(nodeId);
+      window.requestAnimationFrame(() => {
+        const target = rf.current?.getNode(nodeId);
+        if (target) {
+          const zoom = Math.max(rf.current?.getZoom() ?? 1, 0.85);
+          rf.current?.setCenter(target.position.x + 115, target.position.y + 70, { zoom, duration: 240 });
+        }
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  function focusPlanError(error: { node_id: string | null } & { node_path?: string[] }) {
+    if (error.node_path?.length) navigateToNodePath(error.node_path);
+    else if (error.node_id) focusNodeOnCanvas(error.node_id);
+  }
+
+  function changeStrategyOwnerParam(key: string, value: unknown) {
+    const current = strategySessionRef.current;
+    const ownerId = activeStrategyLevel(current ?? createStrategySession(
+      graphRef.current, '', { x: 0, y: 0, zoom: 1 },
+    )).ownerNodeId;
+    if (!current || !ownerId || current.levels.length < 2) return;
+    const levels = current.levels.map(level => ({ ...level, graph: { ...level.graph } }));
+    const parent = levels.at(-2)!;
+    parent.graph = {
+      ...parent.graph,
+      nodes: parent.graph.nodes.map(node => node.id === ownerId
+        ? (() => {
+            if (JSON.stringify(node.parameters[key]) === JSON.stringify(value)) return node;
+            const updated = { ...node, parameters: { ...node.parameters, [key]: value } };
+            delete updated.library_definition_id;
+            delete updated.library_revision_id;
+            return updated;
+          })()
+        : node),
+    };
+    const next = commitActiveStrategyGraph(
+      { ...current, levels }, graphRef.current, selectedIdRef.current, currentCanvasViewport(),
+    );
+    setStrategyNavigation(next);
+    const parentLevels = next.levels.slice(0, -1);
+    const parentKey = parentLevels.length <= 1
+      ? 'root'
+      : `strategy:${parentLevels.slice(1).map(level => level.ownerNodeId ?? '').join('/')}`;
+    historyManagersRef.current.get(parentKey)?.pushSnapshot(next.levels.at(-2)!.graph);
+  }
+
+  const addSavedDefinition = useCallback(async (identifier: string, position?: { x: number; y: number }) => {
+    if (disabled) return;
+    try {
+      const saved = await loadNodeDefinition(identifier);
+      if (!definitionsRef.current.some(definition => definition.type === saved.node_type)) {
+        setError(tr('Il tipo di questo agente non è disponibile in questo workspace.', 'This agent type is not available in this workspace.'));
+        return;
+      }
+      const current = graphRef.current;
+      const id = uniqueNodeId(current, saved.node_type);
+      const target = position ?? getViewportCenterFlowPosition();
+      const next: Graph = {
+        ...current,
+        nodes: [...current.nodes, {
+          id,
+          type: saved.node_type,
+          parameters: structuredClone(saved.parameters),
+          library_definition_id: saved.definition_id,
+          library_revision_id: saved.id,
+        }],
+        layout: { ...current.layout, [id]: { x: Math.round(target.x), y: Math.round(target.y) } },
+      };
+      if (next.nodes.length > 64) {
+        setError(tr('Limite di 64 nodi raggiunto.', 'Limit of 64 nodes reached.'));
+        return;
+      }
+      load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+      setSelectedId(id);
+      rememberStrategySelection(id);
+      setSelectedEdge(null);
+      setPanelState(openStudioInspector);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [disabled, getViewportCenterFlowPosition, load, tr]);
+
+  async function pinSelectedDefinition(nodeId: string, saved: SavedNodeDefinition) {
+    try {
+      setSavedDefinitions(await listNodeDefinitions());
+    } catch {
+      /* The saved revision is available through the API on the next palette refresh. */
+    }
+    if (disabledRef.current || selectedIdRef.current !== nodeId) return;
+    const currentNode = graphRef.current.nodes.find(node => node.id === nodeId);
+    if (currentNode?.library_revision_id || currentNode?.library_source_revision_id) {
+      setMessage(tr(
+        'Nuova revisione pubblicata. Adottala esplicitamente per aggiornare questa istanza.',
+        'New revision published. Adopt it explicitly to update this instance.',
+      ));
+      return;
+    }
+    const next: Graph = {
+      ...graphRef.current,
+      nodes: graphRef.current.nodes.map(node => node.id === nodeId
+        ? {
+            ...node,
+            parameters: structuredClone(saved.parameters),
+            library_definition_id: saved.definition_id,
+            library_revision_id: saved.id,
+            library_source_revision_id: undefined,
+          }
+        : node),
+    };
+    load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+    setMessage(tr('Nodo salvato come revisione immutabile nella libreria.', 'Node saved as an immutable library revision.'));
+  }
+
+  async function adoptNodeRevision(nodeId: string, revisionId: string): Promise<string[]> {
+    const graph = graphRef.current;
+    const node = graph.nodes.find(item => item.id === nodeId);
+    if (!node || disabledRef.current) {
+      return [tr('Nodo non disponibile.', 'Node is unavailable.')];
+    }
+    const sourceRevisionId = node.library_revision_id ?? node.library_source_revision_id;
+    const source = sourceRevisionId ? await loadNodeDefinition(sourceRevisionId) : undefined;
+    const definitionId = node.library_definition_id ?? source?.definition_id;
+    if (!definitionId) return [tr('Definizione di origine non disponibile.', 'Source definition is unavailable.')];
+    const saved = await loadNodeDefinition(revisionId);
+    if (saved.definition_id !== definitionId || saved.node_type !== node.type) {
+      return [tr('La revisione non appartiene a questo nodo.', 'Revision does not belong to this node.')];
+    }
+    const base = definitionsRef.current.find(definition => definition.type === node.type);
+    if (!base) return [tr('Tipo di nodo non disponibile.', 'Node type is unavailable.')];
+    let preservedBindings: unknown;
+    if (node.type === 'python' || node.type === 'http') {
+      const currentBindings = node.parameters.bindings;
+      const originalBindings = source?.parameters.bindings;
+      if (JSON.stringify(currentBindings ?? {}) !== JSON.stringify(originalBindings ?? {})) {
+        const externalPorts = new Set<string>();
+        const session = strategySessionRef.current;
+        const currentLevel = session ? activeStrategyLevel(session) : undefined;
+        const parentLevel = session?.levels.at(-2);
+        const owner = currentLevel?.ownerNodeId
+          ? parentLevel?.graph.nodes.find(item => item.id === currentLevel.ownerNodeId)
+          : undefined;
+        const externalMaps = [owner?.parameters.strategy_inputs, owner?.parameters.inputs];
+        for (const map of externalMaps) {
+          if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+          for (const target of Object.values(map as Record<string, unknown>)) {
+            if (target && typeof target === 'object') {
+              const endpoint = target as { node_id?: unknown; port?: unknown };
+              if (typeof endpoint.node_id === 'string' && typeof endpoint.port === 'string') {
+                externalPorts.add(`${endpoint.node_id}.${endpoint.port}`);
+              }
+            }
+          }
+        }
+        const stateInput = owner?.parameters.state_input;
+        if (stateInput && typeof stateInput === 'object') {
+          const endpoint = stateInput as { node_id?: unknown; port?: unknown };
+          if (typeof endpoint.node_id === 'string' && typeof endpoint.port === 'string') {
+            externalPorts.add(`${endpoint.node_id}.${endpoint.port}`);
+          }
+        }
+        const bindingProblems = actionBindingProblems(
+          graph,
+          nodeId,
+          currentBindings,
+          base,
+          externalPorts,
+        );
+        const bindingNames = Object.keys(
+          currentBindings && typeof currentBindings === 'object' && !Array.isArray(currentBindings)
+            ? currentBindings as Record<string, unknown>
+            : {},
+        ).sort();
+        const candidateNames = Object.keys(
+          saved.parameters.bindings && typeof saved.parameters.bindings === 'object'
+            ? saved.parameters.bindings as Record<string, unknown>
+            : {},
+        ).sort();
+        if (bindingProblems.length || (node.type === 'python' && JSON.stringify(bindingNames) !== JSON.stringify(candidateNames))) {
+          return [tr(
+            'I binding personalizzati non sono compatibili con questa revisione.',
+            'The custom bindings are incompatible with this revision.',
+          )];
+        }
+        if (node.type === 'http') {
+          const schema = (saved.parameters.endpoint_manifest as { input_schema?: { properties?: Record<string, unknown>; required?: string[]; additionalProperties?: boolean } } | undefined)?.input_schema;
+          const properties = schema?.properties ?? {};
+          const missing = (schema?.required ?? []).filter(name => !bindingNames.includes(name));
+          const unknown = bindingNames.filter(name => !(name in properties));
+          if (missing.length || (schema?.additionalProperties === false && unknown.length)) {
+            return [tr(
+              'I binding personalizzati non corrispondono allo schema HTTP della revisione.',
+              'The custom bindings do not match this revision’s HTTP schema.',
+            )];
+          }
+        }
+        preservedBindings = structuredClone(currentBindings ?? {});
+      }
+    }
+    const problems = incompatibleRevisionEdges(
+      graphRef.current,
+      nodeId,
+      base,
+      saved.parameters,
+      definitionsRef.current,
+    );
+    if (problems.length) return problems.map(problem => problem.message);
+
+    const next: Graph = {
+      ...graphRef.current,
+      nodes: graphRef.current.nodes.map(item => item.id === nodeId
+        ? {
+            ...item,
+            parameters: {
+              ...structuredClone(saved.parameters),
+              ...(preservedBindings === undefined ? {} : { bindings: preservedBindings }),
+            },
+            library_definition_id: saved.definition_id,
+            library_revision_id: saved.id,
+            library_source_revision_id: undefined,
+          }
+        : item),
+    };
+    load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+    setMessage(
+      tr(
+        `Revisione ${saved.id.slice(0, 8)} adottata per questo nodo.`,
+        `Revision ${saved.id.slice(0, 8)} adopted for this node.`,
+      ),
+    );
+    return [];
+  }
 
   const handleCanvasDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -1151,15 +1731,22 @@ export function GraphStudio({
   const handleCanvasDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
-      if (disabled) return;
+      if (disabled || !rf.current) return;
+      const flow = rf.current;
+      const savedId = event.dataTransfer.getData('application/node-library');
+      if (savedId) {
+        const flowPos = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+        void addSavedDefinition(savedId, { x: flowPos.x - 115, y: flowPos.y - 68 });
+        return;
+      }
       const kind =
         event.dataTransfer.getData('application/reactflow') ||
         event.dataTransfer.getData('text/plain');
-      if (!kind || !rf.current) return;
-      const flowPos = rf.current.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      if (!kind) return;
+      const flowPos = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
       addAtPosition(kind, { x: flowPos.x - 115, y: flowPos.y - 68 }, false);
     },
-    [disabled, addAtPosition],
+    [disabled, addAtPosition, addSavedDefinition],
   );
 
   const validConnection = useCallback(
@@ -1168,10 +1755,12 @@ export function GraphStudio({
       const currentNodes = graphRef.current.nodes;
       const source = currentNodes.find(n => n.id === connection.source);
       const target = currentNodes.find(n => n.id === connection.target);
-      const sourceDef = source ? definitionsRef.current.find(d => d.type === source.type) : undefined;
-      const targetDef = target ? definitionsRef.current.find(d => d.type === target.type) : undefined;
+      const sourceBase = source ? definitionsRef.current.find(d => d.type === source.type) : undefined;
+      const targetBase = target ? definitionsRef.current.find(d => d.type === target.type) : undefined;
+      const sourceDef = source && sourceBase ? effectiveNodeDefinition(sourceBase, source.parameters) : undefined;
+      const targetDef = target && targetBase ? effectiveNodeDefinition(targetBase, target.parameters) : undefined;
       const type = sourceDef?.outputs[connection.sourceHandle ?? ''];
-      return !!type && type === targetDef?.inputs[connection.targetHandle ?? ''];
+      return !!type && compatiblePortTypes(type, targetDef?.inputs[connection.targetHandle ?? ''] ?? '');
     },
     [],
   );
@@ -1225,25 +1814,78 @@ export function GraphStudio({
   const changeParam = useCallback(
     (key: string, value: unknown, debounce = typeof value === 'string' || typeof value === 'number') => {
       if (!selectedId || disabled) return;
+        const selectedNode = graphRef.current.nodes.find(node => node.id === selectedId);
+        const keepBindingPin = key === 'bindings' && (selectedNode?.type === 'python' || selectedNode?.type === 'http') &&
+          Boolean(selectedNode.library_revision_id || selectedNode.library_source_revision_id);
+        if (key === 'bindings' && (selectedNode?.type === 'python' || selectedNode?.type === 'http')) {
+          const definition = definitionsRef.current.find(item => item.type === selectedNode.type);
+          if (!definition) return;
+          const externalPorts = new Set<string>();
+          const session = strategySessionRef.current;
+          const currentLevel = session ? activeStrategyLevel(session) : undefined;
+          const parentLevel = session?.levels.at(-2);
+          const owner = currentLevel?.ownerNodeId
+            ? parentLevel?.graph.nodes.find(item => item.id === currentLevel.ownerNodeId)
+            : undefined;
+          for (const map of [owner?.parameters.strategy_inputs, owner?.parameters.inputs]) {
+            if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+            for (const target of Object.values(map as Record<string, unknown>)) {
+              if (target && typeof target === 'object') {
+                const endpoint = target as { node_id?: unknown; port?: unknown };
+                if (typeof endpoint.node_id === 'string' && typeof endpoint.port === 'string') externalPorts.add(`${endpoint.node_id}.${endpoint.port}`);
+              }
+            }
+          }
+          const stateInput = owner?.parameters.state_input;
+          if (stateInput && typeof stateInput === 'object') {
+            const endpoint = stateInput as { node_id?: unknown; port?: unknown };
+            if (typeof endpoint.node_id === 'string' && typeof endpoint.port === 'string') externalPorts.add(`${endpoint.node_id}.${endpoint.port}`);
+          }
+          const problems = actionBindingProblems(graphRef.current, selectedId, value, definition, externalPorts);
+          if (problems.length) {
+            setError(tr('Controlla i binding: ogni campo deve puntare a un ingresso attivo e collegato.', 'Check the bindings: each field must target an active, connected input.'));
+            return;
+          }
+        }
       const nextGraph: Graph = {
         ...graphRef.current,
-        nodes: graphRef.current.nodes.map(n =>
-          n.id === selectedId
-            ? { ...n, parameters: { ...n.parameters, [key]: value } }
-            : n,
-        ),
+        nodes: graphRef.current.nodes.map(n => {
+          if (n.id !== selectedId) return n;
+          const edited = { ...n, parameters: { ...n.parameters, [key]: value } };
+          if (!keepBindingPin) {
+            if (edited.library_revision_id) edited.library_source_revision_id = edited.library_revision_id;
+            delete edited.library_definition_id;
+            delete edited.library_revision_id;
+          }
+          return edited;
+        }),
       };
       graphRef.current = nextGraph;
+      const activeSession = strategySessionRef.current;
+      if (activeSession) {
+        const viewport = rf.current?.getViewport() ?? activeStrategyLevel(activeSession).viewport;
+        setStrategyNavigation(commitActiveStrategyGraph(activeSession, nextGraph, selectedId, viewport));
+      }
       setNodes(previous =>
         previous.map(n =>
           n.id === selectedId
-            ? { ...n, data: { ...n.data, parameters: { ...n.data.parameters, [key]: value } } }
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  parameters: { ...n.data.parameters, [key]: value },
+                  definition: effectiveNodeDefinition(n.data.definition, { ...n.data.parameters, [key]: value }),
+                  libraryDefinitionId: keepBindingPin ? n.data.libraryDefinitionId : undefined,
+                  libraryRevisionId: keepBindingPin ? n.data.libraryRevisionId : undefined,
+                  librarySourceRevisionId: keepBindingPin ? n.data.librarySourceRevisionId : n.data.libraryRevisionId ?? n.data.librarySourceRevisionId,
+                },
+              }
             : n,
         ),
       );
       historyRef.current?.pushCoalesced(nextGraph, `param:${selectedId}:${key}`, debounce, 400);
     },
-    [selectedId, disabled, setNodes],
+    [selectedId, disabled, setNodes, setStrategyNavigation],
   );
 
   function changeFilter(key: string, value: string) {
@@ -1337,7 +1979,7 @@ export function GraphStudio({
     setSaving(true);
     setError('');
     try {
-      const current = graphRef.current;
+      const current = graph;
       const result = await api<{ id: string }>('/api/graphs', { name, graph: current });
       setVersions(await api<GraphVersion[]>('/api/graphs'));
       setSelectedVersionId(result.id);
@@ -1351,7 +1993,7 @@ export function GraphStudio({
     } finally {
       setSaving(false);
     }
-  }, [disabled, nodes.length, name, persistDraftNow]);
+  }, [disabled, nodes.length, name, persistDraftNow, graph]);
 
   async function chooseVersion(id: string) {
     setSelectedVersionId(id);
@@ -1380,7 +2022,7 @@ export function GraphStudio({
       setVersions(prev => prev.map(v => (v.id === selectedVersionId ? { ...v, name: updated.name } : v)));
       setName(updated.name);
       setSavedBaseline(prev => (prev ? { ...prev, name: updated.name } : prev));
-      persistDraftNow(updated.name, graphRef.current, selectedVersionId);
+      persistDraftNow(updated.name, graph, selectedVersionId);
       setRenamingVersion(false);
       setMessage(`Versione rinominata in «${updated.name}».`);
     } catch (e) {
@@ -1442,7 +2084,26 @@ export function GraphStudio({
     (!requiresIndex || Boolean(index)) &&
     (!requiresQuestion || Boolean(question.trim())) &&
     !disabled &&
+    !strategySession &&
     Boolean(activePlan?.can_run);
+  const runBlockedReason = !nodes.length
+    ? tr('Aggiungi almeno un nodo al Flowgraph.', 'Add at least one node to the Flowgraph.')
+    : strategySession
+      ? tr('Ritorna al Flowgraph principale per eseguire la strategia.', 'Return to the main Flowgraph to run this strategy.')
+    : hasValidationErrors
+      ? validationErrors[0]?.message ||
+        tr('Correggi gli errori di validazione del Flowgraph.', 'Fix Flowgraph validation errors.')
+      : requiresIndex && !index
+        ? tr(
+            'Questa pipeline usa documenti: indicizza almeno un file per eseguire.',
+            'This pipeline uses documents: index at least one file to run.',
+          )
+        : requiresQuestion && !question.trim()
+          ? tr('Inserisci una domanda prima di eseguire.', 'Enter a question before running.')
+          : activePlan && !activePlan.can_run
+            ? activePlan.warnings?.[0] ||
+              tr('Pipeline non pronta per l’esecuzione.', 'Pipeline is not ready to run.')
+            : '';
 
   const applyExecutionOutcome = useCallback(
     async (update: ExecutionPollUpdate) => {
@@ -1555,6 +2216,7 @@ export function GraphStudio({
   }, [editorLoaded]);
 
   const runExecution = useCallback(async () => {
+    if (strategySession) return;
     if (requiresIndex && !index) {
       setError(
         tr(
@@ -1582,7 +2244,7 @@ export function GraphStudio({
       const started = await api<{ id: string }>('/api/executions', {
         question: question.trim(),
         benchmark_id: exampleId || null,
-        graph: graphRef.current,
+        graph,
         index_id: index?.id ?? null,
         generate,
         max_api_calls: maxCalls,
@@ -1624,6 +2286,8 @@ export function GraphStudio({
     requiresQuestion,
     question,
     disabled,
+    strategySession,
+    graph,
     activePlan,
     exampleId,
     generate,
@@ -2214,7 +2878,14 @@ export function GraphStudio({
 
       <section className={boardClass}>
         {paletteOpen && (
-          <NodePalette definitions={definitions} nodes={nodes} disabled={disabled} onAdd={add} />
+          <NodePalette
+            definitions={visibleNodeDefinitions(definitions, Boolean(strategySession))}
+            nodes={nodes}
+            disabled={disabled}
+            onAdd={add}
+            savedDefinitions={savedDefinitions}
+            onAddSaved={id => void addSavedDefinition(id)}
+          />
         )}
 
         <div
@@ -2252,6 +2923,27 @@ export function GraphStudio({
               </div>
             )}
           </div>
+          {strategySession && (
+            <nav className="studio-strategy-breadcrumbs" aria-label={tr('Percorso della strategia', 'Strategy path')}>
+              {strategyCrumbs.map((crumb, index) => (
+                <span key={`${crumb.level}-${crumb.ownerNodeId ?? 'root'}`}>
+                  {index > 0 && <span aria-hidden="true"> / </span>}
+                  {index === strategyCrumbs.length - 1 ? (
+                    <strong aria-current="page">{crumb.label}</strong>
+                  ) : (
+                    <button type="button" onClick={() => returnToStrategyLevel(crumb.level)}>
+                      {crumb.label}
+                    </button>
+                  )}
+                </span>
+              ))}
+              {traceIteration && (
+                <span className="strategy-iteration-indicator">
+                  · {tr('iterazione', 'iteration')} {traceIteration.slice('iteration-'.length)}
+                </span>
+              )}
+            </nav>
+          )}
           <ReactFlow<StudioFlowNode, Edge>
             nodes={renderedNodes}
             edges={renderedEdges}
@@ -2279,17 +2971,24 @@ export function GraphStudio({
             }}
             onNodeClick={(_, node) => {
               setSelectedId(node.id);
+      setHistoricalNode(null);
+              rememberStrategySelection(node.id);
+              setArtifactScope(strategySessionRef.current?.levels.slice(1).map(level => level.ownerNodeId ?? '').filter(Boolean) ?? []);
+              setTraceIteration(null);
               setSelectedEdge(null);
               setPanelState(openStudioInspector);
             }}
             onEdgeClick={(_, edge) => {
               setSelectedEdge(edge.id);
               setSelectedId('');
+              rememberStrategySelection('');
               setPanelState(openStudioInspector);
             }}
             onPaneClick={() => {
+              setHistoricalNode(null);
               setSelectedEdge(null);
               setSelectedId('');
+              rememberStrategySelection('');
               setPanelState(closeStudioInspector);
             }}
             onConnect={connect}
@@ -2299,6 +2998,7 @@ export function GraphStudio({
             onInit={instance => {
               rf.current = instance;
             }}
+            onMoveEnd={(_, viewport) => rememberStrategyViewport(viewport)}
             nodesDraggable={!disabled}
             nodesConnectable={!disabled}
             edgesReconnectable={!disabled}
@@ -2369,10 +3069,12 @@ export function GraphStudio({
           <div className="studio-inspector-title">
             <Settings2 size={16} />
             <h2>
-              {selectedEdge
-                ? 'Collegamento'
-                : (kind === 'index_ref' ? 'Indice attivo' : selected?.data.definition.label) ??
-                  'Seleziona un nodo'}
+              {historicalNode
+                ? (historicalNode.node?.parameters.name as string | undefined) ?? historicalNode.node?.id ?? tr('Nodo della run', 'Run node')
+                : selectedEdge
+                ? tr('Collegamento', 'Connection')
+                : (kind === 'index_ref' ? tr('Indice attivo', 'Active index') : selected?.data.definition.label) ??
+                  tr('Seleziona un nodo', 'Select a node')}
             </h2>
             <button
               type="button"
@@ -2384,7 +3086,50 @@ export function GraphStudio({
             </button>
           </div>
 
-          {selectedEdge ? (
+          {historicalNode ? (
+            <section className="studio-historical-node" aria-label={tr('Dettagli storici della run', 'Historical run details')}>
+              <span className="tag">{tr('Snapshot sola lettura', 'Read-only snapshot')} · {historicalNode.run.run_id.slice(0, 8)}</span>
+              {traceIteration && <span className="tag">{tr('Iterazione', 'Iteration')} {traceIteration.slice('iteration-'.length)}</span>}
+              <h3>{historicalNode.node?.id ?? selectedId}</h3>
+              <p>{historicalNode.node?.type ?? displayedRun?.trace.find(event => event.node_id === selectedId)?.node_type}</p>
+              {(() => {
+                const revision = historicalNode.run.node_revisions?.find(item =>
+                  nodeRevisionKey(item) === nodeRevisionKey({ node_path: historicalNode.revisionPath, node_id: selectedId }),
+                );
+                return revision ? <div className="studio-historical-revision">
+                  <strong>{revision.name}</strong>
+                  <small>{tr('Revisione', 'Revision')} {revision.revision_id}</small>
+                  <small>{tr('Hash configurazione', 'Config hash')} {revision.config_hash}</small>
+                  {!!revision.dependencies?.length && <small>{revision.dependencies.length} {tr('dipendenze versionate', 'versioned dependencies')}</small>}
+                </div> : null;
+              })()}
+              {(() => {
+                const dependencies = (historicalNode.run.workspace_dependencies ?? []).filter(dependency =>
+                  historicalNode.revisionPath.every((segment, index) => dependency.node_path[index] === segment),
+                );
+                return dependencies.length ? <details className="studio-historical-dependencies" open>
+                  <summary>{dependencies.length} {tr('dipendenze HTTP effettive', 'effective HTTP dependencies')}</summary>
+                  {dependencies.map(dependency => <article key={`${dependency.node_path.join('/')}:${dependency.resource_id}`}>
+                    <strong>{dependency.name}</strong><small>{dependency.node_path.join(' / ')}</small>
+                    <small>{tr('Hash configurazione', 'Config hash')} {dependency.config_hash}</small>
+                    <pre>{JSON.stringify(redactRunConfig(dependency.endpoint), null, 2)}</pre>
+                  </article>)}
+                </details> : null;
+              })()}
+              <details open>
+                <summary>{tr('Configurazione dello snapshot', 'Snapshot configuration')}</summary>
+                <pre>{JSON.stringify(redactRunConfig(historicalNode.node?.parameters ?? {}), null, 2)}</pre>
+              </details>
+              {artifacts ? <details className="studio-artifacts" open>
+                <summary><Code2 size={14} />{tr('Input, output e chiamate della run', 'Run inputs, outputs & calls')}</summary>
+                <div className="studio-artifact-tabs">
+                  {(['input', 'output', 'calls'] as const).map(tab => <button key={tab} type="button" className={artifactTab === tab ? 'selected' : ''} onClick={() => setArtifactTab(tab)}>{tab === 'calls' ? `API (${artifacts.calls.length})` : tab}</button>)}
+                </div>
+                <pre>{JSON.stringify(artifactTab === 'input' ? artifacts.input : artifactTab === 'calls' ? artifacts.calls : artifacts.output, null, 2)}</pre>
+              </details> : <p>{tr('Caricamento artifacts della run…', 'Loading run artifacts…')}</p>}
+              <button type="button" className="text-button" onClick={() => { setHistoricalNode(null); setSelectedId(''); setPanelState(closeStudioInspector); }}>{tr('Chiudi dettagli storici', 'Close historical details')}</button>
+            </section>
+          ) : selectedEdge ? (
             <div className="studio-parameter-fields">
               <p>
                 <strong>{edges.find(e => e.id === selectedEdge)?.source}</strong> ·{' '}
@@ -2416,9 +3161,56 @@ export function GraphStudio({
               </button>
             </div>
           ) : (
-            selected && (
+            <>
+              {activeStrategyOwner && (
+                <StrategyBindingsPanel
+                  owner={activeStrategyOwner}
+                  graph={canvasGraph}
+                  definitions={definitions}
+                  mode={activeStrategyOwner.type === 'repeat' ? 'repeat' : 'agent'}
+                  onChange={changeStrategyOwnerParam}
+                  onAnswerNode={nodeId => load(
+                    { ...graphRef.current, result_node: nodeId },
+                    definitionsRef.current,
+                    { historyMode: 'push', fitView: false },
+                  )}
+                  disabled={disabled}
+                />
+              )}
+              {selected && (
               <>
                 <p className="studio-node-description">{selected.data.definition.description}</p>
+                {[...agentKinds, 'python', 'http'].includes(selected.data.kind) && (
+                  <SaveNodeToLibrary
+                    nodeType={selected.data.kind}
+                    parameters={selected.data.parameters}
+                    sourceRevisionId={selected.data.libraryRevisionId ?? selected.data.librarySourceRevisionId}
+                    disabled={disabled}
+                    onSaved={saved => void pinSelectedDefinition(selected.id, saved)}
+                  />
+                )}
+                {(agentKinds.includes(selected.data.kind) || (selected.data.kind === 'repeat' && Boolean(strategySession))) && (
+                  <button
+                    type="button"
+                    className="secondary-button strategy-open-button"
+                    disabled={disabled}
+                    onClick={() => enterStrategyEditor(selected.id)}
+                  >
+                    {selected.data.kind === 'repeat' ? tr('Apri corpo Ripeti', 'Open Repeat body') : tr('Apri strategia', 'Open strategy')}
+                    <ArrowRight size={14} />
+                  </button>
+                )}
+                {((selected.data.libraryDefinitionId && selected.data.libraryRevisionId)
+                  || selected.data.librarySourceRevisionId) && (
+                  <NodeRevisionFields
+                    definitionId={selected.data.libraryDefinitionId}
+                    sourceRevisionId={selected.data.librarySourceRevisionId}
+                    currentRevisionId={selected.data.libraryRevisionId ?? selected.data.librarySourceRevisionId!}
+                    detached={!selected.data.libraryRevisionId}
+                    disabled={disabled}
+                    onAdopt={revisionId => adoptNodeRevision(selected.id, revisionId)}
+                  />
+                )}
                 <div className="studio-parameter-fields">
                   <div className="studio-id-field">
                     <label>
@@ -2466,6 +3258,43 @@ export function GraphStudio({
                       La domanda si inserisce dal pannello Esegui in alto. Ogni nodo usa la versione ricevuta dalla
                       propria freccia: collega Query Rewrite ai nodi che devono ricevere la domanda riscritta.
                     </p>
+                  )}
+
+                  {kind === 'condition' && (
+                    <p>
+                      {tr(
+                        'Valuta un valore Booleano stretto. Collega le uscite vero e falso al primo nodo di ciascun ramo; il ramo inattivo viene saltato.',
+                        'Evaluates a strict Boolean value. Connect the true and false outputs to the first node in each branch; the inactive branch is skipped.',
+                      )}
+                    </p>
+                  )}
+
+                  {kind === 'python' && (
+                    <PythonNodeFields
+                      key={selected.id}
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      onChange={(key, next) => changeParam(key, next)}
+                      disabled={disabled}
+                    />
+                  )}
+
+                  {kind === 'http' && (
+                    <HttpNodeFields
+                      key={selected.id}
+                      value={{ ...selected.data.definition.defaults, ...selected.data.parameters }}
+                      libraryRevisionId={selected.data.libraryRevisionId}
+                      onChange={(key, next) => changeParam(key, next)}
+                      disabled={disabled}
+                    />
+                  )}
+
+                  {kind === 'repeat' && (
+                    <RepeatNodeFields
+                      key={selected.id}
+                      parameters={selected.data.parameters}
+                      onChange={(key, value) => changeParam(key, value)}
+                      disabled={disabled}
+                    />
                   )}
 
                   {kind === 'index_ref' && (
@@ -2912,7 +3741,8 @@ export function GraphStudio({
                   </details>
                 )}
               </>
-            )
+              )}
+            </>
           )}
         </aside>
 
@@ -3161,16 +3991,21 @@ export function GraphStudio({
                         <button
                           key={e.sequence}
                           type="button"
-                          onClick={() => inspectNodeArtifacts(e.node_id ?? '')}
+                          onClick={() => inspectNodeArtifacts(
+                            e.node_id ?? '',
+                            (e as typeof e & { node_path?: string[] }).node_path,
+                          )}
                           className={e.status}
                           title={String(e.diagnostics?.reason ?? stateLabels[e.status] ?? e.status)}
                         >
                           <FlowIcon state={e.status} />
                           <span>
-                            {e.sequence}. {definitions.find(d => d.type === e.node_type)?.label ?? e.node_type}
+                            {e.sequence}. {e.node_revision?.name ?? definitions.find(d => d.type === e.node_type)?.label ?? e.node_type}
                           </span>
                           <small>
-                            {stateLabels[e.status] ?? e.status} · {e.duration_ms.toFixed(0)} ms
+                            {e.node_revision?.revision_id ? `${e.node_revision.revision_id.slice(0, 10)} · ` : ''}{stateLabels[e.status] ?? e.status} · {e.duration_ms.toFixed(0)} ms
+                            {traceBranchRoute(e) && ` · ${tr('percorso', 'route')} ${traceBranchRoute(e)!.toUpperCase()}`}
+                            {e.node_type === 'repeat' && repeatExitSummary(e.diagnostics, locale) && ` · ${repeatExitSummary(e.diagnostics, locale)}`}
                           </small>
                         </button>
                       ))}
@@ -3239,7 +4074,7 @@ export function GraphStudio({
                             <button
                               type="button"
                               className="studio-validation-item clickable"
-                              onClick={() => focusNodeOnCanvas(err.node_id!)}
+                              onClick={() => focusPlanError(err)}
                             >
                               <span className="studio-validation-node-badge">{err.node_id}</span>
                               <span>{err.message}</span>

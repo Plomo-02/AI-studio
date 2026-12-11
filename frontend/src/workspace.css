@@ -172,6 +172,13 @@ button:hover:not(:disabled) { color: var(--studio-violet); }
 .workspace-history-question { font-size: 12px; font-weight: 600; color: var(--studio-ink); overflow-wrap: anywhere; }
 .workspace-history-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--studio-muted); }
 .workspace-history-meta strong { color: var(--studio-ink); font-weight: 600; }
+.workspace-history-revisions { flex-basis: 100%; overflow-wrap: anywhere; }
+.run-workspace-dependencies { display: block; flex-basis: 100%; color: var(--studio-muted); overflow-wrap: anywhere; }
+.run-revision-summary { margin: 10px 0; font-size: 11px; }
+.run-revision-summary summary { cursor: pointer; color: var(--studio-muted); }
+.run-revision-summary ul { display: grid; gap: 7px; padding-left: 18px; }
+.run-revision-summary li { overflow-wrap: anywhere; }
+.run-revision-summary small { display: block; color: var(--studio-muted); overflow-wrap: anywhere; }
 .workspace-history-partial { margin-left: 6px; }
 .workspace-history-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .workspace-history-confirm { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
@@ -200,6 +207,10 @@ button:hover:not(:disabled) { color: var(--studio-violet); }
 .ab-question { font-size: 12px; font-weight: 600; color: var(--studio-ink); margin: 0; overflow-wrap: anywhere; }
 .ab-meta-strip { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--studio-muted); }
 .ab-answer-text { font-size: 12px; line-height: 1.65; color: var(--studio-ink); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--studio-canvas); padding: 12px; border-radius: 9px; }
+.ab-revision-diff { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px; }
+.ab-revision-diff article { display: grid; gap: 4px; min-width: 0; padding: 10px; border: 1px solid var(--studio-line); border-radius: 9px; overflow-wrap: anywhere; }
+.ab-revision-diff small, .ab-revision-diff span { color: var(--studio-muted); font-size: 10px; overflow-wrap: anywhere; }
+.run-technical-export { display: flex; justify-content: flex-end; margin-top: 10px; }
 .ab-table-wrap { overflow-x: auto; background: var(--studio-surface); border: 1px solid var(--studio-line); border-radius: 10px; }
 .ab-metrics-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .ab-metrics-table th, .ab-metrics-table td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--studio-line); vertical-align: top; color: var(--studio-ink); }

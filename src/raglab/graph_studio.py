@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from raglab.agent_models import OPTIONAL_INPUTS, is_composable
+from raglab.agent_models import CONTROL_RECEIVERS, OPTIONAL_INPUTS, is_composable
 from raglab.graphs import (
     QUERY,
     Edge,
@@ -143,20 +143,129 @@ CATEGORIES = {
 }
 
 
+NEW_DESCRIPTIONS = {
+    "en": {
+        "python": (
+            "Python",
+            "Runs an isolated Python transform and validates its JSON output.",
+            "local",
+        ),
+        "http": (
+            "HTTP",
+            "Sends bound JSON to a saved POST endpoint and validates its JSON response.",
+            "endpoint_tool",
+        ),
+        "condition": (
+            "Condition",
+            "Routes execution using a strict Boolean value from an earlier step.",
+            "local",
+        ),
+        "repeat": (
+            "Repeat",
+            "Runs a bounded internal graph until its Boolean continuation output is false.",
+            "local",
+        ),
+    },
+    "it": {
+        "python": (
+            "Python",
+            "Esegue una trasformazione Python isolata e valida l'output JSON.",
+            "local",
+        ),
+        "http": (
+            "HTTP",
+            "Invia dati JSON a un endpoint POST salvato e valida la risposta JSON.",
+            "endpoint_tool",
+        ),
+        "condition": (
+            "Condizione",
+            "Instrada l'esecuzione usando un valore booleano rigoroso prodotto prima.",
+            "local",
+        ),
+        "repeat": (
+            "Ripeti",
+            "Esegue un grafo interno entro un limite finché l'uscita booleana continua è vera.",
+            "local",
+        ),
+    },
+}
+
+CATEGORIES["tools"] = (CATEGORIES["tools"][0], CATEGORIES["tools"][1] | {"http"})
+CATEGORIES["pipeline"] = (
+    CATEGORIES["pipeline"][0],
+    CATEGORIES["pipeline"][1] | {"python", "condition", "repeat"},
+)
+
+TEMPLATE_LABELS: dict[str, tuple[str, str]] = {
+    "baseline": ("Baseline RAG", "RAG di base"),
+    "diverse": ("Hybrid + MMR", "Ibrida + MMR"),
+    "advanced": ("Multi-query + HyDE + Rerank + MMR", "Multi-query + HyDE + rerank + MMR"),
+    "graphrag": ("GraphRAG · Knowledge Search", "GraphRAG · ricerca sul grafo"),
+    "agent_graphrag": ("Agent Graph · Adaptive GraphRAG", "Agent Graph · GraphRAG adattivo"),
+    "conversational": ("Conversational · Rewrite + Memory", "Conversazionale · rewrite + memoria"),
+    "complexity": ("Easy / Hard Router · Model Selection", "Router facile / difficile · scelta modello"),
+    "loop": ("Agentic Loop · Work & Review", "Loop agentico · lavoro e verifica"),
+}
+
+
+def template_catalog(locale: str = "en") -> list[dict[str, str]]:
+    """Return Flowgraph starter templates localized for the requested UI locale."""
+    return [
+        {"id": tpl_id, "label": it_label}
+        for tpl_id, (_, it_label) in TEMPLATE_LABELS.items()
+    ]
+
+
 def node_model(kind: str):
     return node_parameter_model(kind)
 
 
-def node_catalog():
+def node_catalog(locale: str = "en", *, include_control: bool = False):
+    """Return Flowgraph node catalog localized for the requested UI locale ('en' or 'it')."""
+    is_it = locale == "it"
+    desc_map = DESCRIPTIONS
+    new_descriptions = NEW_DESCRIPTIONS["it" if is_it else "en"]
     result = []
     for kind, (inputs, outputs) in QUERY.items():
+        inputs = dict(inputs)
+        if kind in {"condition", "repeat"} and not include_control:
+            continue
+        if include_control and kind in CONTROL_RECEIVERS:
+            inputs["control"] = "Control"
         model = node_model(kind)
-        defaults = model().model_dump(mode="json") if model else {}
+        if kind == "repeat":
+            defaults = {
+                "body_graph": {
+                    "schema_version": 1,
+                    "kind": "query",
+                    "result_node": "worker",
+                    "nodes": [
+                        {
+                            "id": "worker",
+                            "type": "agent",
+                            "parameters": {
+                                "output_fields": [{"name": "continue", "type": "Boolean"}]
+                            },
+                        }
+                    ],
+                    "edges": [],
+                },
+                "inputs": {"query": {"node_id": "worker", "port": "query"}},
+                "outputs": {"answer": {"node_id": "worker", "port": "answer"}},
+                "state_input": {"node_id": "worker", "port": "data"},
+                "state_output": {"node_id": "worker", "port": "data"},
+                "continue_output": {"node_id": "worker", "port": "continue"},
+                "initial_state": {},
+                "max_iterations": 3,
+                "limit_outcome": "last_result",
+            }
+        else:
+            defaults = model().model_dump(mode="json") if model else {}
         if kind == "self_rag":
             defaults["require_sources"] = True
         if kind == "context":
             defaults = {"context_tokens": 2400}
-        label, description, cost = DESCRIPTIONS[kind]
+        label, description, cost = new_descriptions[kind] if kind in new_descriptions else desc_map[kind]
         category = next(key for key, (_, kinds) in CATEGORIES.items() if kind in kinds)
         result.append(
             {

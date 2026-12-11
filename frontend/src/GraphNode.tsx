@@ -3,13 +3,16 @@ import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } f
 import {
   BrainCircuit,
   Check,
+  Code2,
   Circle,
   Database,
   FileStack,
   GitBranch,
+  Globe,
   Layers3,
   MessageSquare,
   Network,
+  RefreshCw,
   ScanLine,
   Search,
   Settings,
@@ -19,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { FlowIcon, stateLabels } from './GraphFlow';
-import type { NodeDefinition } from './graphTypes';
+import { compatiblePortTypes, type NodeDefinition } from './graphTypes';
 import { summarizeAgentBadges, type AgentConfigBadge } from './toolHelpers';
 import { useUIPreferences } from './uiPreferences';
 
@@ -34,6 +37,9 @@ export type StudioNodeData = {
   kind: string;
   definition: NodeDefinition;
   parameters: Record<string, unknown>;
+  libraryDefinitionId?: string;
+  libraryRevisionId?: string;
+  librarySourceRevisionId?: string;
   reverse?: boolean;
   status?: string;
   order?: number;
@@ -88,6 +94,10 @@ const icons = {
   mmr: Layers3,
   context: FileStack,
   generate: MessageSquare,
+  python: Code2,
+  http: Globe,
+  condition: GitBranch,
+  repeat: RefreshCw,
 };
 
 export const portColors: Record<string, string> = {
@@ -97,9 +107,17 @@ export const portColors: Record<string, string> = {
   'Evidence[]': '#dd761b',
   Context: '#0d9475',
   Answer: '#0d9475',
+  Data: '#0d9475',
+  Boolean: '#0d9475',
+  Integer: '#0d9475',
+  Number: '#0d9475',
+  String: '#0d9475',
+  Object: '#0d9475',
+  Array: '#0d9475',
   Toolset: '#e26099',
   ModelRef: '#aa3fb8',
   Decision: '#d38316',
+  Control: '#9a52d4',
 };
 
 export const portLabels: Record<string, string> = {
@@ -118,6 +136,30 @@ export const portLabels: Record<string, string> = {
   route_b: 'percorso B',
   a: 'A',
   b: 'B',
+  true: 'vero',
+  false: 'falso',
+  state: 'stato',
+};
+
+const portLabelsEn: Record<string, string> = {
+  plan: 'plan',
+  model: 'model',
+  decision: 'decision',
+  query: 'query',
+  index: 'index',
+  evidence: 'evidence',
+  context: 'context',
+  answer: 'answer',
+  previous: 'previous',
+  tools: 'tools',
+  mcp: 'MCP',
+  route_a: 'route A',
+  route_b: 'route B',
+  a: 'A',
+  b: 'B',
+  true: 'true',
+  false: 'false',
+  state: 'state',
 };
 
 function summarizeNode(
@@ -145,6 +187,10 @@ function summarizeNode(
         : tr('Scegli una connessione MCP', 'Select MCP connection');
     case 'answer_merge':
       return tr('Prima risposta disponibile · A precede B', 'First available answer · A before B');
+    case 'condition':
+      return tr('Booleano stretto · dirama su vero o falso', 'Strict Boolean · branches true or false');
+    case 'repeat':
+      return `${p.max_iterations ?? 3} ${tr('iterazioni max', 'max iterations')} · ${p.limit_outcome === 'error' ? tr('errore al limite', 'error at limit') : tr('ultimo risultato al limite', 'last result at limit')}`;
     case 'tools_merge':
     case 'evidence_merge':
       return tr('Ingressi A + B', 'Inputs A + B');
@@ -249,7 +295,7 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
   const update = useUpdateNodeInternals();
   useEffect(() => {
     update(id);
-  }, [data.reverse, data.kind, id, update]);
+  }, [data.reverse, data.kind, data.definition.outputs, id, update]);
 
   const Icon = icons[data.kind as keyof typeof icons] ?? Circle;
   const p = { ...data.definition.defaults, ...data.parameters };
@@ -368,7 +414,9 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
                 connecting &&
                 connecting.nodeId !== id &&
                 connecting.handleType !== handleSide &&
-                connecting.portType === type;
+                (connecting.handleType === 'source'
+                  ? compatiblePortTypes(connecting.portType, type)
+                  : compatiblePortTypes(type, connecting.portType));
               const isIncompatible = !!connecting && !isOrigin && !isCompatible;
               const portClass = isOrigin
                 ? 'port-origin'

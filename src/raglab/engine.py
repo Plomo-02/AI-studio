@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from raglab.graphs import INGESTION, QUERY, Graph
+from raglab.graphs import Graph, node_ports
 from raglab.observability import traced
 from raglab.progress import ExecutionCancelledError
 from raglab.storage import Store
@@ -22,8 +22,8 @@ def serializable(value: Any) -> Any:
     return value
 
 
-@traced("nodo", fields=("node_id", "node_type", "params"), result_fields=("diagnostics", "answer"))
-def invoke_node(handler, node_id, node_type, inputs, params):
+@traced("nodo", fields=("node_id", "node_type", "trace_params"), result_fields=("diagnostics", "answer"))
+def invoke_node(handler, node_id, node_type, inputs, params, trace_params=None):
     return handler(inputs, params)
 
 
@@ -33,10 +33,17 @@ def execute_graph(
     store: Store,
     trace: list[dict],
     on_node: Callable | None = None,
+    *,
+    scope_path: tuple[str, ...] = (),
+    external_inputs: dict[str, dict[str, Any]] | None = None,
+    external_input_types: dict[str, dict[str, str]] | None = None,
+    external_input_ports: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, dict]:
     """Esegue gli archi validati; lo stesso contratto potrà essere fornito dal canvas."""
     graph = graph.normalized()
-    order = graph.validate_graph()
+    order = graph.validate_graph(
+        external_inputs=external_input_types, _allow_control=bool(scope_path)
+    )
     nodes = {node.id: node for node in graph.nodes}
     outputs, events = {}, {}
     for node_id in order:
@@ -44,14 +51,19 @@ def execute_graph(
 
         checkpoint()
         node = nodes[node_id]
-        emit("node_started", node_id=node_id, node_type=node.type)
+        node_path = [*scope_path, node_id]
+        emit("node_started", node_id=node_id, node_type=node.type, node_path=node_path)
         inputs = {
             edge.target_port: outputs[edge.source][edge.source_port]
             for edge in graph.edges
             if edge.target == node_id
         }
+        for port, value in (external_inputs or {}).get(node_id, {}).items():
+            if port in inputs:
+                raise ValueError(f"Input {node_id}.{port} is both connected and externally bound")
+            inputs[port] = value
         event = {
-            "sequence": len(trace) + 1,
+            "node_path": [*scope_path, node_id],
             "node_id": node_id,
             "node_type": node.type,
             "input_artifact": store.put_json(serializable(inputs)),
@@ -63,15 +75,25 @@ def execute_graph(
                 }
                 for edge in graph.edges
                 if edge.target == node_id
+            ] + [
+                {
+                    "source": scope_path[-1] if scope_path else "$input",
+                    "source_port": (external_input_ports or {}).get(node_id, {}).get(port, port),
+                    "target": node_id,
+                    "target_port": port,
+                    "available": value is not None,
+                    "external": True,
+                }
+                for port, value in (external_inputs or {}).get(node_id, {}).items()
             ],
         }
         started = time.perf_counter()
         try:
             if on_node:
-                on_node(node.id)
+                on_node(node.id, scope_path, node, graph)
             inactive = [key for key, value in inputs.items() if value is None]
             merge = node.type in {"evidence_merge", "answer_merge", "tools_merge"}
-            ports = (QUERY if graph.kind == "query" else INGESTION)[node.type][1]
+            ports = node_ports(node, graph.kind, allow_control=bool(scope_path))[1]
             bypassed_parent = any(
                 events[e.source]["status"] == "bypassed" for e in graph.edges if e.target == node_id
             )
@@ -86,7 +108,12 @@ def execute_graph(
                 }
             else:
                 outputs[node_id] = invoke_node(
-                    handlers[node.type], node.id, node.type, inputs, node.parameters
+                    handlers[node.type],
+                    node.id,
+                    node.type,
+                    inputs,
+                    node.parameters,
+                    trace_params=None if node.type == "python" else node.parameters,
                 )
             if not isinstance(outputs[node_id], dict) or any(p not in outputs[node_id] for p in ports):
                 raise ValueError(f"Il nodo {node_id} non ha prodotto tutte le uscite dichiarate")
@@ -109,12 +136,14 @@ def execute_graph(
             raise
         finally:
             event["duration_ms"] = (time.perf_counter() - started) * 1000
+            event["sequence"] = len(trace) + 1
             trace.append(event)
             events[node_id] = event
             emit(
                 "node_finished",
                 node_id=node_id,
                 node_type=node.type,
+                node_path=node_path,
                 status=event["status"],
                 duration_ms=event["duration_ms"],
                 error=event.get("error"),
@@ -128,7 +157,11 @@ def flow_summary(graph: Graph, trace: list[dict]) -> dict:
     from raglab.agent_models import output_node
 
     planned = graph.validate_graph()
-    events = {event["node_id"]: event for event in trace}
+    events = {
+        event["node_id"]: event
+        for event in trace
+        if len(event.get("node_path", [event["node_id"]])) == 1
+    }
     states = {
         n.id: events[n.id]["status"] if n.id in events else "not_reached" if n.id in planned else "excluded"
         for n in graph.nodes
@@ -160,7 +193,10 @@ def flow_summary(graph: Graph, trace: list[dict]) -> dict:
         "result_node": output_node(graph).id,
         "planned_order": planned,
         "executed_order": [
-            e["node_id"] for e in trace if e["status"] in {"completed", "failed", "cancelled", "bypassed"}
+            e["node_id"]
+            for e in trace
+            if len(e.get("node_path", [e["node_id"]])) == 1
+            and e["status"] in {"completed", "failed", "cancelled", "bypassed"}
         ],
         "node_states": states,
         "index_refs": {

@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import type { NodeDefinition } from './graphTypes';
 import type { StudioFlowNode } from './GraphNode';
+import type { NodeDefinitionSummary } from './nodeLibrary';
+import { useUIPreferences } from './uiPreferences';
 
 const order = ['rag', 'query', 'results', 'agents', 'decisions', 'tools', 'pipeline'];
 const icons = {
@@ -36,17 +38,25 @@ export function NodePalette({
   nodes,
   disabled,
   onAdd,
+  savedDefinitions = [],
+  onAddSaved,
 }: {
   definitions: NodeDefinition[];
   nodes: StudioFlowNode[];
   disabled: boolean;
   onAdd: (kind: string) => void;
+  savedDefinitions?: NodeDefinitionSummary[];
+  onAddSaved?: (id: string) => void;
 }) {
+  const { locale, tr } = useUIPreferences();
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<string | null>('rag');
   const term = search.trim().toLocaleLowerCase('it');
   const filtered = definitions.filter(d =>
     `${d.label} ${d.description} ${d.category_label ?? ''}`.toLocaleLowerCase('it').includes(term),
+  );
+  const savedFiltered = savedDefinitions.filter(d =>
+    `${d.name} ${d.node_type}`.toLocaleLowerCase(locale).includes(term),
   );
   const groups = [...new Set([...order, ...definitions.map(d => d.category ?? 'pipeline')])];
 
@@ -134,7 +144,36 @@ export function NodePalette({
           );
         })}
       </div>
-      {!filtered.length && <p role="status">Nessun nodo trovato. Prova un altro termine.</p>}
+      {savedFiltered.length > 0 && (
+        <section className="node-library-group" data-category="saved-agents">
+          <div className="node-category-toggle">
+            <BrainCircuit size={16} />
+            <strong>{tr('Nodi salvati', 'Saved nodes')}</strong>
+            <span>{savedFiltered.length}</span>
+          </div>
+          <div className="node-library-items">
+            {savedFiltered.map(item => (
+              <button
+                type="button"
+                className="node-library-item"
+                key={item.id}
+                aria-label={tr(`Aggiungi ${item.name}`, `Add ${item.name}`)}
+                disabled={disabled}
+                draggable={!disabled}
+                onDragStart={event => {
+                  event.dataTransfer.setData('application/node-library', item.id);
+                  event.dataTransfer.effectAllowed = 'copy';
+                }}
+                onClick={() => onAddSaved?.(item.id)}
+              >
+                <div><strong>{item.name}</strong><Plus size={14} /></div>
+                <small>{item.node_type} · {tr('revisione', 'revision')} {item.id.slice(0, 8)}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {!filtered.length && !savedFiltered.length && <p role="status">{tr('Nessun nodo trovato. Prova un altro termine.', 'No nodes found. Try another term.')}</p>}
       <small className="node-library-help">
         Trascina sul canvas o clicca per inserire al centro; collega poi le porte dello stesso colore.
       </small>

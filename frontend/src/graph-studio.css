@@ -521,6 +521,97 @@
   color: var(--studio-muted);
 }
 
+.studio-strategy-breadcrumbs {
+  position: absolute;
+  z-index: 6;
+  top: 62px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - 28px);
+  overflow-x: auto;
+  padding: 6px 9px;
+  border: 1px solid var(--studio-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--studio-surface) 94%, transparent);
+  color: var(--studio-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.studio-strategy-breadcrumbs button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--studio-violet);
+  font: inherit;
+  cursor: pointer;
+}
+
+.studio-strategy-breadcrumbs button:focus-visible {
+  outline: 2px solid var(--studio-violet);
+  outline-offset: 2px;
+}
+
+.strategy-iteration-indicator {
+  color: var(--studio-violet);
+  font-weight: 650;
+}
+
+.strategy-open-button {
+  margin: 0 0 12px;
+}
+
+.strategy-bindings {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--studio-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--studio-violet) 4%, var(--studio-surface));
+}
+
+.strategy-bindings > div {
+  display: grid;
+  gap: 8px;
+}
+
+.strategy-bindings > div > strong {
+  font-size: 12px;
+}
+
+.strategy-binding-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.strategy-binding-row > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.strategy-binding-row > span small,
+.strategy-bindings > small {
+  color: var(--studio-muted);
+}
+
+.strategy-binding-row select {
+  width: 100%;
+  min-width: 0;
+}
+
+.strategy-binding-error,
+.strategy-bindings [role='status'] {
+  margin: 0;
+  color: var(--warning-ink);
+  font-size: 11px;
+}
+
 .studio-overlay-bar {
   pointer-events: auto;
   display: inline-flex;
@@ -2161,3 +2252,9 @@
     grid-template-columns: 1fr;
   }
 }
+
+.studio-historical-dependencies { display: grid; gap: 8px; margin: 12px 0; padding: 10px; border: 1px solid var(--studio-line); border-radius: 10px; }
+.studio-historical-dependencies summary { cursor: pointer; font-size: 11px; font-weight: 600; }
+.studio-historical-dependencies article { display: grid; gap: 4px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--studio-line); overflow-wrap: anywhere; }
+.studio-historical-dependencies small { color: var(--studio-muted); font-size: 10px; overflow-wrap: anywhere; }
+.studio-historical-dependencies pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
