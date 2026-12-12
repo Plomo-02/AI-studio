@@ -37,7 +37,7 @@ describe('buildTechnicalExportRequest', () => {
       max_estimated_tokens: 100000,
       include_last_run: false,
       run_id: null,
-      locale: 'it',
+      locale: 'en',
     });
   });
 

@@ -1,5 +1,6 @@
 import type { GraphEdge, GraphNode } from './graphTypes';
 import type { Hit, Run } from './types';
+import type { Locale } from './uiPreferences';
 
 export type TopLevelDiff = {
   key: string;
@@ -114,44 +115,45 @@ function cleanFloatDelta(a: number, b: number): number {
 /**
  * Extract top-level configuration and Flowgraph node/edge/parameter diffs between Run A and Run B.
  */
-export function diffRunConfigs(runA: Run, runB: Run): RunConfigDiff {
+export function diffRunConfigs(runA: Run, runB: Run, locale: Locale = 'en'): RunConfigDiff {
+  const it = locale === 'it';
   const topLevelCandidates: { key: string; label: string; valueA: unknown; valueB: unknown }[] = [
-    { key: 'index_id', label: 'Indice', valueA: runA.index_id ?? null, valueB: runB.index_id ?? null },
-    { key: 'graph_hash', label: 'Hash Flowgraph', valueA: runA.graph_hash ?? null, valueB: runB.graph_hash ?? null },
+    { key: 'index_id', label: it ? 'Indice' : 'Index', valueA: runA.index_id ?? null, valueB: runB.index_id ?? null },
+    { key: 'graph_hash', label: it ? 'Hash Flowgraph' : 'Flowgraph hash', valueA: runA.graph_hash ?? null, valueB: runB.graph_hash ?? null },
     {
       key: 'retrieval.mode',
-      label: 'Modalità retrieval',
+      label: it ? 'Modalità retrieval' : 'Retrieval mode',
       valueA: runA.retrieval?.mode ?? null,
       valueB: runB.retrieval?.mode ?? null,
     },
     {
       key: 'retrieval.knowledge_graph_id',
-      label: 'Grafo GraphRAG',
+      label: it ? 'Grafo GraphRAG' : 'GraphRAG graph',
       valueA: runA.retrieval?.knowledge_graph_id ?? null,
       valueB: runB.retrieval?.knowledge_graph_id ?? null,
     },
     {
       key: 'retrieval.embedding_config.model',
-      label: 'Modello embedding',
+      label: it ? 'Modello embedding' : 'Embedding model',
       valueA: runA.retrieval?.embedding_config?.model ?? null,
       valueB: runB.retrieval?.embedding_config?.model ?? null,
     },
-    { key: 'model', label: 'Modello LLM', valueA: runA.model ?? null, valueB: runB.model ?? null },
+    { key: 'model', label: it ? 'Modello LLM' : 'LLM model', valueA: runA.model ?? null, valueB: runB.model ?? null },
     {
       key: 'generation_enabled',
-      label: 'Generazione abilitata',
+      label: it ? 'Generazione abilitata' : 'Generation enabled',
       valueA: runA.generation_enabled ?? null,
       valueB: runB.generation_enabled ?? null,
     },
     {
       key: 'chunk_config',
-      label: 'Strategia chunking',
+      label: it ? 'Strategia chunking' : 'Chunking strategy',
       valueA: runA.chunk_config ?? null,
       valueB: runB.chunk_config ?? null,
     },
     {
       key: 'graph.result_node',
-      label: 'Nodo risultato',
+      label: it ? 'Nodo risultato' : 'Result node',
       valueA: runA.graph?.result_node ?? null,
       valueB: runB.graph?.result_node ?? null,
     },
@@ -324,7 +326,8 @@ function judgmentScore(run: Run, key: 'faithfulness' | 'answer_relevance' | 'ans
 /**
  * Compute numeric deltas (Run B - Run A) for latency, tokens, cost, retrieval quality, and judgment scores.
  */
-export function computeMetricDeltas(runA: Run, runB: Run): MetricDelta[] {
+export function computeMetricDeltas(runA: Run, runB: Run, locale: Locale = 'en'): MetricDelta[] {
+  const it = locale === 'it';
   const specs: {
     key: MetricDeltaKey;
     label: string;
@@ -334,21 +337,21 @@ export function computeMetricDeltas(runA: Run, runB: Run): MetricDelta[] {
   }[] = [
     {
       key: 'duration_ms',
-      label: 'Latenza totale',
+      label: it ? 'Latenza totale' : 'Total latency',
       unit: 'ms',
       direction: 'lower_better',
       extract: r => finiteOrNull(r.metrics?.total_ms),
     },
     {
       key: 'total_tokens',
-      label: 'Token totali',
+      label: it ? 'Token totali' : 'Total tokens',
       unit: 'tokens',
       direction: 'lower_better',
       extract: r => finiteOrNull(r.metrics?.total_tokens ?? r.metrics?.api_total_tokens),
     },
     {
       key: 'cost_reported_usd',
-      label: 'Costo riportato',
+      label: it ? 'Costo riportato' : 'Reported cost',
       unit: 'usd',
       direction: 'lower_better',
       extract: r =>
@@ -384,35 +387,35 @@ export function computeMetricDeltas(runA: Run, runB: Run): MetricDelta[] {
     },
     {
       key: 'context_evidence_coverage',
-      label: 'Evidenze nel contesto',
+      label: it ? 'Evidenze nel contesto' : 'Evidence in context',
       unit: 'percent',
       direction: 'higher_better',
       extract: r => finiteOrNull(r.metrics?.context_evidence_recall),
     },
     {
       key: 'citation_validity',
-      label: 'Validità citazioni',
+      label: it ? 'Validità citazioni' : 'Citation validity',
       unit: 'percent',
       direction: 'higher_better',
       extract: r => finiteOrNull(r.metrics?.citation_validity),
     },
     {
       key: 'faithfulness',
-      label: 'Faithfulness (giudizio)',
+      label: it ? 'Faithfulness (giudizio)' : 'Faithfulness (judge)',
       unit: 'score',
       direction: 'higher_better',
       extract: r => judgmentScore(r, 'faithfulness'),
     },
     {
       key: 'answer_relevance',
-      label: 'Pertinenza (giudizio)',
+      label: it ? 'Pertinenza (giudizio)' : 'Answer relevance (judge)',
       unit: 'score',
       direction: 'higher_better',
       extract: r => judgmentScore(r, 'answer_relevance'),
     },
     {
       key: 'answer_correctness',
-      label: 'Correttezza (giudizio)',
+      label: it ? 'Correttezza (giudizio)' : 'Correctness (judge)',
       unit: 'score',
       direction: 'higher_better',
       extract: r => judgmentScore(r, 'answer_correctness'),

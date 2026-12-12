@@ -3,6 +3,7 @@ import { Code2, LoaderCircle, Pencil, Play, Plus, RefreshCw, Save, Trash2, X } f
 import { api } from './api';
 import { SearchablePicker, type PickerItem } from './SearchablePicker';
 import { starterArgsFromSchema } from './toolHelpers';
+import { useUIPreferences } from './uiPreferences';
 
 export type PythonTool = {
   id: string;
@@ -34,6 +35,7 @@ export function PythonToolsPanel({
   onRegistryChange?: () => void;
   allowLocalExecution?: boolean;
 }) {
+  const { tr } = useUIPreferences();
   const [tools, setTools] = useState<PythonTool[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -90,7 +92,7 @@ export function PythonToolsPanel({
         }
       })
       .catch(e => {
-        if (active) setError(e instanceof Error ? e.message : 'Errore caricamento script Python');
+        if (active) setError(e instanceof Error ? e.message : tr('Errore caricamento script Python', 'Failed to load Python scripts'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -145,10 +147,10 @@ export function PythonToolsPanel({
       setFormOpen(false);
       setEditingId(null);
       setTestArgsText(starterArgsFromSchema(saved.input_schema));
-      setNotice(`Script Python «${saved.name}» salvato.`);
+      setNotice(tr(`Script Python «${saved.name}» salvato.`, `Python script «${saved.name}» saved.`));
       onRegistryChange?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Salvataggio script Python non riuscito.');
+      setError(e instanceof Error ? e.message : tr('Salvataggio script Python non riuscito.', 'Failed to save Python script.'));
     } finally {
       setBusy(false);
     }
@@ -170,10 +172,10 @@ export function PythonToolsPanel({
         setFormOpen(false);
         setEditingId(null);
       }
-      setNotice(`Script Python «${tool.name}» eliminato.`);
+      setNotice(tr(`Script Python «${tool.name}» eliminato.`, `Python script «${tool.name}» deleted.`));
       onRegistryChange?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Eliminazione non riuscita.');
+      setError(e instanceof Error ? e.message : tr('Eliminazione non riuscita.', 'Deletion failed.'));
     } finally {
       setBusy(false);
     }
@@ -198,7 +200,7 @@ export function PythonToolsPanel({
       setTestDurationMs(res.duration_ms);
     } catch (e) {
       setTestDurationMs(Math.round(performance.now() - t0));
-      setTestError(e instanceof Error ? e.message : 'Esecuzione test fallita.');
+      setTestError(e instanceof Error ? e.message : tr('Esecuzione test fallita.', 'Test run failed.'));
     } finally {
       setTestBusy(false);
     }
@@ -215,28 +217,30 @@ export function PythonToolsPanel({
           label: tool.name,
           description: tool.description,
           category: paramCount > 0 ? 'parametrized' : 'no_params',
-          categoryLabel: paramCount > 0 ? 'Con parametri' : 'Senza parametri',
+          categoryLabel: paramCount > 0 ? tr('Con parametri', 'With parameters') : tr('Senza parametri', 'No parameters'),
           badge: `Python · ${tool.timeout_seconds}s`,
           badgeTone: 'purple',
           meta: `${paramCount} param · max ${Math.round(tool.max_output_bytes / 1024)} KB`,
           keywords: ['python', tool.name, tool.description],
         };
       }),
-    [tools],
+    [tools, tr],
   );
 
   return (
     <div className="integration-settings">
       <div className="setup-subpanel-header">
         <div>
-          <h3>Script Python custom</h3>
+          <h3>{tr('Script Python custom', 'Custom Python scripts')}</h3>
           <p className="muted-text">
-            Strumenti Python isolati (<code>python -I</code>, env ripulito, directory temporanea).
+            {tr('Strumenti Python isolati (python -I, env ripulito, directory temporanea).', 'Isolated Python tools (python -I, clean env, temp working dir).')}
           </p>
           {allowLocalExecution !== true && (
             <p className="muted-text" role="note">
-              Esecuzione locale disabilitata di default sulla piattaforma. Per eseguire o testare script Python custom, avvia il server con{' '}
-              <code>RAG_ALLOW_LOCAL_EXECUTION=1</code>.
+              {tr(
+                'Esecuzione locale disabilitata di default sulla piattaforma. Per eseguire o testare script Python custom, avvia il server con RAG_ALLOW_LOCAL_EXECUTION=1.',
+                'Local execution is disabled by default. Start the server with RAG_ALLOW_LOCAL_EXECUTION=1 to run or test custom Python scripts.',
+              )}
             </p>
           )}
         </div>
@@ -248,11 +252,11 @@ export function PythonToolsPanel({
             onClick={() => {
               setError('');
               setNotice('');
-              reload().catch(e => setError(e instanceof Error ? e.message : 'Errore caricamento'));
+              reload().catch(e => setError(e instanceof Error ? e.message : tr('Errore caricamento', 'Loading error')));
             }}
           >
             <RefreshCw size={14} />
-            Aggiorna
+            {tr('Aggiorna', 'Refresh')}
           </button>
           <button
             type="button"
@@ -261,17 +265,17 @@ export function PythonToolsPanel({
             onClick={() => openForm()}
           >
             <Plus size={14} />
-            Nuovo script Python
+            {tr('Nuovo script Python', 'New Python script')}
           </button>
         </div>
       </div>
 
       {loading ? (
-        <small>Caricamento script Python…</small>
+        <small>{tr('Caricamento script Python…', 'Loading Python scripts…')}</small>
       ) : tools.length === 0 ? (
         <div className="endpoint-empty">
           <Code2 size={18} />
-          <span>Nessuno script Python registrato. Crea il primo strumento isolato.</span>
+          <span>{tr('Nessuno script Python registrato. Crea il primo strumento isolato.', 'No Python scripts registered. Create your first isolated tool.')}</span>
         </div>
       ) : (
         <SearchablePicker
@@ -279,8 +283,8 @@ export function PythonToolsPanel({
           items={pickerItems}
           selectedIds={selectedId ? [selectedId] : []}
           disabled={disabled || busy}
-          ariaLabel="Script Python custom"
-          searchPlaceholder="Cerca script Python per nome o descrizione…"
+          ariaLabel={tr('Script Python custom', 'Custom Python scripts')}
+          searchPlaceholder={tr('Cerca script Python per nome o descrizione…', 'Search Python scripts by name or description…')}
           categoryOrder={['parametrized', 'no_params']}
           onSelect={id => setSelectedId(id)}
         />
@@ -301,28 +305,28 @@ export function PythonToolsPanel({
           <div className="endpoint-tool-actions">
             <button
               type="button"
-              aria-label={`Modifica script ${selected.name}`}
+              aria-label={tr(`Modifica script ${selected.name}`, `Edit script ${selected.name}`)}
               disabled={disabled || busy}
               onClick={() => openForm(selected)}
             >
               <Pencil size={12} />
-              Modifica
+              {tr('Modifica', 'Edit')}
             </button>
             {confirmDeleteId !== selected.id && (
               <button
                 type="button"
-                aria-label={`Elimina script ${selected.name}`}
+                aria-label={tr(`Elimina script ${selected.name}`, `Delete script ${selected.name}`)}
                 disabled={disabled || busy}
                 onClick={() => setConfirmDeleteId(selected.id)}
               >
                 <Trash2 size={12} />
-                Elimina
+                {tr('Elimina', 'Delete')}
               </button>
             )}
           </div>
           {confirmDeleteId === selected.id && (
-            <div className="integration-confirm" role="group" aria-label={`Conferma eliminazione ${selected.name}`}>
-              <span>Eliminare «{selected.name}»?</span>
+            <div className="integration-confirm" role="group" aria-label={tr(`Conferma eliminazione ${selected.name}`, `Confirm delete ${selected.name}`)}>
+              <span>{tr(`Eliminare «${selected.name}»?`, `Delete «${selected.name}»?`)}</span>
               <button
                 type="button"
                 className="studio-remove"
@@ -330,7 +334,7 @@ export function PythonToolsPanel({
                 onClick={() => remove(selected)}
               >
                 <Trash2 size={14} />
-                Conferma eliminazione
+                {tr('Conferma eliminazione', 'Confirm delete')}
               </button>
               <button
                 type="button"
@@ -338,7 +342,7 @@ export function PythonToolsPanel({
                 disabled={disabled || busy}
                 onClick={() => setConfirmDeleteId(null)}
               >
-                Annulla
+                {tr('Annulla', 'Cancel')}
               </button>
             </div>
           )}
@@ -346,13 +350,13 @@ export function PythonToolsPanel({
           <details className="endpoint-probe" open>
             <summary>
               <Play size={12} />
-              Testa script
+              {tr('Testa script', 'Test script')}
             </summary>
             <p>
-              Invia argomenti JSON a <code>def run(args, context)</code> in sottoprocesso isolato.
+              {tr('Invia argomenti JSON a def run(args, context) in sottoprocesso isolato.', 'Send JSON arguments to def run(args, context) in an isolated subprocess.')}
             </p>
             <textarea
-              aria-label={`Argomenti di prova ${selected.name}`}
+              aria-label={tr(`Argomenti di prova ${selected.name}`, `Test arguments ${selected.name}`)}
               rows={3}
               spellCheck={false}
               disabled={disabled || testBusy}
@@ -367,10 +371,10 @@ export function PythonToolsPanel({
                 onClick={runTest}
               >
                 {testBusy ? <LoaderCircle size={13} className="spin" /> : <Play size={13} />}
-                Testa script
+                {tr('Testa script', 'Test script')}
               </button>
               {testDurationMs !== null && (
-                <span className="tag" aria-label="Durata test Python">
+                <span className="tag" aria-label={tr('Durata test Python', 'Python test duration')}>
                   {testDurationMs} ms
                 </span>
               )}
@@ -381,7 +385,7 @@ export function PythonToolsPanel({
               </p>
             )}
             {testResult && (
-              <pre aria-label={`Risultato test ${selected.name}`}>{testResult}</pre>
+              <pre aria-label={tr(`Risultato test ${selected.name}`, `Test result ${selected.name}`)}>{testResult}</pre>
             )}
             {testStdout && (
               <pre aria-label={`Stdout test ${selected.name}`}>stdout: {testStdout}</pre>
@@ -393,10 +397,10 @@ export function PythonToolsPanel({
       {formOpen && (
         <div className="endpoint-tool-form">
           <div className="endpoint-tools-heading">
-            <h3>{editingId ? 'Modifica script Python' : 'Nuovo script Python'}</h3>
+            <h3>{editingId ? tr('Modifica script Python', 'Edit Python script') : tr('Nuovo script Python', 'New Python script')}</h3>
             <button
               type="button"
-              aria-label="Annulla modifica script Python"
+              aria-label={tr('Annulla modifica script Python', 'Cancel Python script edit')}
               disabled={busy}
               onClick={() => {
                 setFormOpen(false);
@@ -407,10 +411,10 @@ export function PythonToolsPanel({
             </button>
           </div>
           <label>
-            Nome identificatore script
+            {tr('Nome identificatore script', 'Script identifier name')}
             <input
-              aria-label="Nome identificatore script Python"
-              placeholder="calcola_sconto"
+              aria-label={tr('Nome identificatore script Python', 'Python script identifier name')}
+              placeholder="compute_discount"
               maxLength={64}
               disabled={disabled || busy}
               value={name}
@@ -418,9 +422,9 @@ export function PythonToolsPanel({
             />
           </label>
           <label>
-            Descrizione per l’agente
+            {tr('Descrizione per l’agente', 'Description for agent')}
             <textarea
-              aria-label="Descrizione script Python"
+              aria-label={tr('Descrizione script Python', 'Python script description')}
               rows={2}
               maxLength={2000}
               disabled={disabled || busy}
@@ -429,10 +433,10 @@ export function PythonToolsPanel({
             />
           </label>
           <label>
-            Schema parametri · JSON Schema Draft 2020-12
+            {tr('Schema parametri · JSON Schema Draft 2020-12', 'Parameter schema · JSON Schema Draft 2020-12')}
             <textarea
               className="endpoint-schema"
-              aria-label="Schema parametri script Python"
+              aria-label={tr('Schema parametri script Python', 'Python script parameter schema')}
               rows={7}
               spellCheck={false}
               disabled={disabled || busy}
@@ -441,10 +445,10 @@ export function PythonToolsPanel({
             />
           </label>
           <label>
-            Codice Python (<code>def run(args: dict, context: dict)</code>)
+            {tr('Codice Python', 'Python code')} (<code>def run(args: dict, context: dict)</code>)
             <textarea
               className="endpoint-schema"
-              aria-label="Codice Python dello script"
+              aria-label={tr('Codice Python dello script', 'Script Python code')}
               rows={9}
               spellCheck={false}
               disabled={disabled || busy}
@@ -453,12 +457,12 @@ export function PythonToolsPanel({
             />
           </label>
           <details className="advanced-drawer">
-            <summary>Opzioni avanzate</summary>
+            <summary>{tr('Opzioni avanzate', 'Advanced options')}</summary>
             <div className="setup-grid">
               <label>
-                Timeout esecuzione (secondi)
+                {tr('Timeout esecuzione (secondi)', 'Execution timeout (seconds)')}
                 <input
-                  aria-label="Timeout script Python"
+                  aria-label={tr('Timeout script Python', 'Python script timeout')}
                   type="number"
                   min={1}
                   max={30}
@@ -468,9 +472,9 @@ export function PythonToolsPanel({
                 />
               </label>
               <label>
-                Limite output (byte, max 256 KB)
+                {tr('Limite output (byte, max 256 KB)', 'Output limit (bytes, max 256 KB)')}
                 <input
-                  aria-label="Limite output script Python"
+                  aria-label={tr('Limite output script Python', 'Python script output limit')}
                   type="number"
                   min={1024}
                   max={262144}
@@ -490,7 +494,7 @@ export function PythonToolsPanel({
               onClick={save}
             >
               {busy ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
-              Salva script Python
+              {tr('Salva script Python', 'Save Python script')}
             </button>
             <button
               type="button"
@@ -501,7 +505,7 @@ export function PythonToolsPanel({
                 setEditingId(null);
               }}
             >
-              Annulla
+              {tr('Annulla', 'Cancel')}
             </button>
           </div>
         </div>

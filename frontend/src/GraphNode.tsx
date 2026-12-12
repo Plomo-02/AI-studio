@@ -21,7 +21,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { FlowIcon, stateLabels } from './GraphFlow';
+import { FlowIcon, getStateLabel } from './GraphFlow';
 import { compatiblePortTypes, type NodeDefinition } from './graphTypes';
 import { summarizeAgentBadges, type AgentConfigBadge } from './toolHelpers';
 import { useUIPreferences } from './uiPreferences';
@@ -291,7 +291,7 @@ export function areStudioNodePropsEqual(
 }
 
 export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeProps<StudioFlowNode>) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   const update = useUpdateNodeInternals();
   useEffect(() => {
     update(id);
@@ -328,11 +328,11 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
           <strong>
             {data.kind === 'index_ref'
               ? data.indexSummary?.pinned
-                ? 'Indice · versione fissata'
-                : 'Indice attivo'
+                ? tr('Indice · versione fissata', 'Index · pinned version')
+                : tr('Indice attivo', 'Active index')
               : data.definition.label}
           </strong>
-          <span className="studio-node-id" title={`ID nodo: ${id}`}>
+          <span className="studio-node-id" title={tr(`ID nodo: ${id}`, `Node ID: ${id}`)}>
             {id}
           </span>
         </div>
@@ -344,8 +344,8 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
         <button
           type="button"
           className="node-settings nodrag nopan"
-          aria-label={`Impostazioni ${data.definition.label}`}
-          title="Apri ispettore nodo"
+          aria-label={tr(`Impostazioni ${data.definition.label}`, `Settings ${data.definition.label}`)}
+          title={tr('Apri ispettore nodo', 'Open node inspector')}
           onClick={e => {
             e.stopPropagation();
             data.onSettings?.(id);
@@ -358,7 +358,7 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
       <p>{summary}</p>
 
       {configBadges.length > 0 && (
-        <div className="node-config-badges" aria-label="Risorse agente configurate">
+        <div className="node-config-badges" aria-label={tr('Risorse agente configurate', 'Configured agent resources')}>
           {configBadges.map(badge => (
             <span
               key={`${badge.kind}:${badge.label}`}
@@ -376,7 +376,7 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
           <FlowIcon state={data.status} size={11} />
           <span>
             {data.order != null ? `${data.order}. ` : ''}
-            {stateLabels[data.status] ?? data.status}
+            {getStateLabel(data.status, locale)}
           </span>
         </div>
       )}
@@ -385,17 +385,17 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
         <div className="node-live-badges">
           {data.iteration != null && (
             <span className="node-runtime-badge">
-              ciclo {data.iteration}
+              {tr('ciclo', 'cycle')} {data.iteration}
               {data.maxIterations ? `/${data.maxIterations}` : ''}
             </span>
           )}
-          {data.step != null && <span className="node-runtime-badge">passo {data.step}</span>}
+          {data.step != null && <span className="node-runtime-badge">{tr('passo', 'step')} {data.step}</span>}
           {data.activeTool && <span className="node-runtime-badge tool">tool: {data.activeTool}</span>}
           {!data.activeTool && data.operation && data.status === 'running' && (
             <span className="node-runtime-badge">{data.operation}</span>
           )}
           {data.route && (
-            <span className="node-runtime-badge">percorso {data.route.toUpperCase()}</span>
+            <span className="node-runtime-badge">{tr('percorso', 'route')} {data.route.toUpperCase()}</span>
           )}
         </div>
       )}
@@ -442,16 +442,16 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
                     }
                     className={portClass}
                     style={{ background: portColors[type] }}
-                    aria-label={`${side === 'inputs' ? 'Ingresso' : 'Uscita'} ${name} ${id}`}
+                    aria-label={`${side === 'inputs' ? tr('Ingresso', 'Input') : tr('Uscita', 'Output')} ${name} ${id}`}
                   />
                   <span>
                     {isAgent && side === 'outputs' && name === 'query'
-                      ? 'domanda invariata'
+                      ? tr('domanda invariata', 'unchanged query')
                       : data.kind === 'complexity_router' && name === 'route_a'
-                        ? 'facile'
+                        ? tr('facile', 'easy')
                         : data.kind === 'complexity_router' && name === 'route_b'
-                          ? 'difficile'
-                          : (portLabels[name] ?? name) +
+                          ? tr('difficile', 'hard')
+                          : ((locale === 'it' ? portLabels[name] : portLabelsEn[name]) ?? name) +
                             (side === 'inputs' && !data.definition.optional_inputs?.includes(name)
                               ? ' *'
                               : '')}

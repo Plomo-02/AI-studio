@@ -46,11 +46,11 @@ const DEFAULT_BASE_URL: Record<ProviderKind, string> = {
   openai_compatible: 'http://127.0.0.1:8000/v1',
 };
 
-const ROLE_META: { key: RoleKey; label: string; cap: ProviderCapabilityKey }[] = [
-  { key: 'generation', label: 'Generazione & Agenti', cap: 'chat' },
-  { key: 'embedding', label: 'Embedding', cap: 'embeddings' },
-  { key: 'vision', label: 'Vision & Parsing', cap: 'vision' },
-  { key: 'rerank', label: 'Rerank', cap: 'rerank' },
+const ROLE_META: { key: RoleKey; labelIt: string; labelEn: string; cap: ProviderCapabilityKey }[] = [
+  { key: 'generation', labelIt: 'Generazione & Agenti', labelEn: 'Generation & Agents', cap: 'chat' },
+  { key: 'embedding', labelIt: 'Embedding', labelEn: 'Embedding', cap: 'embeddings' },
+  { key: 'vision', labelIt: 'Vision & Parsing', labelEn: 'Vision & Parsing', cap: 'vision' },
+  { key: 'rerank', labelIt: 'Rerank', labelEn: 'Rerank', cap: 'rerank' },
 ];
 
 export function ProviderProfilesPanel({
@@ -159,7 +159,7 @@ export function ProviderProfilesPanel({
 
   useEffect(() => {
     loadAll(false).catch(e =>
-      setError(e instanceof Error ? e.message : 'Errore caricamento profili AI'),
+      setError(e instanceof Error ? e.message : tr('Errore caricamento profili AI', 'Failed to load AI profiles')),
     );
   }, []);
 
@@ -170,10 +170,10 @@ export function ProviderProfilesPanel({
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      throw new Error('Gli header personalizzati devono essere un oggetto JSON valido.');
+      throw new Error(tr('Gli header personalizzati devono essere un oggetto JSON valido.', 'Custom headers must be a valid JSON object.'));
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Gli header personalizzati devono essere un oggetto JSON chiave-valore.');
+      throw new Error(tr('Gli header personalizzati devono essere un oggetto JSON chiave-valore.', 'Custom headers must be a JSON key-value object.'));
     }
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
@@ -208,7 +208,7 @@ export function ProviderProfilesPanel({
     }
 
     if (!selectedProfile) {
-      throw new Error('Seleziona un profilo AI');
+      throw new Error(tr('Seleziona un profilo AI', 'Select an AI profile'));
     }
     const payload: Record<string, unknown> = {
       name: name.trim(),
@@ -245,7 +245,7 @@ export function ProviderProfilesPanel({
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Operazione sui profili AI non riuscita.');
+      setError(e instanceof Error ? e.message : tr('Operazione sui profili AI non riuscita.', 'AI profile operation failed.'));
     } finally {
       setBusy('');
     }
@@ -253,16 +253,16 @@ export function ProviderProfilesPanel({
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
-    await runAction('Salvataggio profilo', async () => {
+    await runAction(tr('Salvataggio profilo', 'Saving profile'), async () => {
       const saved = await saveCurrentProfile();
-      setMessage(`Profilo «${saved.name}» salvato.`);
+      setMessage(tr(`Profilo «${saved.name}» salvato.`, `Profile «${saved.name}» saved.`));
     });
   }
 
   async function handleTestConnection() {
-    await runAction('Discovery modelli', async () => {
+    await runAction(tr('Discovery modelli', 'Model discovery'), async () => {
       const target = isCreating ? await saveCurrentProfile() : selectedProfile;
-      if (!target) throw new Error('Seleziona o crea un profilo AI prima di testarlo.');
+      if (!target) throw new Error(tr('Seleziona o crea un profilo AI prima di testarlo.', 'Select or create an AI profile before testing it.'));
       const res = await api.post<{
         ok: boolean;
         source: string;
@@ -273,25 +273,28 @@ export function ProviderProfilesPanel({
       await loadAll(true);
       populateForm(res.profile);
       setMessage(
-        `Connessione riuscita (${res.source}): ${res.models.length} modelli caricati e capacità aggiornate.`,
+        tr(
+          `Connessione riuscita (${res.source}): ${res.models.length} modelli caricati e capacità aggiornate.`,
+          `Connection succeeded (${res.source}): loaded ${res.models.length} models and updated capabilities.`,
+        ),
       );
       await onChanged?.();
     });
   }
 
   async function handleDeleteProfile(profile: AIProviderProfile) {
-    await runAction('Eliminazione profilo', async () => {
+    await runAction(tr('Eliminazione profilo', 'Deleting profile'), async () => {
       await api.delete(`/api/providers/${profile.id}`);
       setConfirmDeleteId(null);
       setIsCreating(false);
       await loadAll(false);
-      setMessage(`Profilo «${profile.name}» eliminato.`);
+      setMessage(tr(`Profilo «${profile.name}» eliminato.`, `Profile «${profile.name}» deleted.`));
       await onChanged?.();
     });
   }
 
   async function handleSaveRoles() {
-    await runAction('Salvataggio ruoli', async () => {
+    await runAction(tr('Salvataggio ruoli', 'Saving roles'), async () => {
       const saved = await api.put<RoleDefaults>('/api/providers/roles', roles);
       setRoles(saved);
       if (aiSettingsDirty) {
@@ -299,13 +302,13 @@ export function ProviderProfilesPanel({
         setAiSettings(savedSettings);
         setAiSettingsDirty(false);
       }
-      setMessage('Ruoli predefiniti del workspace salvati.');
+      setMessage(tr('Ruoli predefiniti del workspace salvati.', 'Default workspace roles saved.'));
       await onChanged?.();
     });
   }
 
   async function handleSaveAiSettings() {
-    await runAction('Salvataggio opzioni avanzate', async () => {
+    await runAction(tr('Salvataggio opzioni avanzate', 'Saving advanced options'), async () => {
       const savedSettings = await api.put<WorkspaceAISettings>('/api/providers/settings', aiSettings);
       setAiSettings(savedSettings);
       setAiSettingsDirty(false);
@@ -322,18 +325,23 @@ export function ProviderProfilesPanel({
 
   function assignDiscoveredModel(modelId: string) {
     const providerId = selectedProfile?.id ?? null;
+    const roleMeta = ROLE_META.find(r => r.key === modelAssignRole);
+    const roleLabel = roleMeta ? (locale === 'it' ? roleMeta.labelIt : roleMeta.labelEn) : modelAssignRole;
     setRoles(prev => ({
       ...prev,
       [`${modelAssignRole}_provider_id`]: providerId,
       [`${modelAssignRole}_model`]: modelId,
     }));
     setMessage(
-      `Modello «${modelId}» assegnato al ruolo ${ROLE_META.find(r => r.key === modelAssignRole)?.label}. Premi «Salva ruoli predefiniti» per confermare.`,
+      tr(
+        `Modello «${modelId}» assegnato al ruolo ${roleLabel}. Premi «Salva ruoli predefiniti» per confermare.`,
+        `Model "${modelId}" assigned to ${roleLabel}. Click "Save default roles" to apply.`,
+      ),
     );
   }
 
   return (
-    <section className="panel setup-card" aria-label="Registro Profili AI">
+    <section className="panel setup-card" aria-label={tr('Registro Profili AI', 'AI Provider Registry')}>
       <div className="setup-heading">
         <div>
           <span className="eyebrow">{tr('00 / PROFILI AI MULTI-DIALETTO', '00 / MULTI-DIALECT AI PROFILES')}</span>
@@ -461,7 +469,7 @@ export function ProviderProfilesPanel({
               <button
                 type="button"
                 className="studio-remove"
-                aria-label={`Elimina profilo ${selectedProfile.name}`}
+                aria-label={tr(`Elimina profilo ${selectedProfile.name}`, `Delete profile ${selectedProfile.name}`)}
                 disabled={effectiveDisabled}
                 onClick={() => setConfirmDeleteId(selectedProfile.id)}
               >
@@ -477,7 +485,7 @@ export function ProviderProfilesPanel({
             <label>
               {tr('Nome profilo', 'Profile name')}
               <input
-                aria-label="Nome profilo AI"
+                aria-label={tr('Nome profilo AI', 'AI profile name')}
                 required
                 value={name}
                 placeholder={tr('Es. Ollama Locale', 'e.g. Local Ollama')}
@@ -487,7 +495,7 @@ export function ProviderProfilesPanel({
             <label>
               {tr('Tipo / Dialetto HTTP', 'Type / HTTP Dialect')}
               <select
-                aria-label="Tipo profilo AI"
+                aria-label={tr('Tipo profilo AI', 'AI profile type')}
                 disabled={effectiveDisabled || Boolean(selectedProfile?.builtin && !isCreating)}
                 value={kind}
                 onChange={e => {
@@ -508,7 +516,7 @@ export function ProviderProfilesPanel({
             <label>
               Base URL
               <input
-                aria-label="Base URL profilo AI"
+                aria-label={tr('Base URL profilo AI', 'AI profile base URL')}
                 required
                 disabled={effectiveDisabled || Boolean(selectedProfile?.builtin && !isCreating)}
                 value={baseUrl}
@@ -546,7 +554,7 @@ export function ProviderProfilesPanel({
               <label>
                 {tr('Chiave API (opzionale)', 'API Key (optional)')}
                 <input
-                  aria-label="API Key profilo AI"
+                  aria-label={tr('API Key profilo AI', 'AI profile API key')}
                   type="password"
                   autoComplete="new-password"
                   value={apiKey}
@@ -571,7 +579,7 @@ export function ProviderProfilesPanel({
               <label>
                 {tr('Timeout (secondi)', 'Timeout (seconds)')}
                 <input
-                  aria-label="Timeout profilo AI"
+                  aria-label={tr('Timeout profilo AI', 'AI profile timeout')}
                   type="number"
                   min={1}
                   max={300}
@@ -582,7 +590,7 @@ export function ProviderProfilesPanel({
               <label>
                 {tr('Temperatura predefinita', 'Default temperature')}
                 <input
-                  aria-label="Temperatura predefinita profilo AI"
+                  aria-label={tr('Temperatura predefinita profilo AI', 'AI profile default temperature')}
                   type="number"
                   min={0}
                   max={2}
@@ -594,7 +602,7 @@ export function ProviderProfilesPanel({
               <label>
                 {tr('Token massimi predefiniti', 'Default max tokens')}
                 <input
-                  aria-label="Max token profilo AI"
+                  aria-label={tr('Max token profilo AI', 'AI profile max tokens')}
                   type="number"
                   min={1}
                   max={32768}
@@ -605,7 +613,7 @@ export function ProviderProfilesPanel({
               <label>
                 {tr('Path chat', 'Chat path')}
                 <input
-                  aria-label="Path chat profilo AI"
+                  aria-label={tr('Path chat profilo AI', 'AI profile chat path')}
                   value={chatPath}
                   onChange={e => setChatPath(e.target.value)}
                 />
@@ -613,7 +621,7 @@ export function ProviderProfilesPanel({
               <label>
                 {tr('Path embeddings', 'Embeddings path')}
                 <input
-                  aria-label="Path embeddings profilo AI"
+                  aria-label={tr('Path embeddings profilo AI', 'AI profile embeddings path')}
                   value={embeddingsPath}
                   onChange={e => setEmbeddingsPath(e.target.value)}
                 />
@@ -621,7 +629,7 @@ export function ProviderProfilesPanel({
               <label>
                 {tr('Path rerank', 'Rerank path')}
                 <input
-                  aria-label="Path rerank profilo AI"
+                  aria-label={tr('Path rerank profilo AI', 'AI profile rerank path')}
                   value={rerankPath}
                   onChange={e => setRerankPath(e.target.value)}
                 />
@@ -631,7 +639,7 @@ export function ProviderProfilesPanel({
             <label style={{ marginBottom: '12px' }}>
               {tr('Header HTTP custom (JSON cifrato per workspace)', 'Custom HTTP headers (workspace-encrypted JSON)')}
               <textarea
-                aria-label="Header custom profilo AI"
+                aria-label={tr('Header custom profilo AI', 'AI profile custom headers')}
                 rows={3}
                 value={headersJson}
                 onChange={e => setHeadersJson(e.target.value)}
@@ -643,7 +651,7 @@ export function ProviderProfilesPanel({
                 <label className="setup-check" key={capKey}>
                   <input
                     type="checkbox"
-                    aria-label={`Capacità ${CAPABILITY_LABELS[capKey]}`}
+                    aria-label={tr(`Capacità ${CAPABILITY_LABELS[capKey]}`, `Capability ${CAPABILITY_LABELS[capKey]}`)}
                     checked={Boolean(capabilities[capKey])}
                     onChange={e =>
                       setCapabilities(prev => ({ ...prev, [capKey]: e.target.checked }))
@@ -663,13 +671,13 @@ export function ProviderProfilesPanel({
               <label>
                 {tr('Assegna modello cliccato al ruolo', 'Assign clicked model to role')}
                 <select
-                  aria-label="Ruolo assegnazione modello scoperto"
+                  aria-label={tr('Ruolo assegnazione modello scoperto', 'Target role for discovered model')}
                   value={modelAssignRole}
                   onChange={e => setModelAssignRole(e.target.value as RoleKey)}
                 >
                   {ROLE_META.map(r => (
                     <option key={r.key} value={r.key}>
-                      {r.label}
+                      {locale === 'it' ? r.labelIt : r.labelEn}
                     </option>
                   ))}
                 </select>
@@ -682,7 +690,7 @@ export function ProviderProfilesPanel({
                 roles[`${modelAssignRole}_model`] ? [String(roles[`${modelAssignRole}_model`])] : []
               }
               disabled={effectiveDisabled}
-              ariaLabel="Modelli scoperti"
+              ariaLabel={tr('Modelli scoperti', 'Discovered models')}
               searchPlaceholder={tr('Filtra modelli scoperti (es. llama, llava, embed, rerank)…', 'Filter discovered models (e.g. llama, llava, embed, rerank)…')}
               categoryOrder={['chat', 'vision', 'embeddings', 'rerank', 'late_chunking']}
               onSelect={assignDiscoveredModel}
@@ -705,7 +713,8 @@ export function ProviderProfilesPanel({
           </button>
         </div>
         <div className="setup-grid">
-          {ROLE_META.map(({ key, label, cap }) => {
+          {ROLE_META.map(({ key, labelIt, labelEn, cap }) => {
+            const label = locale === 'it' ? labelIt : labelEn;
             const pidKey = `${key}_provider_id` as keyof RoleDefaults;
             const modelKey = `${key}_model` as keyof RoleDefaults;
             const activePid = roles[pidKey] ?? '';
@@ -718,7 +727,7 @@ export function ProviderProfilesPanel({
                 <label>
                   {tr('Profilo predefinito', 'Default profile')}
                   <select
-                    aria-label={`Profilo predefinito ${label}`}
+                    aria-label={tr(`Profilo predefinito ${label}`, `Default profile ${label}`)}
                     disabled={effectiveDisabled}
                     value={activePid}
                     onChange={e =>
@@ -736,7 +745,7 @@ export function ProviderProfilesPanel({
                 <label>
                   {tr('Modello predefinito', 'Default model')}
                   <input
-                    aria-label={`Modello predefinito ${label}`}
+                    aria-label={tr(`Modello predefinito ${label}`, `Default model ${label}`)}
                     disabled={effectiveDisabled}
                     list={listId}
                     value={roles[modelKey] ?? ''}
@@ -862,7 +871,7 @@ export function ProviderProfilesPanel({
             <label>
               {tr('Modalità multimodale embedding', 'Embedding multimodal mode')}
               <select
-                aria-label="Modalità multimodale embedding"
+                aria-label={tr('Modalità multimodale embedding', 'Embedding multimodal mode')}
                 disabled={effectiveDisabled}
                 value={aiSettings.embedding_multimodal_mode}
                 onChange={e => {
@@ -898,7 +907,7 @@ export function ProviderProfilesPanel({
             <label className="setup-check">
               <input
                 type="checkbox"
-                aria-label="Invia dimensions nelle richieste embedding"
+                aria-label={tr('Invia dimensions nelle richieste embedding', 'Send dimensions in embedding requests')}
                 disabled={effectiveDisabled}
                 checked={aiSettings.embedding_send_dimensions}
                 onChange={e => {

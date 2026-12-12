@@ -247,7 +247,7 @@ def test_agent_ports_and_api_output(agent_lab):
     model = DecisionModel()
     graph = pipeline(index)
     invalid = graph.model_copy(update={"edges": tuple(e for e in graph.edges if e.source_port != "plan")})
-    with pytest.raises(ValueError, match="query e piano"):
+    with pytest.raises(ValueError, match="query and plan"):
         invalid.validate_graph()
     duplicate = graph.model_copy(
         update={
@@ -257,7 +257,7 @@ def test_agent_ports_and_api_output(agent_lab):
             )
         }
     )
-    with pytest.raises(ValueError, match="solo arco"):
+    with pytest.raises(ValueError, match="one connection"):
         duplicate.validate_graph()
     client = TestClient(create_app(store.root, counter=counter, task_generator=model, embedder=vectors))
     response = client.post(

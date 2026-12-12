@@ -92,6 +92,7 @@ class GraphRequest(BaseModel):
     max_api_calls: int = Field(default=12, ge=1, le=30)
     conversation_id: RunId | None = None
     conversation_revision: int | None = Field(default=None, ge=0)
+    locale: Literal["en", "it"] = "en"
 
 
 class SaveGraphRequest(BaseModel):
@@ -372,11 +373,18 @@ def create_app(
         if info:
             try:
                 from raglab.late_chunking import is_local_ml_available
-                from raglab.providers import resolve_provider_profile
+                from raglab.providers import BUILTIN_OPENROUTER_ID, resolve_provider_profile
+                from raglab.runtime import api_key as runtime_api_key
 
                 embedding_config = embedder.config if embedder else resolve_embedding_config(store)
                 effective_profile = resolve_provider_profile(
                     store, role="embedding", provider_id=embedding_config.provider_id
+                )
+                embed_configured = bool(
+                    embedder is not None
+                    or effective_profile.kind != "openrouter"
+                    or (effective_profile.id == BUILTIN_OPENROUTER_ID and runtime_api_key())
+                    or effective_profile.api_key.get_secret_value().strip()
                 )
                 descriptor = store.load_vector_index(index.id, embedding_config.semantic_hash())
                 plan = indexing_plan(index, store, embedding_config)
@@ -385,6 +393,9 @@ def create_app(
                     "model": embedding_config.model,
                     "provider": embedding_config.provider,
                     "provider_id": effective_profile.id,
+                    "provider_kind": effective_profile.kind,
+                    "provider_name": effective_profile.name,
+                    "embedding_configured": embed_configured,
                     "dimensions": embedding_config.dimensions,
                     "late_chunking_mode": embedding_config.late_chunking_mode,
                     "late_chunking_supported": bool(effective_profile.capabilities.late_chunking),
@@ -393,7 +404,7 @@ def create_app(
                     "vector_index_id": descriptor["id"] if descriptor else None,
                 }
             except (ValueError, ConfigurationError) as problem:
-                semantic = {"ready": False, "error": str(problem)}
+                semantic = {"ready": False, "embedding_configured": False, "error": str(problem)}
         return {
             "gateway": gateway,
             "model": model,
@@ -468,6 +479,7 @@ def create_app(
                 generator=generator,
                 check_credentials=True,
                 allow_invalid=True,
+                locale=body.locale,
             )
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
@@ -897,37 +909,21 @@ def create_app(
 
     @app.post("/api/query")
     def ask(body: QueryRequest):
-        preliminary = None
-        if body.graph is None:
-            if not body.question.strip():
-                raise HTTPException(422, "Inserisci una domanda")
+        from raglab.graphs import graph_requires_index, graph_requires_question
+
+        requires_index = graph_requires_index(body.graph) if body.graph is not None else True
+        requires_question = graph_requires_question(body.graph) if body.graph is not None else True
+        if requires_question and not body.question.strip():
+            raise HTTPException(422, "Inserisci una domanda")
+        if requires_index:
+            index = current_index(body.index_id)
+        elif body.index_id:
             index = current_index(body.index_id)
         else:
-            from raglab.graph_studio import execution_plan
-
             try:
-                preliminary = execution_plan(
-                    body.graph,
-                    None,
-                    store,
-                    embedder.config if embedder else resolve_embedding_config(store),
-                    generate=body.generate,
-                    max_api_calls=body.max_api_calls,
-                    conversation_id=body.conversation_id,
-                    task_generator=task_generator,
-                    generator=generator,
-                )
-            except ValueError as error:
-                raise HTTPException(422, str(error)) from None
-            if preliminary.get("requires_question", True) and not body.question.strip():
-                raise HTTPException(422, "Inserisci una domanda")
-            if body.index_id or preliminary.get("requires_index", True):
-                index = current_index(body.index_id)
-            else:
-                try:
-                    index = store.load_index(body.index_id)
-                except ValueError:
-                    index = None
+                index = store.load_index()
+            except ValueError:
+                index = None
         reference = next((q for q in benchmark(index) if q.id == body.benchmark_id), None) if index else None
         if body.benchmark_id and (
             reference is None

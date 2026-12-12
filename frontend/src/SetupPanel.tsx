@@ -52,7 +52,7 @@ export function SetupPanel({
 
   useEffect(() => {
     loadDecisionConnections().catch(e =>
-      setError(e instanceof Error ? e.message : 'Errore caricamento connessioni decisionali'),
+      setError(e instanceof Error ? e.message : tr('Errore caricamento connessioni decisionali', 'Error loading decision connections')),
     );
   }, []);
 
@@ -64,7 +64,7 @@ export function SetupPanel({
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Operazione non completata.');
+      setError(e instanceof Error ? e.message : tr('Operazione non completata.', 'Operation failed.'));
     } finally {
       setBusy('');
       onBusy(false);
@@ -72,7 +72,7 @@ export function SetupPanel({
   }
 
   async function createDecisionConnection() {
-    await action('Connessione decisionale', async () => {
+    await action(tr('Connessione decisionale', 'Decision connection'), async () => {
       const created = await api<DecisionConnection>('/api/decisions/connections', {
         name: decisionName.trim() || decisionProvider,
         provider: decisionProvider,
@@ -88,16 +88,16 @@ export function SetupPanel({
       setDecisionUrl('');
       setDecisionToken('');
       setDecisionFormOpen(false);
-      setMessage(`Connessione ${created.provider.toUpperCase()} «${created.name}» salvata.`);
+      setMessage(tr(`Connessione ${created.provider.toUpperCase()} «${created.name}» salvata.`, `Connection ${created.provider.toUpperCase()} «${created.name}» saved.`));
     });
   }
 
   async function deleteDecisionConnection(conn: DecisionConnection) {
-    await action('Eliminazione connessione', async () => {
+    await action(tr('Eliminazione connessione', 'Deleting connection'), async () => {
       await api.delete<{ deleted: boolean }>(`/api/decisions/connections/${conn.id}`);
       setDecisionConnections(previous => previous.filter(item => item.id !== conn.id));
       setConfirmDeleteDecisionId(null);
-      setMessage(`Connessione «${conn.name}» eliminata.`);
+      setMessage(tr(`Connessione «${conn.name}» eliminata.`, `Connection «${conn.name}» deleted.`));
     });
   }
 
@@ -174,7 +174,7 @@ export function SetupPanel({
         </div>
         <div className="setup-integrations-grid">
           <div className="setup-subpanel">
-            <h3>Server MCP (HTTP &amp; stdio)</h3>
+            <h3>{tr('Server MCP (HTTP & stdio)', 'MCP Servers (HTTP & stdio)')}</h3>
             <MCPConnections
               value={mcpSelection}
               onChange={(key, val) => setMcpSelection(prev => ({ ...prev, [key]: val }))}
@@ -190,16 +190,16 @@ export function SetupPanel({
           </div>
           <div className="setup-subpanel">
             <div className="setup-subpanel-header">
-              <h3>Decision Model (Jev / Laya)</h3>
+              <h3>{tr('Decision Model (Jev / Laya)', 'Decision Models (Jev / Laya)')}</h3>
               <div className="integration-actions">
                 <button
                   type="button"
                   className="secondary-button"
                   disabled={disabled}
-                  onClick={() => action('Aggiorna connessioni', loadDecisionConnections)}
+                  onClick={() => action(tr('Aggiorna connessioni', 'Refreshing connections'), loadDecisionConnections)}
                 >
                   <RefreshCw size={14} />
-                  Aggiorna
+                  {tr('Aggiorna', 'Refresh')}
                 </button>
                 <button
                   type="button"
@@ -208,13 +208,13 @@ export function SetupPanel({
                   onClick={() => setDecisionFormOpen(!decisionFormOpen)}
                 >
                   <Plus size={14} />
-                  Nuova connessione
+                  {tr('Nuova connessione', 'New connection')}
                 </button>
               </div>
             </div>
             {decisionConnections.length === 0 ? (
               <p className="muted-text" style={{ padding: '12px 0' }}>
-                Nessuna connessione Jev o Laya configurata.
+                {tr('Nessuna connessione Jev o Laya configurata.', 'No Jev or Laya connections configured.')}
               </p>
             ) : (
               <div className="decision-connections-list">
@@ -236,7 +236,7 @@ export function SetupPanel({
                           onClick={() => deleteDecisionConnection(conn)}
                         >
                           <Trash2 size={14} />
-                          Conferma
+                          {tr('Conferma', 'Confirm')}
                         </button>
                         <button
                           type="button"
@@ -244,19 +244,19 @@ export function SetupPanel({
                           disabled={disabled}
                           onClick={() => setConfirmDeleteDecisionId(null)}
                         >
-                          Annulla
+                          {tr('Annulla', 'Cancel')}
                         </button>
                       </div>
                     ) : (
                       <button
                         type="button"
                         className="studio-remove"
-                        aria-label={`Elimina connessione ${conn.name}`}
+                        aria-label={tr(`Elimina connessione ${conn.name}`, `Delete connection ${conn.name}`)}
                         disabled={disabled}
                         onClick={() => setConfirmDeleteDecisionId(conn.id)}
                       >
                         <Trash2 size={14} />
-                        Elimina
+                        {tr('Elimina', 'Delete')}
                       </button>
                     )}
                   </div>
@@ -268,29 +268,29 @@ export function SetupPanel({
                 <label>
                   Provider
                   <select
-                    aria-label="Provider decision model"
+                    aria-label={tr('Provider decision model', 'Decision model provider')}
                     disabled={disabled}
                     value={decisionProvider}
                     onChange={e => setDecisionProvider(e.target.value as 'jev' | 'laya')}
                   >
                     <option value="jev">Jev · TypeSafe System One</option>
-                    <option value="laya">Laya · server locale</option>
+                    <option value="laya">{tr('Laya · server locale', 'Laya · local server')}</option>
                   </select>
                 </label>
                 <label>
-                  Nome connessione
+                  {tr('Nome connessione', 'Connection name')}
                   <input
-                    aria-label="Nome connessione decision model"
+                    aria-label={tr('Nome connessione decision model', 'Decision model connection name')}
                     disabled={disabled}
                     value={decisionName}
-                    placeholder={decisionProvider === 'jev' ? 'Jev produzione' : 'Laya locale'}
+                    placeholder={decisionProvider === 'jev' ? tr('Jev produzione', 'Jev production') : tr('Laya locale', 'Laya local')}
                     onChange={e => setDecisionName(e.target.value)}
                   />
                 </label>
                 <label>
                   Endpoint /v1/systemone
                   <input
-                    aria-label="Endpoint decision model impostazioni"
+                    aria-label={tr('Endpoint decision model impostazioni', 'Settings decision model endpoint')}
                     disabled={disabled}
                     value={decisionUrl}
                     placeholder={
@@ -302,9 +302,9 @@ export function SetupPanel({
                   />
                 </label>
                 <label>
-                  Chiave API
+                  {tr('Chiave API', 'API Key')}
                   <input
-                    aria-label="Chiave API decision model impostazioni"
+                    aria-label={tr('Chiave API decision model impostazioni', 'Settings decision model API key')}
                     type="password"
                     autoComplete="new-password"
                     disabled={disabled}
@@ -320,7 +320,7 @@ export function SetupPanel({
                     onClick={createDecisionConnection}
                   >
                     <Plus size={14} />
-                    Salva connessione
+                    {tr('Salva connessione', 'Save connection')}
                   </button>
                   <button
                     type="button"
@@ -328,7 +328,7 @@ export function SetupPanel({
                     disabled={disabled}
                     onClick={() => setDecisionFormOpen(false)}
                   >
-                    Chiudi
+                    {tr('Chiudi', 'Close')}
                   </button>
                 </div>
               </div>
@@ -357,7 +357,7 @@ export function SetupPanel({
           <input
             type="checkbox"
             role="switch"
-            aria-label="Abilita Consulente (Beta / In pausa)"
+            aria-label={tr('Abilita Consulente (Beta / In pausa)', 'Enable Advisor (Beta / Paused)')}
             checked={advisorBetaEnabled}
             onChange={e => onToggleAdvisorBeta(e.target.checked)}
           />

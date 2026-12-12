@@ -89,8 +89,8 @@ const money = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFix
 const percent = (n: number | null | undefined) => (n == null ? '—' : `${number(n * 100, 1)}%`);
 const unicodeSlice = (value: string, start: number, end?: number) =>
   Array.from(value).slice(start, end).join('');
-const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : 'Si è verificato un errore.';
+const errorText = (error: unknown, fallback = 'An error occurred.') =>
+  error instanceof Error ? error.message : fallback;
 
 function App() {
   const { locale, tr, setThemeMode, setLocaleMode } = useUIPreferences();
@@ -283,7 +283,10 @@ function App() {
     try {
       const terminal = await startAndPollJob('/api/semantic-index', {}, { onUpdate: setSemanticJob });
       if (terminal.status !== 'cancelled') {
-        assertJobCompleted(terminal, 'Indicizzazione semantica non completata.');
+        assertJobCompleted(
+          terminal,
+          tr('Indicizzazione semantica non completata.', 'Semantic indexing did not complete.'),
+        );
       }
       setStatus(await api<Status>('/api/status'));
     } catch (e) {
@@ -391,22 +394,49 @@ function App() {
   const scoreType = run?.retrieval?.score_type ?? runMode;
   const scoreHelp =
     scoreType === 'evidence_merge'
-      ? 'Risultati uniti e deduplicati: prima A, poi B. Gli score conservano la scala della propria ricerca.'
+      ? tr(
+          'Risultati uniti e deduplicati: prima A, poi B. Gli score conservano la scala della propria ricerca.',
+          'Merged and deduplicated results: A first, then B. Scores retain their original search scale.',
+        )
       : scoreType === 'graph_rrf'
-        ? 'Fusione RRF pesata tra ranking del grafo e ranking dei chunk. Non è una probabilità.'
+        ? tr(
+            'Fusione RRF pesata tra ranking del grafo e ranking dei chunk. Non è una probabilità.',
+            'Weighted RRF fusion between graph ranking and chunk ranking. Not a probability.',
+          )
         : scoreType === 'graph'
-          ? 'Supporto dei nodi visitati e rilevanza BM25, normalizzati sul gruppo di candidati. Non è una probabilità.'
+          ? tr(
+              'Supporto dei nodi visitati e rilevanza BM25, normalizzati sul gruppo di candidati. Non è una probabilità.',
+              'Visited node support and BM25 relevance, normalized across candidates. Not a probability.',
+            )
           : scoreType === 'mmr'
-            ? 'MMR: rilevanza in ingresso normalizzata min–max, meno ridondanza coseno. I risultati seguono l’ordine di selezione, non lo score decrescente.'
+            ? tr(
+                'MMR: rilevanza in ingresso normalizzata min–max, meno ridondanza coseno. I risultati seguono l’ordine di selezione, non lo score decrescente.',
+                'MMR: min–max normalized input relevance minus cosine redundancy. Results follow selection order rather than descending score.',
+              )
             : scoreType === 'rerank'
-              ? 'Score del modello reranker Provider AI; non è una probabilità di correttezza.'
+              ? tr(
+                  'Score del modello reranker Provider AI; non è una probabilità di correttezza.',
+                  'AI Provider reranker model score; not a correctness probability.',
+                )
               : scoreType === 'query_rrf'
-                ? 'RRF tra i ranking delle diverse query. Non è una probabilità.'
+                ? tr(
+                    'RRF tra i ranking delle diverse query. Non è una probabilità.',
+                    'RRF across multiple query rankings. Not a probability.',
+                  )
                 : runMode === 'bm25'
-                  ? 'BM25: punteggio lessicale non limitato, non una probabilità.'
+                  ? tr(
+                      'BM25: punteggio lessicale non limitato, non una probabilità.',
+                      'BM25: unbounded lexical score, not a probability.',
+                    )
                   : runMode === 'dense'
-                    ? 'Similarità coseno tra vettori normalizzati, da -1 a 1. Non è una probabilità.'
-                    : 'RRF: somma di 1 / (costante + posizione) nelle due classifiche. Non è una probabilità.';
+                    ? tr(
+                        'Similarità coseno tra vettori normalizzati, da -1 a 1. Non è una probabilità.',
+                        'Cosine similarity between normalized vectors, from -1 to 1. Not a probability.',
+                      )
+                    : tr(
+                        'RRF: somma di 1 / (costante + posizione) nelle due classifiche. Non è una probabilità.',
+                        'RRF: sum of 1 / (constant + rank) across both rankings. Not a probability.',
+                      );
 
   const navItems: {
     id: WorkspaceSection;
@@ -529,7 +559,11 @@ function App() {
             <div role="alert" className="error-banner">
               <Activity size={17} />
               <span>{error}</span>
-              <button type="button" aria-label="Chiudi errore" onClick={() => setError(null)}>
+              <button
+                type="button"
+                aria-label={tr('Chiudi errore', 'Close error')}
+                onClick={() => setError(null)}
+              >
                 <X size={15} />
               </button>
             </div>
@@ -809,7 +843,9 @@ function App() {
                     ) : (
                       run &&
                       index &&
-                      run.index_id && run.chunk_config && run.index_id !== index.id && (
+                      run.index_id &&
+                      run.chunk_config &&
+                      run.index_id !== index.id && (
                         <p className="run-version-note">
                           {tr(
                             `Questa esecuzione usa la versione ${run.index_id.slice(0, 8)} (${chunkingLabel(run.chunk_config.strategy)}). La prossima domanda userà l’indice attivo.`,
@@ -862,7 +898,7 @@ function App() {
                       <label className="examples-select">
                         <Sparkles size={13} />
                         <select
-                          aria-label="Domande di esempio"
+                          aria-label={tr('Domande di esempio', 'Sample questions')}
                           value={exampleId}
                           disabled={locked}
                           onChange={e => chooseExample(e.target.value)}
@@ -1017,7 +1053,7 @@ function App() {
                         <label>
                           {tr('Budget contesto', 'Context budget')}
                           <input
-                            aria-label="Budget contesto"
+                            aria-label={tr('Budget contesto', 'Context budget')}
                             type="number"
                             min="128"
                             max="8000"
@@ -1030,7 +1066,7 @@ function App() {
                         <label className="document-filter">
                           {tr('Documenti', 'Documents')}
                           <select
-                            aria-label="Filtro documento"
+                            aria-label={tr('Filtro documento', 'Document filter')}
                             value={documentName}
                             onChange={e => setDocumentName(e.target.value)}
                             disabled={locked}
@@ -1046,7 +1082,7 @@ function App() {
                         <label>
                           {tr('Candidati per ricerca', 'Search candidates')}
                           <input
-                            aria-label="Candidati per ricerca"
+                            aria-label={tr('Candidati per ricerca', 'Search candidates')}
                             type="number"
                             min={topK}
                             max="100"
@@ -1059,7 +1095,7 @@ function App() {
                           <label>
                             {tr('Costante RRF', 'RRF constant')}
                             <input
-                              aria-label="Costante RRF"
+                              aria-label={tr('Costante RRF', 'RRF constant')}
                               type="number"
                               min="1"
                               max="1000"
@@ -1072,7 +1108,7 @@ function App() {
                         <label>
                           {tr('Score minimo', 'Min score')}
                           <input
-                            aria-label="Score minimo retrieval"
+                            aria-label={tr('Score minimo retrieval', 'Minimum retrieval score')}
                             type="number"
                             min="-1"
                             step="0.01"
@@ -1087,7 +1123,7 @@ function App() {
                         <label>
                           {tr('Chunk per documento', 'Chunks per document')}
                           <input
-                            aria-label="Massimo chunk per documento retrieval"
+                            aria-label={tr('Massimo chunk per documento retrieval', 'Max chunks per document')}
                             type="number"
                             min="1"
                             max="100"
@@ -1104,7 +1140,7 @@ function App() {
                         <label className="section-filter">
                           {tr('La sezione contiene', 'Section contains')}
                           <input
-                            aria-label="Filtro sezione retrieval"
+                            aria-label={tr('Filtro sezione retrieval', 'Retrieval section filter')}
                             value={sectionContains}
                             maxLength={200}
                             placeholder={tr('Nessun filtro', 'No filter')}
@@ -1209,7 +1245,7 @@ function App() {
                       value={
                         money(m?.query_cost_usd ?? m?.cost_usd) +
                         ((m?.query_cost_usd ?? m?.cost_usd) != null
-                          ? formatLocalCostSuffix(m?.cost_source)
+                          ? formatLocalCostSuffix(m?.cost_source, locale)
                           : '')
                       }
                       note={
@@ -1253,7 +1289,7 @@ function App() {
                             className="export-button"
                             href={`/api/runs/${run.run_id}/export`}
                             title={tr('Scarica run JSON', 'Download run JSON')}
-                            aria-label="Scarica run JSON"
+                            aria-label={tr('Scarica run JSON', 'Download run JSON')}
                           >
                             <ArrowDownToLine size={16} />
                           </a>
@@ -1677,7 +1713,11 @@ function App() {
                                     {String(rank + 1).padStart(2, '0')}
                                   </span>
                                   <span className={`tag ${cited ? 'green' : ''}`}>
-                                    {cited ? 'Citato' : c ? 'Nel contesto' : 'Fuori contesto'}
+                                    {cited
+                                      ? tr('Citato', 'Cited')
+                                      : c
+                                        ? tr('Nel contesto', 'In context')
+                                        : tr('Fuori contesto', 'Out of context')}
                                   </span>
                                   <span className="bm25-score" title={scoreHelp}>
                                     {hit.score.toFixed(runMode === 'hybrid' ? 6 : 3)}{' '}
@@ -1689,12 +1729,12 @@ function App() {
                                   {shortName(hit.chunk.metadata.name ?? '')}
                                 </h3>
                                 <p className="chunk-section">
-                                  {hit.chunk.page ? `Pagina ${hit.chunk.page} · ` : ''}
-                                  {hit.chunk.section ?? 'Testo del documento'}
+                                  {hit.chunk.page ? `${tr('Pagina', 'Page')} ${hit.chunk.page} · ` : ''}
+                                  {hit.chunk.section ?? tr('Testo del documento', 'Document text')}
                                 </p>
                                 {runMode === 'hybrid' && (
                                   <p className="chunk-components">
-                                    BM25 #{hit.components?.bm25_rank ?? '—'} · coseno #
+                                    BM25 #{hit.components?.bm25_rank ?? '—'} · {tr('coseno', 'cosine')} #
                                     {hit.components?.cosine_rank ?? '—'}{' '}
                                     {hit.components?.cosine != null
                                       ? `(${hit.components.cosine.toFixed(3)})`
@@ -1706,8 +1746,8 @@ function App() {
                                   {hit.chunk.context_source && (
                                     <>
                                       {hit.chunk.context_kind === 'parent'
-                                        ? 'Ricerca sul child · contesto parent'
-                                        : 'Ricerca sulla frase · contesto con frasi vicine'}
+                                        ? tr('Ricerca sul child · contesto parent', 'Child search · parent context')
+                                        : tr('Ricerca sulla frase · contesto con frasi vicine', 'Sentence search · neighboring sentence context')}
                                       {c && (
                                         <>
                                           {' '}
@@ -1719,14 +1759,14 @@ function App() {
                                               openSource(`/api/runs/${run.run_id}/source/${c.label}`)
                                             }
                                           >
-                                            Apri contesto {c.label}
+                                            {tr('Apri contesto', 'Open context')} {c.label}
                                           </button>
                                         </>
                                       )}
                                       {run.context_expansions?.some(
                                         e => e.chunk_id === hit.chunk.id && e.fallback_to_child,
                                       )
-                                        ? ' · budget: usato solo il passaggio'
+                                        ? tr(' · budget: usato solo il passaggio', ' · budget: passage only used')
                                         : ''}
                                     </>
                                   )}
@@ -1737,7 +1777,7 @@ function App() {
                                       ? `${hit.chunk.metadata.element_type} · `
                                       : ''}
                                     {hit.chunk.metadata.evidence_type?.startsWith('model_')
-                                      ? 'Derivato AI · '
+                                      ? tr('Derivato AI · ', 'AI-derived · ')
                                       : ''}
                                     {hit.chunk.token_count} token · {c?.label ?? `R${rank + 1}`}
                                   </span>
@@ -1847,13 +1887,15 @@ function App() {
               <img
                 className="source-image"
                 src={`/api/assets/${source.citation.metadata.image_artifact}`}
-                alt="Regione originale della fonte"
+                alt={tr('Regione originale della fonte', 'Original source region')}
               />
             )}
             {source.citation.metadata?.evidence_type?.startsWith('model_') && (
               <p className="evidence-origin">
-                Contenuto derivato dal modello: {source.citation.metadata.evidence_type} ·{' '}
-                {source.citation.metadata.model}. Verifica la regione originale.
+                {tr('Contenuto derivato dal modello:', 'Model-derived content:')}{' '}
+                {source.citation.metadata.evidence_type} ·{' '}
+                {source.citation.metadata.model}.{' '}
+                {tr('Verifica la regione originale.', 'Verify the original region.')}
               </p>
             )}
             <pre className="source-text">

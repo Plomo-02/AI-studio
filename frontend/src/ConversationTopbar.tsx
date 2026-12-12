@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, MessageSquare, Plus, Settings2, X } from 'lucide-react';
 import { api } from './api';
 import { ConversationPanel } from './ConversationPanel';
-import { memoryLabels, type Conversation } from './memoryTypes';
+import { getMemoryLabels, type Conversation } from './memoryTypes';
 import { useUIPreferences } from './uiPreferences';
 import { userStorage } from './userStorage';
 
@@ -19,7 +19,8 @@ export function ConversationTopbar({
   locked: boolean;
   model: string;
 }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
+  const memoryLabels = getMemoryLabels(locale);
   const [sessions, setSessions] = useState<Conversation[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -50,7 +51,7 @@ export function ConversationTopbar({
         }
       })
       .catch(e => {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Errore conversazioni');
+        if (!cancelled) setError(e instanceof Error ? e.message : tr('Errore conversazioni', 'Failed to load conversations'));
       });
     return () => {
       cancelled = true;
@@ -102,7 +103,7 @@ export function ConversationTopbar({
         onSelect(await api<Conversation>(`/api/conversations/${id}`));
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Errore selezione chat');
+      setError(e instanceof Error ? e.message : tr('Errore selezione chat', 'Failed to select conversation'));
     } finally {
       setBusy(false);
     }
@@ -115,12 +116,12 @@ export function ConversationTopbar({
     try {
       const created = await api<Conversation>('/api/conversations', {
         index_id: indexId,
-        title: `Conversazione ${sessions.length + 1}`,
+        title: `${tr('Conversazione', 'Conversation')} ${sessions.length + 1}`,
       });
       onSelect(created);
       setPopoverOpen(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Errore creazione chat');
+      setError(e instanceof Error ? e.message : tr('Errore creazione chat', 'Failed to create conversation'));
     } finally {
       setBusy(false);
     }
@@ -135,7 +136,7 @@ export function ConversationTopbar({
       <div className="topbar-conversation-bar">
         <MessageSquare size={14} className="topbar-conv-icon" />
         <select
-          aria-label="Conversazione attiva"
+          aria-label={tr('Conversazione attiva', 'Active conversation')}
           disabled={locked || busy}
           value={session?.id ?? ''}
           onChange={e => select(e.target.value)}
@@ -153,7 +154,7 @@ export function ConversationTopbar({
           disabled={locked || busy}
           onClick={create}
           title={tr('Nuova chat', 'New chat')}
-          aria-label="Nuova chat"
+          aria-label={tr('Nuova chat', 'New chat')}
         >
           <Plus size={14} />
           <span>{tr('Nuova', 'New')}</span>
@@ -163,7 +164,7 @@ export function ConversationTopbar({
           className={`topbar-conv-btn ${popoverOpen ? 'active' : ''}`}
           disabled={locked || busy}
           aria-expanded={popoverOpen}
-          aria-label="Memoria"
+          aria-label={tr('Memoria', 'Memory')}
           onClick={() => (session ? setPopoverOpen(!popoverOpen) : create())}
         >
           <Settings2 size={14} />
@@ -181,19 +182,19 @@ export function ConversationTopbar({
         <div
           className="topbar-popover panel"
           role="dialog"
-          aria-label="Memoria e cronologia della conversazione"
+          aria-label={tr('Memoria e cronologia della conversazione', 'Conversation memory and history')}
         >
           <div className="topbar-popover-header">
             <div>
               <strong>{session.title}</strong>
               <small>
-                {strategyLabel} · rev. {session.revision} · {session.turns} turni
+                {strategyLabel} · rev. {session.revision} · {session.turns} {tr('turni', 'turns')}
               </small>
             </div>
             <button
               type="button"
               className="studio-icon-button"
-              aria-label="Chiudi pannello memoria"
+              aria-label={tr('Chiudi pannello memoria', 'Close memory panel')}
               onClick={() => setPopoverOpen(false)}
             >
               <X size={16} />

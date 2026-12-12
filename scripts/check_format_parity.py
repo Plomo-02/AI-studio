@@ -102,25 +102,26 @@ def main():
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(base_url, wait_until="networkidle")
             try:
-                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
-                page.get_by_role("button", name="Mostra tutte le fasi", exact=True).click()
-                page.get_by_label("Carica documenti", exact=True).set_input_files(fixtures())
-                expect(page.get_by_label("Parser PDF", exact=True)).to_be_visible()
+                page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
+                page.get_by_role("button", name="Show all steps", exact=True).click()
+                page.get_by_label("Fast auto-indexing", exact=True).uncheck()
+                page.get_by_label("Upload documents", exact=True).set_input_files(fixtures())
+                expect(page.get_by_label("PDF Parser", exact=True)).to_be_visible()
                 parse_card = page.locator(
-                    "section.setup-card", has_text="Estrazione e struttura dei documenti"
+                    "section.setup-card", has_text="Document extraction & structure"
                 )
                 parse_card.get_by_text(
-                    "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+                    "Tables: detection, headers & format", exact=True
                 ).click()
-                parse_card.get_by_text("Immagini, grafici e diagrammi", exact=True).click()
-                page.get_by_label("OCR delle pagine", exact=True).select_option("off")
-                page.get_by_label("Strategia immagini", exact=True).select_option("caption")
-                page.get_by_label("Rilevamento tabelle", exact=True).select_option("lines")
+                parse_card.get_by_text("Images, charts & diagrams", exact=True).click()
+                page.get_by_label("Page OCR", exact=True).select_option("off")
+                page.get_by_label("Image strategy", exact=True).select_option("caption")
+                page.get_by_label("Table detection", exact=True).select_option("lines")
 
                 def parse():
                     with page.expect_response(lambda r: r.url.endswith("/plan")) as pending:
                         page.get_by_role(
-                            "button", name="Calcola piano · nessuna inferenza", exact=True
+                            "button", name="Compute plan · no inference", exact=True
                         ).click()
                     assert pending.value.status == 200, pending.value.text()
                     planned = pending.value.json()
@@ -128,29 +129,31 @@ def main():
                     with page.expect_response(
                         lambda r: "/parse" in r.url and r.request.method == "POST", timeout=240000
                     ) as pending:
-                        page.get_by_role("button", name=re.compile("^Esegui parsing")).click()
+                        page.get_by_role("button", name=re.compile("^Run parsing")).click()
                     assert pending.value.status in (200, 202), pending.value.text()
-                    expect(page.get_by_label("Documento in anteprima", exact=True)).to_be_visible(
+                    expect(page.get_by_label("Preview document", exact=True)).to_be_visible(
                         timeout=30000
                     )
                     return planned
 
                 planned = parse()
                 assert next(f for f in planned["files"] if f["name"] == "parita.md")["tables"] == 1
-                page.get_by_label("Chunking dei documenti caricati", exact=True).select_option("parent_child")
-                page.get_by_label("Token massimi chunk caricati", exact=True).fill("32")
-                page.get_by_label("Overlap chunk caricati", exact=True).fill("4")
-                page.get_by_label("Token massimi parent caricati", exact=True).fill("96")
+                page.get_by_label("Uploaded document chunking", exact=True).select_option("parent_child")
+                page.get_by_label("Max chunk tokens", exact=True).fill("32")
+                page.get_by_label("Chunk overlap tokens", exact=True).fill("4")
+                page.get_by_label("Max parent tokens", exact=True).fill("96")
                 with page.expect_response(
                     lambda r: "/index" in r.url and r.request.method == "POST", timeout=120000
                 ) as pending:
-                    page.get_by_role("button", name=re.compile("^Crea e attiva indice")).click()
+                    page.get_by_role("button", name=re.compile("^Build & activate index")).click()
                 assert pending.value.status in (200, 202), pending.value.text()
-                expect(page.get_by_text(re.compile("^Indice attivo:"))).to_be_visible(timeout=30000)
-                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+                expect(page.get_by_text(re.compile("^(?:Active index:|Indice attivo:)"))).to_be_visible(
+                    timeout=30000
+                )
+                page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
                 for name in ["parita.md", "parita.pdf"]:
-                    page.get_by_label("Documento anteprima", exact=True).select_option(name)
-                    button = page.get_by_role("button", name="Genera anteprima", exact=True)
+                    page.get_by_label("Preview document", exact=True).select_option(name)
+                    button = page.get_by_role("button", name="Generate preview", exact=True)
                     expect(button).to_be_enabled(timeout=15000)
                     with page.expect_response(lambda r: r.url.endswith("/chunking/preview")) as pending:
                         button.click()
@@ -158,13 +161,13 @@ def main():
                     result = pending.value.json()
                     parent = next(p for p in result["parents"] if len(p["child_ids"]) > 1)
                     number = result["parents"].index(parent) + 1
-                    page.get_by_role("button", name=f"Child 2 del parent {number}", exact=True).click()
+                    page.get_by_role("button", name=f"Child 2 of parent {number}", exact=True).click()
                     child = next(c for c in result["chunks"] if c["id"] == parent["child_ids"][1])
-                    expect(page.get_by_label("Testo del chunk selezionato", exact=True)).to_have_text(
+                    expect(page.get_by_label("Selected chunk text", exact=True)).to_have_text(
                         child["text"]
                     )
                     expect(
-                        page.get_by_label("Contesto esteso del chunk", exact=True).locator("mark")
+                        page.get_by_label("Extended chunk context", exact=True).locator("mark")
                     ).to_have_text(child["text"])
                     assert page.locator(".parent-preview-group").count() == len(result["parents"])
                     assert page.locator(".chunk-preview-list button").count() == result["chunks_count"]
@@ -180,25 +183,25 @@ def main():
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.locator(".chunk-preview").screenshot(path=str(output / "parent-child-mobile.png"))
                 page.set_viewport_size({"width": 1600, "height": 1100})
-                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+                page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
                 with page.expect_response(lambda r: r.url.endswith("/api/documents/reparse")) as pending:
-                    page.get_by_role("button", name="Modifica parsing parita.md", exact=True).click()
+                    page.get_by_role("button", name="Edit parsing parita.md", exact=True).click()
                 assert pending.value.status == 200
-                expect(page.get_by_label("OCR delle pagine", exact=True)).to_have_count(0)
-                expect(page.get_by_label("Parser PDF", exact=True)).to_have_count(0)
-                if not page.get_by_label("Ricostruisci tabelle Markdown", exact=True).is_visible():
+                expect(page.get_by_label("Page OCR", exact=True)).to_have_count(0)
+                expect(page.get_by_label("PDF Parser", exact=True)).to_have_count(0)
+                if not page.get_by_label("Reconstruct Markdown tables", exact=True).is_visible():
                     parse_card.get_by_text(
-                        "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+                        "Tables: detection, headers & format", exact=True
                     ).click()
-                expect(page.get_by_label("Ricostruisci tabelle Markdown", exact=True)).to_be_visible()
-                page.get_by_label("Strategia tabelle", exact=True).select_option("json")
+                expect(page.get_by_label("Reconstruct Markdown tables", exact=True)).to_be_visible()
+                page.get_by_label("Table strategy", exact=True).select_option("json")
                 parse()
-                page.get_by_label("Chunking dei documenti caricati", exact=True).select_option("semantic")
-                expect(page.get_by_label("Gruppi vicini per embedding caricati", exact=True)).to_be_visible()
-                page.get_by_label("Chunking dei documenti caricati", exact=True).select_option(
+                page.get_by_label("Uploaded document chunking", exact=True).select_option("semantic")
+                expect(page.get_by_label("Neighbor semantic groups", exact=True)).to_be_visible()
+                page.get_by_label("Uploaded document chunking", exact=True).select_option(
                     "sentence_window"
                 )
-                expect(page.get_by_label("Token massimi finestra caricati", exact=True)).to_be_visible()
+                expect(page.get_by_label("Max window tokens", exact=True)).to_be_visible()
                 page.screenshot(path=str(output / "markdown-parser-settings.png"), full_page=True)
                 assert not errors, errors
             finally:

@@ -26,12 +26,6 @@ const icons = {
   tools: Wrench,
   pipeline: Database,
 };
-const costs: Record<string, string> = {
-  local: 'Locale',
-  llm: 'Modello',
-  rerank: 'Modello reranker',
-  retrieval: 'Ricerca',
-};
 
 export function NodePalette({
   definitions,
@@ -49,11 +43,17 @@ export function NodePalette({
   onAddSaved?: (id: string) => void;
 }) {
   const { locale, tr } = useUIPreferences();
+  const costs: Record<string, string> = {
+    local: tr('Locale', 'Local'),
+    llm: tr('Modello', 'Model'),
+    rerank: tr('Modello reranker', 'Reranker model'),
+    retrieval: tr('Ricerca', 'Retrieval'),
+  };
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<string | null>('rag');
-  const term = search.trim().toLocaleLowerCase('it');
+  const term = search.trim().toLocaleLowerCase(locale);
   const filtered = definitions.filter(d =>
-    `${d.label} ${d.description} ${d.category_label ?? ''}`.toLocaleLowerCase('it').includes(term),
+    `${d.label} ${d.description} ${d.category_label ?? ''}`.toLocaleLowerCase(locale).includes(term),
   );
   const savedFiltered = savedDefinitions.filter(d =>
     `${d.name} ${d.node_type}`.toLocaleLowerCase(locale).includes(term),
@@ -71,22 +71,22 @@ export function NodePalette({
   };
 
   return (
-    <aside className="studio-palette" aria-label="Libreria nodi per categoria">
+    <aside className="studio-palette" aria-label={tr('Libreria nodi per categoria', 'Node library by category')}>
       <div className="studio-palette-header">
-        <span className="eyebrow">LIBRERIA NODI</span>
-        <h2>Scegli un passaggio</h2>
-        <p>Trascina sul canvas o clicca per aggiungere al centro della vista.</p>
+        <span className="eyebrow">{tr('LIBRERIA NODI', 'NODE LIBRARY')}</span>
+        <h2>{tr('Scegli un passaggio', 'Choose a step')}</h2>
+        <p>{tr('Trascina sul canvas o clicca per aggiungere al centro della vista.', 'Drag onto the canvas or click to add in the center.')}</p>
       </div>
       <div className="node-library-search">
         <Search size={14} />
         <input
-          aria-label="Cerca nella libreria nodi"
-          placeholder="Cerca nodo…"
+          aria-label={tr('Cerca nella libreria nodi', 'Search node library')}
+          placeholder={tr('Cerca nodo…', 'Search node…')}
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
         {search && (
-          <button type="button" aria-label="Svuota ricerca nodi" onClick={() => setSearch('')}>
+          <button type="button" aria-label={tr('Svuota ricerca nodi', 'Clear node search')} onClick={() => setSearch('')}>
             <X size={13} />
           </button>
         )}
@@ -95,7 +95,7 @@ export function NodePalette({
         {groups.map(category => {
           const items = filtered.filter(d => (d.category ?? 'pipeline') === category);
           if (!items.length) return null;
-          const label = items[0].category_label ?? 'Altri nodi';
+          const label = items[0].category_label ?? tr('Altri nodi', 'Other nodes');
           const Icon = icons[category as keyof typeof icons] ?? Layers3;
           const open = !!term || expanded === category;
           return (
@@ -121,7 +121,7 @@ export function NodePalette({
                       className={`node-library-item ${count ? 'present' : ''}`}
                       key={d.type}
                       data-node-type={d.type}
-                      aria-label={`Aggiungi ${d.label}`}
+                      aria-label={tr(`Aggiungi ${d.label}`, `Add ${d.label}`)}
                       disabled={disabled}
                       draggable={!disabled}
                       onDragStart={e => handleDragStart(e, d.type)}
@@ -134,7 +134,7 @@ export function NodePalette({
                       <small>{d.description}</small>
                       <footer>
                         <span>{costs[d.cost] ?? d.cost}</span>
-                        {count > 0 && <span>{count} nel Flowgraph</span>}
+                        {count > 0 && <span>{tr(`${count} nel Flowgraph`, `${count} in Flowgraph`)}</span>}
                       </footer>
                     </button>
                   );
@@ -175,7 +175,7 @@ export function NodePalette({
       )}
       {!filtered.length && !savedFiltered.length && <p role="status">{tr('Nessun nodo trovato. Prova un altro termine.', 'No nodes found. Try another term.')}</p>}
       <small className="node-library-help">
-        Trascina sul canvas o clicca per inserire al centro; collega poi le porte dello stesso colore.
+        {tr('Trascina sul canvas o clicca per inserire al centro; collega poi le porte dello stesso colore.', 'Drag onto the canvas or click to add at center; then connect ports of the same color.')}
       </small>
     </aside>
   );

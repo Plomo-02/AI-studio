@@ -559,7 +559,7 @@ def test_composable_preflight_memory_budget_exceeded_emits_readable_warning(lab,
     )
     assert planned["can_run"] is False
     assert planned["warnings"], "Preflight must produce a readable warning when memory budget is exceeded"
-    assert any("memoria" in w.lower() for w in planned["warnings"])
+    assert any("memory" in w.lower() for w in planned["warnings"])
 
     result = query(
         "Domanda successiva",
@@ -574,7 +574,7 @@ def test_composable_preflight_memory_budget_exceeded_emits_readable_warning(lab,
         conversation_id=session["id"],
     )
     assert result["status"] == "blocked_configuration"
-    assert result["error"] and "memoria" in result["error"].lower()
+    assert result["error"] and "memory" in result["error"].lower()
 
 
 def test_agent_loop_search_uses_dense_retrieval_and_score_fallback_without_confidence(lab, monkeypatch):

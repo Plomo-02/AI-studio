@@ -127,7 +127,8 @@ describe('providerCapabilities', () => {
     const items = providerToPickerItems([OPENROUTER, OLLAMA], 'rerank');
     expect(items).toHaveLength(2);
     expect(items[1].disabled).toBe(true);
-    expect(formatLocalCostSuffix('local')).toBe(' (locale)');
+    expect(formatLocalCostSuffix('local')).toBe(' (local)');
+    expect(formatLocalCostSuffix('local', 'it')).toBe(' (locale)');
     expect(formatLocalCostSuffix('openrouter_usage')).toBe('');
   });
 

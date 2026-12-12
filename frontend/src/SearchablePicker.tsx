@@ -5,6 +5,7 @@ import {
   filterPickerItems,
   type PickerItem,
 } from './pickerFilter';
+import { useUIPreferences } from './uiPreferences';
 
 export type { PickerCategory, PickerItem } from './pickerFilter';
 
@@ -33,16 +34,21 @@ export function SearchablePicker({
   disabled = false,
   ariaLabel,
   searchLabel,
-  searchPlaceholder = 'Cerca…',
-  allLabel = 'Tutte',
-  emptyText = 'Nessun risultato corrisponde ai filtri.',
+  searchPlaceholder,
+  allLabel,
+  emptyText,
   categoryOrder = [],
   showCategories = true,
   compact = false,
   className = '',
 }: SearchablePickerProps) {
+  const { tr } = useUIPreferences();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
+
+  const effectivePlaceholder = searchPlaceholder ?? tr('Cerca…', 'Search…');
+  const effectiveAllLabel = allLabel ?? tr('Tutte', 'All');
+  const effectiveEmptyText = emptyText ?? tr('Nessun risultato corrisponde ai filtri.', 'No matching results.');
 
   const categories = useMemo(
     () => collectPickerCategories(items, categoryOrder),
@@ -54,7 +60,7 @@ export function SearchablePicker({
   );
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const effectiveSearchLabel = searchLabel ?? `Cerca in ${ariaLabel}`;
+  const effectiveSearchLabel = searchLabel ?? tr(`Cerca in ${ariaLabel}`, `Search in ${ariaLabel}`);
 
   return (
     <div className={`searchable-picker ${compact ? 'compact' : ''} ${className}`.trim()}>
@@ -64,7 +70,7 @@ export function SearchablePicker({
           <input
             type="search"
             aria-label={effectiveSearchLabel}
-            placeholder={searchPlaceholder}
+            placeholder={effectivePlaceholder}
             value={query}
             onChange={e => setQuery(e.target.value)}
           />
@@ -72,7 +78,7 @@ export function SearchablePicker({
             <button
               type="button"
               className="searchable-picker-clear"
-              aria-label={`Svuota ricerca ${ariaLabel}`}
+              aria-label={tr(`Svuota ricerca ${ariaLabel}`, `Clear ${ariaLabel} search`)}
               onClick={() => setQuery('')}
             >
               <X size={13} />
@@ -85,14 +91,14 @@ export function SearchablePicker({
       </div>
 
       {showCategories && categories.length > 1 && (
-        <div className="searchable-picker-chips" role="group" aria-label={`Categorie ${ariaLabel}`}>
+        <div className="searchable-picker-chips" role="group" aria-label={tr(`Categorie ${ariaLabel}`, `${ariaLabel} categories`)}>
           <button
             type="button"
             className={`picker-chip ${category === 'all' ? 'active' : ''}`}
             aria-pressed={category === 'all'}
             onClick={() => setCategory('all')}
           >
-            {allLabel} ({items.length})
+            {effectiveAllLabel} ({items.length})
           </button>
           {categories.map(cat => (
             <button
@@ -109,7 +115,7 @@ export function SearchablePicker({
       )}
 
       {filtered.length === 0 ? (
-        <p className="searchable-picker-empty">{emptyText}</p>
+        <p className="searchable-picker-empty">{effectiveEmptyText}</p>
       ) : (
         <div
           role={multi ? 'group' : 'radiogroup'}

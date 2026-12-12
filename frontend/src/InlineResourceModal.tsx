@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { BookOpen, Code2, LoaderCircle, Plug, Save, X } from 'lucide-react';
 import { api } from './api';
 import { formatStdioArgs, parseEnvJson, parseStdioArgs } from './toolHelpers';
+import { useUIPreferences } from './uiPreferences';
 
 export type InlineResourceKind = 'skill' | 'python' | 'endpoint' | 'mcp';
 
@@ -42,16 +43,17 @@ const DEFAULT_ENDPOINT_SCHEMA = JSON.stringify(
 );
 
 const SAMPLE_SKILL_MD = `---
-name: mia-skill
-description: Descrivi quando l'agente deve usare questa skill.
+name: my-skill
+description: Describe when the agent should load this skill.
 ---
 
-# Istruzioni
+# Instructions
 
-1. Specifica i passi operativi per l'agente.
+1. Specify operational steps for the agent.
 `;
 
 export function InlineResourceModal({ kind, onClose, onCreated }: InlineResourceModalProps) {
+  const { tr } = useUIPreferences();
   const [toolTab, setToolTab] = useState<'python' | 'endpoint'>('python');
   const [skillImportMode, setSkillImportMode] = useState(false);
 
@@ -198,7 +200,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
       onCreated(activeKind, created);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Salvataggio risorsa non riuscito');
+      setError(err instanceof Error ? err.message : tr('Salvataggio risorsa non riuscito', 'Failed to save resource'));
     } finally {
       setBusy(false);
     }
@@ -206,12 +208,12 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
 
   const title =
     activeKind === 'skill'
-      ? 'Nuova Skill (SKILL.md)'
+      ? tr('Nuova Skill (SKILL.md)', 'New Skill (SKILL.md)')
       : activeKind === 'python'
-        ? 'Nuovo script Python custom'
+        ? tr('Nuovo script Python custom', 'New custom Python script')
         : activeKind === 'endpoint'
-          ? 'Nuovo endpoint HTTP POST'
-          : 'Nuova connessione MCP';
+          ? tr('Nuovo endpoint HTTP POST', 'New HTTP POST endpoint')
+          : tr('Nuova connessione MCP', 'New MCP connection');
 
   const Icon = activeKind === 'skill' ? BookOpen : activeKind === 'mcp' ? Plug : Code2;
 
@@ -237,7 +239,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
           <button
             type="button"
             className="inline-resource-close"
-            aria-label="Chiudi finestra creazione risorsa"
+            aria-label={tr('Chiudi finestra creazione risorsa', 'Close resource modal')}
             disabled={busy}
             onClick={onClose}
           >
@@ -246,7 +248,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
         </header>
 
         {(kind === 'python' || kind === 'endpoint') && (
-          <div className="inline-resource-tabs" role="tablist" aria-label="Tipo strumento">
+          <div className="inline-resource-tabs" role="tablist" aria-label={tr('Tipo strumento', 'Tool type')}>
             <button
               type="button"
               role="tab"
@@ -254,7 +256,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
               className={toolTab === 'python' ? 'active' : ''}
               onClick={() => switchToolTab('python')}
             >
-              Script Python (-I)
+              {tr('Script Python (-I)', 'Python Script (-I)')}
             </button>
             <button
               type="button"
@@ -269,7 +271,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
         )}
 
         {activeKind === 'skill' && (
-          <div className="inline-resource-tabs" role="tablist" aria-label="Modalità creazione skill">
+          <div className="inline-resource-tabs" role="tablist" aria-label={tr('Modalità creazione skill', 'Skill creation mode')}>
             <button
               type="button"
               role="tab"
@@ -277,7 +279,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
               className={!skillImportMode ? 'active' : ''}
               onClick={() => setSkillImportMode(false)}
             >
-              Compila campi
+              {tr('Compila campi', 'Fill fields')}
             </button>
             <button
               type="button"
@@ -286,7 +288,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
               className={skillImportMode ? 'active' : ''}
               onClick={() => setSkillImportMode(true)}
             >
-              Importa SKILL.md
+              {tr('Importa SKILL.md', 'Import SKILL.md')}
             </button>
           </div>
         )}
@@ -294,9 +296,9 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
         <form className="inline-resource-form" onSubmit={submit}>
           {activeKind === 'skill' && skillImportMode ? (
             <label>
-              Contenuto SKILL.md
+              {tr('Contenuto SKILL.md', 'SKILL.md content')}
               <textarea
-                aria-label="Contenuto SKILL.md"
+                aria-label={tr('Contenuto SKILL.md', 'SKILL.md content')}
                 rows={10}
                 spellCheck={false}
                 disabled={busy}
@@ -307,9 +309,9 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
           ) : activeKind === 'skill' ? (
             <>
               <label>
-                Nome skill
+                {tr('Nome skill', 'Skill name')}
                 <input
-                  aria-label="Nome nuova skill"
+                  aria-label={tr('Nome nuova skill', 'New skill name')}
                   placeholder="rag-citations"
                   pattern="^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,79}$"
                   required
@@ -319,10 +321,10 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 />
               </label>
               <label>
-                Descrizione breve (usata nell’indice on-demand)
+                {tr('Descrizione breve (usata nell’indice on-demand)', 'Short description (used in on-demand index)')}
                 <input
-                  aria-label="Descrizione nuova skill"
-                  placeholder="Quando attivare questa skill..."
+                  aria-label={tr('Descrizione nuova skill', 'New skill description')}
+                  placeholder={tr('Quando attivare questa skill...', 'When to activate this skill...')}
                   required
                   disabled={busy}
                   value={description}
@@ -330,9 +332,9 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 />
               </label>
               <label>
-                Istruzioni operative (Markdown)
+                {tr('Istruzioni operative (Markdown)', 'Instructions (Markdown)')}
                 <textarea
-                  aria-label="Istruzioni nuova skill"
+                  aria-label={tr('Istruzioni nuova skill', 'New skill instructions')}
                   rows={7}
                   required
                   disabled={busy}
@@ -344,10 +346,10 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
           ) : activeKind === 'python' ? (
             <>
               <label>
-                Nome funzione strumento
+                {tr('Nome funzione strumento', 'Tool function name')}
                 <input
-                  aria-label="Nome nuovo script Python"
-                  placeholder="calcola_sconto"
+                  aria-label={tr('Nome nuovo script Python', 'New Python script name')}
+                  placeholder="compute_discount"
                   pattern="^[a-zA-Z][a-zA-Z0-9_]*$"
                   required
                   disabled={busy}
@@ -356,10 +358,10 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 />
               </label>
               <label>
-                Descrizione per l’agente
+                {tr('Descrizione per l’agente', 'Description for agent')}
                 <input
-                  aria-label="Descrizione nuovo script Python"
-                  placeholder="Descrivi parametri e scopo dello script."
+                  aria-label={tr('Descrizione nuovo script Python', 'New Python script description')}
+                  placeholder={tr('Descrivi parametri e scopo dello script.', 'Describe script parameters and purpose.')}
                   required
                   disabled={busy}
                   value={description}
@@ -367,9 +369,9 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 />
               </label>
               <label>
-                Codice Python (`def run(args: dict, context: dict):`)
+                {tr('Codice Python', 'Python code')} (`def run(args: dict, context: dict):`)
                 <textarea
-                  aria-label="Codice nuovo script Python"
+                  aria-label={tr('Codice nuovo script Python', 'New Python script code')}
                   className="inline-resource-code"
                   rows={6}
                   spellCheck={false}
@@ -380,9 +382,9 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 />
               </label>
               <label>
-                Schema parametri (JSON Schema Draft 2020-12)
+                {tr('Schema parametri (JSON Schema Draft 2020-12)', 'Parameter schema (JSON Schema Draft 2020-12)')}
                 <textarea
-                  aria-label="Schema parametri nuovo script Python"
+                  aria-label={tr('Schema parametri nuovo script Python', 'New Python script parameter schema')}
                   className="inline-resource-code"
                   rows={5}
                   spellCheck={false}
@@ -396,7 +398,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                   Timeout (s)
                   <input
                     type="number"
-                    aria-label="Timeout script Python"
+                    aria-label={tr('Timeout script Python', 'Python script timeout')}
                     min={1}
                     max={30}
                     disabled={busy}
@@ -405,10 +407,10 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                   />
                 </label>
                 <label>
-                  Max output (byte)
+                  Max output (bytes)
                   <input
                     type="number"
-                    aria-label="Limite byte output script Python"
+                    aria-label={tr('Limite byte output script Python', 'Python script max output bytes')}
                     min={1024}
                     max={262144}
                     disabled={busy}
@@ -418,16 +420,19 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 </label>
               </div>
               <small>
-                Eseguito in sottoprocesso isolato (`python -I`); richiede `RAG_ALLOW_LOCAL_EXECUTION=1`.
+                {tr(
+                  'Eseguito in sottoprocesso isolato (`python -I`); richiede `RAG_ALLOW_LOCAL_EXECUTION=1`.',
+                  'Executed in an isolated subprocess (`python -I`); requires `RAG_ALLOW_LOCAL_EXECUTION=1`.',
+                )}
               </small>
             </>
           ) : activeKind === 'endpoint' ? (
             <>
               <label>
-                Nome strumento HTTP
+                {tr('Nome strumento HTTP', 'HTTP tool name')}
                 <input
-                  aria-label="Nome nuovo endpoint HTTP"
-                  placeholder="somma_remota"
+                  aria-label={tr('Nome nuovo endpoint HTTP', 'New HTTP endpoint name')}
+                  placeholder="remote_sum"
                   pattern="^[a-zA-Z][a-zA-Z0-9_]*$"
                   required
                   disabled={busy}
@@ -436,10 +441,10 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 />
               </label>
               <label>
-                Descrizione per l’agente
+                {tr('Descrizione per l’agente', 'Description for agent')}
                 <input
-                  aria-label="Descrizione nuovo endpoint HTTP"
-                  placeholder="Cosa fa questo endpoint POST JSON."
+                  aria-label={tr('Descrizione nuovo endpoint HTTP', 'New HTTP endpoint description')}
+                  placeholder={tr('Cosa fa questo endpoint POST JSON.', 'What this JSON POST endpoint does.')}
                   required
                   disabled={busy}
                   value={description}
@@ -449,8 +454,8 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
               <label>
                 URL Endpoint POST
                 <input
-                  aria-label="URL nuovo endpoint HTTP"
-                  placeholder="http://127.0.0.1:8766/somma"
+                  aria-label={tr('URL nuovo endpoint HTTP', 'New HTTP endpoint URL')}
+                  placeholder="http://127.0.0.1:8766/sum"
                   required
                   disabled={busy}
                   value={endpointUrl}
@@ -458,21 +463,21 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 />
               </label>
               <label>
-                Token Bearer facoltativo
+                {tr('Token Bearer facoltativo', 'Optional Bearer token')}
                 <input
                   type="password"
-                  aria-label="Token endpoint HTTP"
+                  aria-label={tr('Token endpoint HTTP', 'HTTP endpoint token')}
                   autoComplete="new-password"
-                  placeholder="Facoltativo"
+                  placeholder={tr('Facoltativo', 'Optional')}
                   disabled={busy}
                   value={endpointToken}
                   onChange={e => setEndpointToken(e.target.value)}
                 />
               </label>
               <label>
-                Schema parametri (JSON Schema)
+                {tr('Schema parametri (JSON Schema)', 'Parameter schema (JSON Schema)')}
                 <textarea
-                  aria-label="Schema parametri endpoint HTTP"
+                  aria-label={tr('Schema parametri endpoint HTTP', 'HTTP endpoint parameter schema')}
                   className="inline-resource-code"
                   rows={5}
                   spellCheck={false}
@@ -485,10 +490,10 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
           ) : (
             <>
               <label>
-                Nome connessione MCP
+                {tr('Nome connessione MCP', 'MCP connection name')}
                 <input
-                  aria-label="Nome nuova connessione MCP"
-                  placeholder="Filesystem locale o Docs MCP"
+                  aria-label={tr('Nome nuova connessione MCP', 'New MCP connection name')}
+                  placeholder={tr('Filesystem locale o Docs MCP', 'Local filesystem or Docs MCP')}
                   required
                   disabled={busy}
                   value={name}
@@ -497,21 +502,21 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
               </label>
               <div className="inline-resource-row">
                 <label>
-                  Trasporto
+                  {tr('Trasporto', 'Transport')}
                   <select
-                    aria-label="Trasporto nuova connessione MCP"
+                    aria-label={tr('Trasporto nuova connessione MCP', 'New MCP transport')}
                     disabled={busy}
                     value={mcpTransport}
                     onChange={e => setMcpTransport(e.target.value === 'stdio' ? 'stdio' : 'http')}
                   >
-                    <option value="http">HTTP / SSE remoto</option>
-                    <option value="stdio">stdio locale (subprocess)</option>
+                    <option value="http">{tr('HTTP / SSE remoto', 'Remote HTTP / SSE')}</option>
+                    <option value="stdio">{tr('stdio locale (subprocess)', 'Local stdio (subprocess)')}</option>
                   </select>
                 </label>
                 <label>
-                  Protocollo
+                  {tr('Protocollo', 'Protocol')}
                   <select
-                    aria-label="Protocollo nuova connessione MCP"
+                    aria-label={tr('Protocollo nuova connessione MCP', 'New MCP protocol')}
                     disabled={busy}
                     value={mcpProtocol}
                     onChange={e => setMcpProtocol(e.target.value)}
@@ -526,9 +531,9 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
               {mcpTransport === 'http' ? (
                 <>
                   <label>
-                    URL server MCP
+                    {tr('URL server MCP', 'MCP server URL')}
                     <input
-                      aria-label="URL nuovo server MCP"
+                      aria-label={tr('URL nuovo server MCP', 'New MCP server URL')}
                       placeholder="https://example.com/mcp"
                       required
                       disabled={busy}
@@ -537,12 +542,12 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                     />
                   </label>
                   <label>
-                    Token Bearer facoltativo
+                    {tr('Token Bearer facoltativo', 'Optional Bearer token')}
                     <input
                       type="password"
-                      aria-label="Token nuovo server MCP"
+                      aria-label={tr('Token nuovo server MCP', 'New MCP server token')}
                       autoComplete="new-password"
-                      placeholder="Facoltativo"
+                      placeholder={tr('Facoltativo', 'Optional')}
                       disabled={busy}
                       value={mcpToken}
                       onChange={e => setMcpToken(e.target.value)}
@@ -552,10 +557,10 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
               ) : (
                 <>
                   <label>
-                    Comando stdio
+                    {tr('Comando stdio', 'stdio command')}
                     <input
-                      aria-label="Comando stdio MCP"
-                      placeholder="npx o python3"
+                      aria-label={tr('Comando stdio MCP', 'MCP stdio command')}
+                      placeholder={tr('npx o python3', 'npx or python3')}
                       required
                       disabled={busy}
                       value={mcpCommand}
@@ -563,9 +568,9 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                     />
                   </label>
                   <label>
-                    Argomenti CLI
+                    {tr('Argomenti CLI', 'CLI arguments')}
                     <input
-                      aria-label="Argomenti stdio MCP"
+                      aria-label={tr('Argomenti stdio MCP', 'MCP stdio args')}
                       placeholder="-y @modelcontextprotocol/server-filesystem /path"
                       disabled={busy}
                       value={mcpArgsText}
@@ -573,19 +578,19 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                     />
                   </label>
                   <label>
-                    Directory di lavoro (facoltativa)
+                    {tr('Directory di lavoro (facoltativa)', 'Working directory (optional)')}
                     <input
-                      aria-label="Directory di lavoro stdio MCP"
-                      placeholder="/percorso/workspace"
+                      aria-label={tr('Directory di lavoro stdio MCP', 'MCP stdio working directory')}
+                      placeholder="/path/to/workspace"
                       disabled={busy}
                       value={mcpCwd}
                       onChange={e => setMcpCwd(e.target.value)}
                     />
                   </label>
                   <label>
-                    Variabili ambiente (JSON chiave → stringa)
+                    {tr('Variabili ambiente (JSON chiave → stringa)', 'Environment variables (JSON key → string)')}
                     <textarea
-                      aria-label="Variabili ambiente stdio MCP"
+                      aria-label={tr('Variabili ambiente stdio MCP', 'MCP stdio env variables')}
                       className="inline-resource-code"
                       rows={3}
                       spellCheck={false}
@@ -607,11 +612,11 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
 
           <div className="inline-resource-actions">
             <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>
-              Annulla
+              {tr('Annulla', 'Cancel')}
             </button>
             <button type="submit" className="primary-button" disabled={busy}>
               {busy ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
-              Crea e collega
+              {tr('Crea e collega', 'Create & link')}
             </button>
           </div>
         </form>

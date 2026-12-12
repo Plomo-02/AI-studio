@@ -571,8 +571,13 @@ def test_detect_ollama_one_click_creates_profile_and_assigns_roles(tmp_path, mon
         if request.url.path == "/v1/models":
             return httpx.Response(
                 200,
-                json={"data": [{"id": "llama3.2"}, {"id": "nomic-embed-text"}, {"id": "llava:7b"}]},
+                json={"data": [{"id": "llama3.2"}, {"id": "custom-vec-v1:latest"}, {"id": "llava:7b"}]},
             )
+        if request.url.path == "/api/show":
+            body = json.loads(request.content.decode())
+            if body.get("name") == "custom-vec-v1:latest":
+                return httpx.Response(200, json={"capabilities": ["embedding"]})
+            return httpx.Response(200, json={"capabilities": ["completion"]})
         return httpx.Response(404)
 
     monkeypatch.setattr("raglab.providers._DEFAULT_TRANSPORT", httpx.MockTransport(respond), raising=False)
@@ -588,7 +593,7 @@ def test_detect_ollama_one_click_creates_profile_and_assigns_roles(tmp_path, mon
     assert body["roles"]["generation_provider_id"] == pid
     assert body["roles"]["generation_model"] == "llama3.2"
     assert body["roles"]["embedding_provider_id"] == pid
-    assert body["roles"]["embedding_model"] == "nomic-embed-text"
+    assert body["roles"]["embedding_model"] == "custom-vec-v1:latest"
     assert body["roles"]["vision_provider_id"] == pid
     assert body["roles"]["vision_model"] == "llava:7b"
     assert body["roles"]["rerank_provider_id"] is None
@@ -603,12 +608,43 @@ def test_detect_ollama_returns_bilingual_503_when_unreachable(tmp_path, monkeypa
     app = create_app(workspace=tmp_path / "ws")
     client = TestClient(app)
 
-    res_it = client.post("/api/providers/detect-ollama")
+    res_en = client.post("/api/providers/detect-ollama")
+    assert res_en.status_code == 503
+    assert "Ollama was not detected at http://127.0.0.1:11434/v1" in res_en.json()["detail"]
+
+    res_it = client.post("/api/providers/detect-ollama", json={"locale": "it"})
     assert res_it.status_code == 503
     assert "Ollama non rilevato su http://127.0.0.1:11434/v1" in res_it.json()["detail"]
 
-    res_en = client.post("/api/providers/detect-ollama", json={"locale": "en"})
-    assert res_en.status_code == 503
-    assert "Ollama was not detected at http://127.0.0.1:11434/v1" in res_en.json()["detail"]
+
+def test_status_reports_embedding_configured_independently_of_openrouter_llm(lab, monkeypatch):
+    from raglab.providers import AIProviderProfile, RoleDefaults, save_provider, save_roles
+
+    _, store, counter, _ = lab
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    local_embed = save_provider(
+        store,
+        AIProviderProfile(
+            name="Local Ollama Embed",
+            kind="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+            capabilities={"chat": False, "embeddings": True},
+        ),
+        allow_private_hosts=False,
+    )
+    save_roles(
+        store,
+        RoleDefaults(
+            embedding_provider_id=local_embed.id,
+            embedding_model="nomic-embed-text",
+        ),
+    )
+    app = create_app(store.root, counter=counter)
+    client = TestClient(app)
+    status = client.get("/api/status").json()
+    assert status["llm_configured"] is False
+    assert status["semantic"]["provider_id"] == local_embed.id
+    assert status["semantic"]["provider_kind"] == "ollama"
+    assert status["semantic"]["embedding_configured"] is True
 
 

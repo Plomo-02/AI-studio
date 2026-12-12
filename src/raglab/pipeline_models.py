@@ -73,7 +73,10 @@ class RerankConfig(Contract):
 
 class GenerateConfig(Contract):
     model: ModelName | None = None
-    max_output_tokens: int = Field(default=768, ge=128, le=2048)
+    max_output_tokens: int = Field(default=768, ge=128, le=4096)
+    prompt: str = Field(default="", max_length=12000)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    require_sources: Literal["auto", "true", "false"] = "auto"
 
 
 class MemoryConfig(Contract):

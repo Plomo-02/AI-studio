@@ -118,21 +118,21 @@ describe('api client', () => {
 
     await expect(api.get('/api/status')).rejects.toMatchObject({
       status: 502,
-      message: 'Errore del server (502): 502 Bad Gateway',
+      message: 'Server error (502): 502 Bad Gateway',
     });
 
     await expect(api.get('/api/status')).rejects.toMatchObject({
       status: 504,
-      message: 'Errore del server (504): Internal upstream timeout',
+      message: 'Server error (504): Internal upstream timeout',
     });
 
     await expect(api.get('/api/status')).rejects.toMatchObject({
       status: 500,
-      message: 'Il server non ha completato l’operazione (500).',
+      message: 'The server could not complete the request (500).',
     });
 
     await expect(api.get('/api/status')).rejects.toThrow(
-      'Server locale non raggiungibile. Verifica che il backend sia avviato.',
+      'Local server unreachable. Check that the backend is running.',
     );
   });
 
@@ -160,7 +160,7 @@ describe('api client', () => {
 
     await expect(api.get('/api/status')).rejects.toMatchObject({
       status: 200,
-      message: 'Risposta del server non valida (200).',
+      message: 'Invalid server response (200).',
     });
   });
 });

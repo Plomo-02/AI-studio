@@ -97,7 +97,7 @@ def install(app, store, ask, request_model):
     def find(identifier):
         with guard:
             if identifier not in jobs:
-                raise HTTPException(404, "Esecuzione non presente in questo account o server riavviato")
+                raise HTTPException(404, "Esecuzione non presente in questo workspace o server riavviato")
             return jobs[identifier]
 
     @app.get("/api/executions/active")
@@ -131,5 +131,5 @@ def install(app, store, ask, request_model):
             raise HTTPException(404, "Registro non presente")
         path = store.root / "execution-events" / f"{identifier}.jsonl"
         if not path.is_file():
-            raise HTTPException(404, "Registro non presente in questo account")
+            raise HTTPException(404, "Registro non presente in questo workspace")
         return FileResponse(path, media_type="application/x-ndjson", filename=f"trace-{identifier}.jsonl")

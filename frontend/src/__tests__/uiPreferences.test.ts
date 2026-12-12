@@ -11,6 +11,6 @@ describe('uiPreferences', () => {
     expect(readStorage('missing.key')).toBeNull();
     expect(() => writeStorage('missing.key', 'value')).not.toThrow();
     expect(readStoredTheme()).toBe('light');
-    expect(readStoredLocale()).toBe('it');
+    expect(readStoredLocale()).toBe('en');
   });
 });

@@ -21,8 +21,14 @@ export class ApiError extends Error {
   }
 }
 
-const NETWORK_UNREACHABLE_MESSAGE =
-  'Server locale non raggiungibile. Verifica che il backend sia avviato.';
+function isItalianUi(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.lang === 'it';
+}
+
+const networkUnreachableMessage = () =>
+  isItalianUi()
+    ? 'Server locale non raggiungibile. Verifica che il backend sia avviato.'
+    : 'Local server unreachable. Check that the backend is running.';
 
 /** Check whether a caught error represents an aborted fetch/timer operation. */
 export function isAbortError(error: unknown, signal?: AbortSignal): boolean {
@@ -84,18 +90,26 @@ function formatDetail(detail: unknown): string {
 }
 
 function extractTextFallback(raw: string, status: number, fallbackMessage?: string): string {
+  const it = isItalianUi();
   const trimmed = raw.trim();
   if (!trimmed) {
-    return fallbackMessage ?? `Il server non ha completato l’operazione (${status}).`;
+    return (
+      fallbackMessage ??
+      (it
+        ? `Il server non ha completato l’operazione (${status}).`
+        : `The server could not complete the request (${status}).`)
+    );
   }
   if (trimmed.startsWith('<')) {
     const titleMatch = trimmed.match(/<title[^>]*>([^<]+)<\/title>/i);
     const title = titleMatch?.[1]?.trim();
-    return title ? `Errore del server (${status}): ${title}` : `Errore del server (${status}).`;
+    return title
+      ? `${it ? 'Errore del server' : 'Server error'} (${status}): ${title}`
+      : `${it ? 'Errore del server' : 'Server error'} (${status}).`;
   }
   const singleLine = trimmed.replace(/\s+/g, ' ');
   const snippet = singleLine.length > 200 ? `${singleLine.slice(0, 200)}…` : singleLine;
-  return `Errore del server (${status}): ${snippet}`;
+  return `${it ? 'Errore del server' : 'Server error'} (${status}): ${snippet}`;
 }
 
 async function readResponseBody(
@@ -147,7 +161,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     response = await fetch(path, init);
   } catch (error) {
     if (isAbortError(error, signal)) throw error;
-    throw new Error(NETWORK_UNREACHABLE_MESSAGE);
+    throw new Error(networkUnreachableMessage());
   }
 
   const { parsed, raw, jsonValid } = await readResponseBody(response);
@@ -166,7 +180,12 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     return undefined as T;
   }
   if (!jsonValid) {
-    throw new ApiError(`Risposta del server non valida (${response.status}).`, response.status);
+    throw new ApiError(
+      isItalianUi()
+        ? `Risposta del server non valida (${response.status}).`
+        : `Invalid server response (${response.status}).`,
+      response.status,
+    );
   }
   return parsed as T;
 }

@@ -7,13 +7,13 @@ from raglab.models import Hit, IndexSnapshot, Question, SourceRange
 
 
 def retrieval_quality(
-    question: Question | None, hits: list[Hit], index: IndexSnapshot, k: int | None = None
+    question: Question | None, hits: list[Hit], index: IndexSnapshot | None, k: int | None = None
 ) -> dict:
     empty = {
         key: None
         for key in ("evidence_recall_at_5", "complete_evidence", "precision_at_k", "mrr_at_k", "ndcg_at_k")
     }
-    if question is None or not question.answerable:
+    if question is None or not question.answerable or index is None:
         return {
             **empty,
             "available": False,
@@ -52,7 +52,7 @@ def retrieval_quality(
     }
 
 
-def run_metrics(report: dict, index: IndexSnapshot, question: Question | None = None) -> dict:
+def run_metrics(report: dict, index: IndexSnapshot | None, question: Question | None = None) -> dict:
     hits = [Hit.model_validate(hit) for hit in report.get("retrieved", [])]
     durations = {event["node_type"]: event["duration_ms"] for event in report.get("trace", [])}
     usage = report.get("usage") or {}

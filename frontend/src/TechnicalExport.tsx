@@ -26,7 +26,7 @@ export function buildTechnicalExportRequest(params: {
     max_estimated_tokens: params.maxTokens,
     include_last_run: params.includeLastRun,
     run_id: params.includeLastRun ? (params.runId || null) : null,
-    locale: params.locale ?? 'it',
+    locale: params.locale ?? 'en',
   };
 }
 

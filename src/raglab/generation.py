@@ -168,8 +168,21 @@ class OpenRouterGenerator:
         self.config = config
         self.transport = transport
 
-    def generate(self, question: str, context: str, citations: list[Citation]) -> GenerationResult:
-        content, diagnostics = self.complete_json(SYSTEM_PROMPT, {"domanda": question, "FONTI": context})
+    def generate(
+        self,
+        question: str,
+        context: str,
+        citations: list[Citation],
+        *,
+        prompt: str | None = None,
+        temperature: float | None = None,
+    ) -> GenerationResult:
+        system = f"{prompt.strip()}\n\n{SYSTEM_PROMPT}" if prompt and prompt.strip() else SYSTEM_PROMPT
+        content, diagnostics = self.complete_json(
+            system,
+            {"domanda": question, "FONTI": context},
+            temperature=temperature,
+        )
         try:
             answer = validate_answer(content, citations)
         except GenerationError as error:
@@ -184,21 +197,73 @@ class OpenRouterGenerator:
             diagnostics=diagnostics,
         )
 
+    def generate_direct(
+        self,
+        question: str = "",
+        *,
+        prompt: str = "",
+        previous: str | None = None,
+        context_text: str = "",
+        temperature: float | None = None,
+    ) -> GenerationResult:
+        """Generate a direct or post-processed answer without mandatory RAG citation grounding."""
+        base_prompt = (
+            prompt.strip()
+            if prompt and prompt.strip()
+            else "Answer clearly and accurately using the provided inputs."
+        )
+        system = (
+            base_prompt
+            + '\nReturn only JSON with key "answer": {"answer": "..."}. Do not invent source citations.'
+        )
+        user_data: dict[str, object] = {}
+        if question.strip():
+            user_data["question"] = question.strip()
+        if previous is not None:
+            user_data["previous_output"] = previous
+        if context_text.strip():
+            user_data["context"] = context_text
+        content, diagnostics = self.complete_json(system, user_data, temperature=temperature)
+        try:
+            raw = json.loads(content)
+            text = raw.get("answer") if isinstance(raw, dict) else None
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError
+        except (ValueError, TypeError):
+            raise GenerationError("JSON generativo non valido nella risposta diretta", diagnostics) from None
+        return GenerationResult(
+            answer=Answer(text=text.strip(), abstained=False, citations=()),
+            usage=diagnostics.get("usage") or {},
+            provider_id=diagnostics.get("provider_id"),
+            response_model=diagnostics.get("response_model"),
+            request=diagnostics.get("request", {}),
+            raw_content=content,
+            diagnostics=diagnostics,
+        )
+
     @traced("openrouter", kind="generation", fields=("system_prompt", "user_data"))
-    def complete_json(self, system_prompt: str, user_data: dict) -> tuple[str, dict]:
+    def complete_json(
+        self,
+        system_prompt: str,
+        user_data: dict,
+        *,
+        temperature: float | None = None,
+    ) -> tuple[str, dict]:
         """Shared JSON completion transport across OpenRouter and local/compatible dialects."""
         from raglab import providers as provider_registry
 
         provider_kind = getattr(self.config, "provider_kind", "openrouter")
         provider_profile_id = getattr(self.config, "provider_id", "openrouter")
-        temperature = getattr(self.config, "temperature", 0)
+        effective_temp = (
+            temperature if temperature is not None else getattr(self.config, "temperature", 0)
+        )
         payload = {
             "model": self.config.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": json.dumps(user_data, ensure_ascii=False)},
             ],
-            "temperature": temperature,
+            "temperature": effective_temp,
             "max_tokens": self.config.max_output_tokens,
             "stream": False,
             "response_format": {"type": "json_object"},

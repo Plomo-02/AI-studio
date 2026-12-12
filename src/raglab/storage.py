@@ -1064,7 +1064,7 @@ class Store:
 
     def load_ui_preferences(self) -> dict:
         """Load persisted workspace UI preferences (`theme`, `locale`, `advisor_beta`)."""
-        defaults = {"configured": False, "theme": "light", "locale": "it", "advisor_beta": False}
+        defaults = {"configured": False, "theme": "light", "locale": "en", "advisor_beta": False}
         path = self.root / "ui-preferences.json"
         if not path.is_file():
             return defaults
@@ -1073,7 +1073,7 @@ class Store:
             if not isinstance(raw, dict):
                 return defaults
             theme = "dark" if raw.get("theme") == "dark" else "light"
-            locale = "en" if raw.get("locale") == "en" else "it"
+            locale = "it" if raw.get("locale") == "it" else "en"
             advisor_beta = bool(raw.get("advisor_beta", False))
             return {"configured": True, "theme": theme, "locale": locale, "advisor_beta": advisor_beta}
         except (OSError, ValueError, TypeError):
@@ -1084,7 +1084,7 @@ class Store:
         current = self.load_ui_preferences()
         merged = {
             "theme": "dark" if prefs.get("theme", current["theme"]) == "dark" else "light",
-            "locale": "en" if prefs.get("locale", current["locale"]) == "en" else "it",
+            "locale": "it" if prefs.get("locale", current["locale"]) == "it" else "en",
             "advisor_beta": bool(prefs.get("advisor_beta", current["advisor_beta"])),
         }
         write_json(self.root / "ui-preferences.json", merged)

@@ -164,7 +164,7 @@ export function DocumentsIngestionPanel({
   onClearChunkingTarget: () => void;
   onReturnToFlowgraph: () => void;
 }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   const [jobs, setJobs] = useState<ImportJob[]>([]);
   const [job, setJob] = useState<ImportJob | null>(null);
   const [parse, setParse] = useState<Config>(parseDefaults);
@@ -188,9 +188,14 @@ export function DocumentsIngestionPanel({
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 'all'>(() => (chunkingTarget ? 3 : 1));
   const [providerProfiles, setProviderProfiles] = useState<AIProviderProfile[]>([]);
   const [roleDefaults, setRoleDefaults] = useState<RoleDefaults | null>(null);
+  const [embedProviderId, setEmbedProviderId] = useState<string | null>(null);
+  const [embedModel, setEmbedModel] = useState<string>('');
   const [lateChunkingMode, setLateChunkingMode] = useState<LateChunkingMode>(
     () => status?.semantic?.late_chunking_mode ?? 'off',
   );
+  const [autoQuickIndex, setAutoQuickIndex] = useState(true);
+  const [quickPrepareEmbeddings, setQuickPrepareEmbeddings] = useState(false);
+  const [quickEmbeddingsTouched, setQuickEmbeddingsTouched] = useState(false);
   const importSectionRef = useRef<HTMLElement>(null);
 
   const showStep = (target: 1 | 2 | 3 | 4) => step === 'all' || step === target;
@@ -209,22 +214,62 @@ export function DocumentsIngestionPanel({
   );
   const disabled = locked || !!busy;
   const effectiveEmbedProfile = resolveEffectiveProvider(
-    status?.semantic?.provider_id,
+    embedProviderId ?? status?.semantic?.provider_id,
     roleDefaults?.embedding_provider_id,
     providerProfiles,
+  );
+  const embedReady = Boolean(
+    lateChunkingMode === 'local' ||
+      (effectiveEmbedProfile
+        ? effectiveEmbedProfile.kind !== 'openrouter' ||
+          effectiveEmbedProfile.has_api_key ||
+          Boolean(status?.semantic?.embedding_configured && status?.semantic?.provider_id === effectiveEmbedProfile.id)
+        : status?.semantic?.embedding_configured || status?.llm_configured),
+  );
+  const embedDirty =
+    roleDefaults !== null &&
+    (embedProviderId !== (roleDefaults.embedding_provider_id ?? null) ||
+      (embedModel.trim() || null) !== (roleDefaults.embedding_model ?? null));
+  const localEmbedMissingModel = Boolean(
+    effectiveEmbedProfile &&
+      effectiveEmbedProfile.kind !== 'openrouter' &&
+      !embedModel.trim() &&
+      !(effectiveEmbedProfile.models_cache ?? []).length,
+  );
+  const embedBudgetExceeded = Boolean(
+    status?.semantic && 'within_budget' in status.semantic && status.semantic.within_budget === false,
   );
   const lateCheck = checkLateChunkingCapability(
     lateChunkingMode,
     effectiveEmbedProfile,
     Boolean(status?.semantic?.local_ml_available),
+    locale,
   );
+  const embedDisabledReason = !lateCheck.compatible
+    ? lateCheck.warning
+    : !embedReady
+      ? tr(
+          'OpenRouter selezionato per gli embedding senza API key: scegli un profilo locale (es. Ollama) qui sotto oppure aggiungi la chiave in Impostazioni.',
+          'OpenRouter is selected for embeddings without an API key: choose a local profile (e.g. Ollama) below or add a key in Settings.',
+        )
+      : localEmbedMissingModel
+        ? tr(
+            'Inserisci o seleziona il nome del modello embedding locale (es. nomic-embed-text).',
+            'Enter or select a local embedding model name (e.g. nomic-embed-text).',
+          )
+        : embedBudgetExceeded
+          ? tr(
+              'Le chiamate o i token stimati per gli embedding superano il budget del workspace.',
+              'Estimated embedding calls or tokens exceed the workspace budget.',
+            )
+          : status?.semantic?.error || '';
   const hasPdf = !!job?.files.some(f => f.name.toLowerCase().endsWith('.pdf'));
   const hasMarkdown = !!job?.files.some(f => f.name.toLowerCase().endsWith('.md'));
 
   useEffect(() => {
     api<ImportJob[]>('/api/imports')
       .then(setJobs)
-      .catch(e => setError(e instanceof Error ? e.message : 'Errore caricamento importazioni'));
+      .catch(e => setError(e instanceof Error ? e.message : tr('Errore caricamento importazioni', 'Failed to load imports')));
     Promise.all([
       api<AIProviderProfile[]>('/api/providers'),
       api<RoleDefaults>('/api/providers/roles'),
@@ -232,9 +277,24 @@ export function DocumentsIngestionPanel({
       .then(([profiles, roles]) => {
         setProviderProfiles(profiles);
         setRoleDefaults(roles);
+        setEmbedProviderId(roles.embedding_provider_id ?? null);
+        setEmbedModel(roles.embedding_model ?? '');
+        if (!quickEmbeddingsTouched) {
+          const eff = resolveEffectiveProvider(
+            status?.semantic?.provider_id,
+            roles.embedding_provider_id,
+            profiles,
+          );
+          setQuickPrepareEmbeddings(Boolean(eff && eff.kind !== 'openrouter'));
+        }
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (quickEmbeddingsTouched) return;
+    setQuickPrepareEmbeddings(Boolean(effectiveEmbedProfile && effectiveEmbedProfile.kind !== 'openrouter'));
+  }, [effectiveEmbedProfile?.id, effectiveEmbedProfile?.kind, quickEmbeddingsTouched]);
 
   useEffect(() => {
     if (!initialImportId) return;
@@ -257,7 +317,7 @@ export function DocumentsIngestionPanel({
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Operazione non completata.');
+      setError(e instanceof Error ? e.message : tr('Operazione non completata.', 'Operation failed.'));
       if (job) {
         api<ImportJob>(`/api/imports/${job.id}`).then(setJob).catch(() => {});
       }
@@ -276,7 +336,7 @@ export function DocumentsIngestionPanel({
       onClearInitialImport();
       return;
     }
-    await action('Caricamento', async () => {
+    await action(tr('Caricamento', 'Loading'), async () => {
       const next = await api<ImportJob>(`/api/imports/${id}`);
       setJob(next);
       setDocId(next.documents?.[0]?.id ?? '');
@@ -330,10 +390,10 @@ export function DocumentsIngestionPanel({
         setJob(refreshed);
         setJobs(await api<ImportJob[]>('/api/imports'));
         onClearInitialImport();
-        setMessage('Parsing annullato dall’utente.');
+        setMessage(tr('Parsing annullato dall’utente.', 'Parsing cancelled by user.'));
         return;
       }
-      assertJobCompleted(terminal, 'Parsing non completato.');
+      assertJobCompleted(terminal, tr('Parsing non completato.', 'Parsing did not complete.'));
       const next = await api<ImportJob>(`/api/imports/${job.id}`);
       setJob(next);
       setDocId(next.documents?.[0]?.id ?? '');
@@ -341,13 +401,18 @@ export function DocumentsIngestionPanel({
       setDirtyParse(false);
       setJobs(await api<ImportJob[]>('/api/imports'));
       onClearInitialImport();
-      setMessage('Parsing completato. Controlla anteprima e copertura prima di indicizzare.');
+      setMessage(
+        tr(
+          'Parsing completato. Controlla anteprima e copertura prima di indicizzare.',
+          'Parsing completed. Review preview and coverage before indexing.',
+        ),
+      );
     });
   }
 
   async function runImportIndexJob() {
     if (!job) return;
-    await action('Indicizzazione', async () => {
+    await action('indexing', async () => {
       type IndexResult = { index_id: string; documents: number; chunks: number };
       const terminal = await startAndPollJob<IndexResult>(
         `/api/imports/${job.id}/index`,
@@ -360,35 +425,156 @@ export function DocumentsIngestionPanel({
         { onUpdate: setActiveBgJob },
       );
       if (terminal.status === 'cancelled') {
-        setMessage('Indicizzazione annullata dall’utente.');
+        setMessage(tr('Indicizzazione annullata dall’utente.', 'Indexing cancelled by user.'));
         return;
       }
-      const result = assertJobCompleted(terminal, 'Indicizzazione non completata.');
+      const result = assertJobCompleted(terminal, tr('Indicizzazione non completata.', 'Indexing did not complete.'));
       setJob(await api<ImportJob>(`/api/imports/${job.id}`));
       setJobs(await api<ImportJob[]>('/api/imports'));
       onClearInitialImport();
       await onChanged();
       setStep(prev => (prev === 'all' ? 'all' : 4));
       setMessage(
-        `Indice attivo: ${result.documents} documenti, ${result.chunks} chunk. Puoi aprire Risultati o Flowgraph.`,
+        tr(
+          `Indice attivo: ${result.documents} documenti, ${result.chunks} chunk. Puoi aprire Risultati o Flowgraph.`,
+          `Active index: ${result.documents} documents, ${result.chunks} chunks. You can open Results or Flowgraph.`,
+        ),
       );
     });
   }
 
+  async function persistEmbeddingRole(): Promise<RoleDefaults | null> {
+    if (!roleDefaults) return null;
+    const nextRoles: RoleDefaults = {
+      ...roleDefaults,
+      embedding_provider_id: embedProviderId || null,
+      embedding_model: embedModel.trim() || null,
+    };
+    const saved = await api.put<RoleDefaults>('/api/providers/roles', nextRoles);
+    setRoleDefaults(saved);
+    setEmbedProviderId(saved.embedding_provider_id ?? null);
+    setEmbedModel(saved.embedding_model ?? '');
+    await onChanged();
+    return saved;
+  }
+
+  async function saveEmbeddingRoleOnly() {
+    await action(tr('Salvataggio modello embedding', 'Saving embedding model'), async () => {
+      await persistEmbeddingRole();
+      setMessage(
+        tr(
+          'Profilo e modello embedding salvati nel workspace.',
+          'Embedding profile and model saved to workspace defaults.',
+        ),
+      );
+    });
+  }
+
+  async function handleImportedJob(next: ImportJob, sourceType: 'upload' | 'url') {
+    setJob(next);
+    setDocId('');
+    setUnitIndex(0);
+    if ('parsing_config' in next) setParse(next.parsing_config as Config);
+    if ('parsing_budget' in next) {
+      const budget = next.parsing_budget as { max_calls: number; max_tokens: number };
+      setMaxCalls(budget.max_calls);
+      setMaxTokens(budget.max_tokens);
+    }
+    setJobs(await api<ImportJob[]>('/api/imports'));
+    setPlan(null);
+    setDirtyParse(true);
+    if (sourceType === 'url') {
+      setImportUrl('');
+    }
+    onClearInitialImport();
+    if (!autoQuickIndex) {
+      setStep(prev => (prev === 'all' ? 'all' : 2));
+      setMessage(
+        sourceType === 'url'
+          ? tr(
+              'Snapshot HTML salvato. Configura il parser e controlla il piano prima di eseguirlo.',
+              'HTML snapshot saved. Configure the parser and review the plan before running.',
+            )
+          : tr(
+              'File caricati. Configura il parser e controlla il piano prima di eseguirlo.',
+              'Files uploaded. Configure the parser and review the plan before running.',
+            ),
+      );
+      return;
+    }
+
+    type QuickIndexResult = {
+      index_id: string;
+      documents: number;
+      chunks: number;
+      embeddings_prepared?: boolean;
+      embedding_warning?: string | null;
+    };
+    const terminal = await startAndPollJob<QuickIndexResult>(
+      `/api/imports/${next.id}/quick-index`,
+      {
+        collection_mode: collection,
+        prepare_embeddings: quickPrepareEmbeddings,
+        late_chunking_mode: lateChunkingMode,
+      },
+      { onUpdate: setActiveBgJob },
+    );
+    if (terminal.status === 'cancelled') {
+      setMessage(tr('Indicizzazione rapida annullata.', 'Quick indexing cancelled.'));
+      return;
+    }
+    const result = assertJobCompleted(
+      terminal,
+      tr('Indicizzazione rapida non completata.', 'Quick indexing failed.'),
+    );
+    const refreshed = await api<ImportJob>(`/api/imports/${next.id}`);
+    setJob(refreshed);
+    setDocId(refreshed.documents?.[0]?.id ?? '');
+    setDirtyParse(false);
+    setJobs(await api<ImportJob[]>('/api/imports'));
+    await onChanged();
+    const embedNote = result.embeddings_prepared
+      ? tr(' + embedding pronti', ' + embeddings ready')
+      : result.embedding_warning
+        ? tr(
+            ` (embedding saltati: ${result.embedding_warning})`,
+            ` (embeddings skipped: ${result.embedding_warning})`,
+          )
+        : '';
+    setMessage(
+      tr(
+        `Pronto: ${result.documents} documenti, ${result.chunks} chunk indicizzati e attivi${embedNote}.`,
+        `Ready: ${result.documents} documents, ${result.chunks} chunks indexed and active${embedNote}.`,
+      ),
+    );
+  }
+
   async function runSemanticIndexJob() {
     await action('Embedding', async () => {
+      if (embedDirty) {
+        await persistEmbeddingRole();
+      }
       const terminal = await startAndPollJob(
         '/api/semantic-index',
-        { late_chunking_mode: lateChunkingMode },
+        {
+          late_chunking_mode: lateChunkingMode,
+          ...(embedProviderId ? { provider_id: embedProviderId } : {}),
+          ...(embedModel.trim() ? { model: embedModel.trim() } : {}),
+        },
         { onUpdate: setActiveBgJob },
       );
       if (terminal.status === 'cancelled') {
-        setMessage('Preparazione indice semantico annullata.');
+        setMessage(tr('Preparazione indice semantico annullata.', 'Semantic index preparation cancelled.'));
         return;
       }
-      assertJobCompleted(terminal, 'Preparazione indice semantico non completata.');
+      assertJobCompleted(terminal, tr('Preparazione indice semantico non completata.', 'Semantic index preparation failed.'));
       await onChanged();
-      setMessage('Indice semantico pronto per ricerche dense e ibride.');
+      setMessage(
+        tr(
+          'Indice semantico pronto per ricerche dense e ibride.',
+          'Semantic index ready for dense and hybrid search.',
+        ),
+      );
     });
   }
 
@@ -488,25 +674,25 @@ export function DocumentsIngestionPanel({
         <div className="job-progress-bar panel" role="status">
           <span>
             <LoaderCircle className="spin" size={15} />
-            Operazione in corso ({busy}): {formatJobProgress(activeBgJob)}
+            {tr('Operazione in corso', 'Operation in progress')} ({busy}): {formatJobProgress(activeBgJob)}
           </span>
           <button
             type="button"
             className="secondary-button"
             onClick={() =>
               cancelJob(activeBgJob.job_id).catch(e =>
-                setError(e instanceof Error ? e.message : 'Errore annullamento'),
+                setError(e instanceof Error ? e.message : tr('Errore annullamento', 'Cancellation error')),
               )
             }
           >
             <Square size={13} />
-            Annulla operazione
+            {tr('Annulla operazione', 'Cancel operation')}
           </button>
         </div>
       )}
 
-      <nav className="ingestion-stepper" aria-label="Fasi preparazione corpus">
-        <div className="ingestion-stepper-list" role="tablist" aria-label="Step ingestion">
+      <nav className="ingestion-stepper" aria-label={tr('Fasi preparazione corpus', 'Corpus setup steps')}>
+        <div className="ingestion-stepper-list" role="tablist" aria-label={tr('Step ingestion', 'Ingestion steps')}>
           {stepMeta.map(item => (
             <button
               key={item.id}
@@ -567,18 +753,14 @@ export function DocumentsIngestionPanel({
                   </small>
                 </span>
               </div>
-              {(!status?.semantic?.ready || lateChunkingMode !== (status?.semantic?.late_chunking_mode ?? 'off')) && (
+              {(!status?.semantic?.ready ||
+                lateChunkingMode !== (status?.semantic?.late_chunking_mode ?? 'off') ||
+                embedDirty) && (
                 <button
                   className="secondary-button"
                   type="button"
-                  disabled={
-                    disabled ||
-                    !lateCheck.compatible ||
-                    (!status?.llm_configured &&
-                      lateChunkingMode !== 'local' &&
-                      (!effectiveEmbedProfile || effectiveEmbedProfile.kind === 'openrouter')) ||
-                    !status?.semantic?.within_budget
-                  }
+                  disabled={disabled || Boolean(embedDisabledReason)}
+                  title={embedDisabledReason || undefined}
                   onClick={runSemanticIndexJob}
                 >
                   <Zap size={14} />
@@ -587,7 +769,58 @@ export function DocumentsIngestionPanel({
               )}
             </div>
           </div>
+          {embedDisabledReason && !lateCheck.warning && (
+            <p role="status" className="chunk-note" style={{ color: 'var(--warning-ink)', marginTop: '8px' }}>
+              {embedDisabledReason}
+            </p>
+          )}
           <div className="setup-grid" style={{ marginTop: '12px' }}>
+            <label>
+              {tr('Profilo provider embedding', 'Embedding provider profile')}
+              <select
+                aria-label={tr('Profilo embedding Step 4', 'Step 4 embedding profile')}
+                disabled={disabled}
+                value={embedProviderId ?? ''}
+                onChange={e => {
+                  const nextPid = e.target.value || null;
+                  setEmbedProviderId(nextPid);
+                  const chosen = providerProfiles.find(p => p.id === (nextPid ?? 'openrouter'));
+                  const suggested = chosen?.models_cache?.find(m => m.capabilities?.embeddings)?.id ?? '';
+                  if (!embedModel.trim() || nextPid !== roleDefaults?.embedding_provider_id) {
+                    setEmbedModel(suggested);
+                  }
+                }}
+              >
+                <option value="">{tr('OpenRouter (predefinito)', 'OpenRouter (default)')}</option>
+                {providerProfiles.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.kind})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {tr('Modello embedding', 'Embedding model')}
+              <input
+                aria-label={tr('Modello embedding Step 4', 'Step 4 embedding model')}
+                disabled={disabled}
+                list="step4-embedding-models"
+                value={embedModel}
+                placeholder={
+                  effectiveEmbedProfile?.kind === 'openrouter'
+                    ? 'qwen/qwen3-embedding-8b'
+                    : tr('es. nomic-embed-text', 'e.g. nomic-embed-text')
+                }
+                onChange={e => setEmbedModel(e.target.value)}
+              />
+              <datalist id="step4-embedding-models">
+                {(effectiveEmbedProfile?.models_cache ?? [])
+                  .filter(m => m.capabilities?.embeddings || !m.capabilities)
+                  .map(m => (
+                    <option key={m.id} value={m.id} />
+                  ))}
+              </datalist>
+            </label>
             <label>
               Late Chunking (Step 4)
               <select
@@ -601,14 +834,27 @@ export function DocumentsIngestionPanel({
                 <option value="local">{tr('Locale opzionale (.[local-ml] MPS/CPU)', 'Local optional (.[local-ml] MPS/CPU)')}</option>
               </select>
             </label>
-            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '4px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '6px' }}>
               <span className="tiny-label">{tr('DIAGNOSTICA PROFILO EMBEDDING', 'EMBEDDING PROFILE DIAGNOSTICS')}</span>
               <small>
                 {effectiveEmbedProfile
-                  ? `${effectiveEmbedProfile.name} · late_chunking=${effectiveEmbedProfile.capabilities?.late_chunking ? tr('sì', 'yes') : 'no'}`
+                  ? `${effectiveEmbedProfile.name} (${effectiveEmbedProfile.kind}) · ${embedReady ? tr('pronto', 'ready') : tr('chiave richiesta', 'key required')} · late_chunking=${effectiveEmbedProfile.capabilities?.late_chunking ? tr('sì', 'yes') : 'no'}`
                   : tr('Profilo Provider AI predefinito', 'Default AI Provider profile')}{' '}
                 · {tr('locale ML', 'local ML')}: {status?.semantic?.local_ml_available ? tr('installato', 'installed') : tr('.[local-ml] non installato', '.[local-ml] not installed')}
               </small>
+              {embedDirty && (
+                <div>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={disabled}
+                    onClick={saveEmbeddingRoleOnly}
+                  >
+                    <Check size={14} />
+                    {tr('Applica modello embedding', 'Apply embedding model')}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
           {lateCheck.warning && (
@@ -654,12 +900,48 @@ export function DocumentsIngestionPanel({
               'PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML, and attached PNG/JPEG/WebP images · 20 MiB/file · up to 30 files. Uploads preserve originals without LLM calls.',
             )}
           </p>
+          <div className="setup-actions" style={{ marginTop: '10px', flexWrap: 'wrap', gap: '12px' }}>
+            <label className="studio-checkbox">
+              <input
+                type="checkbox"
+                aria-label={tr('Indicizzazione automatica rapida', 'Fast auto-indexing')}
+                disabled={disabled}
+                checked={autoQuickIndex}
+                onChange={e => setAutoQuickIndex(e.target.checked)}
+              />
+              {tr(
+                'Usa impostazioni predefinite e indicizza subito al caricamento',
+                'Auto-index with workspace defaults on upload',
+              )}
+            </label>
+            {autoQuickIndex && (
+              <label className="studio-checkbox">
+                <input
+                  type="checkbox"
+                  aria-label={tr('Prepara anche embedding al caricamento', 'Also prepare embeddings on upload')}
+                  disabled={disabled}
+                  checked={quickPrepareEmbeddings}
+                  onChange={e => {
+                    setQuickEmbeddingsTouched(true);
+                    setQuickPrepareEmbeddings(e.target.checked);
+                  }}
+                />
+                {tr(
+                  'Prepara anche gli embedding',
+                  'Also prepare embeddings',
+                )}
+                {effectiveEmbedProfile && effectiveEmbedProfile.kind !== 'openrouter'
+                  ? tr(' (locale · $0)', ' (local · $0)')
+                  : tr(' (provider remoto)', ' (remote provider)')}
+              </label>
+            )}
+          </div>
           <div className="setup-actions" style={{ marginTop: '12px' }}>
             <label className="secondary-button setup-upload">
               <FileUp size={15} />
               {tr('Carica documenti', 'Upload documents')}
               <input
-                aria-label="Carica documenti"
+                aria-label={tr('Carica documenti', 'Upload documents')}
                 type="file"
                 accept=".pdf,.md,.docx,.xlsx,.csv,.pptx,.html,.htm,.png,.jpg,.jpeg,.webp"
                 multiple
@@ -669,32 +951,18 @@ export function DocumentsIngestionPanel({
                   if (!files.length) return;
                   const form = new FormData();
                   files.forEach(f => form.append('files', f));
-                  action('Upload', async () => {
+                  action(autoQuickIndex ? 'Quick Index' : 'Upload', async () => {
                     const next = await api<ImportJob>('/api/documents/upload', form);
-                    setJob(next);
-                    setDocId('');
-                    setUnitIndex(0);
-                    if ('parsing_config' in next) setParse(next.parsing_config as Config);
-                    if ('parsing_budget' in next) {
-                      const budget = next.parsing_budget as { max_calls: number; max_tokens: number };
-                      setMaxCalls(budget.max_calls);
-                      setMaxTokens(budget.max_tokens);
-                    }
-                    setJobs(await api<ImportJob[]>('/api/imports'));
-                    setPlan(null);
-                    setDirtyParse(true);
-                    onClearInitialImport();
-                    setStep(prev => (prev === 'all' ? 'all' : 2));
-                    setMessage('File caricati. Configura il parser e controlla il piano prima di eseguirlo.');
+                    await handleImportedJob(next, 'upload');
                   });
                   e.target.value = '';
                 }}
               />
             </label>
             <label>
-              Importazioni
+              {tr('Importazioni', 'Imports')}
               <select
-                aria-label="Importazioni documenti"
+                aria-label={tr('Importazioni documenti', 'Document imports')}
                 value={job?.id ?? ''}
                 disabled={disabled}
                 onChange={e => {
@@ -702,7 +970,7 @@ export function DocumentsIngestionPanel({
                   if (e.target.value) setStep(prev => (prev === 'all' ? 'all' : 2));
                 }}
               >
-                <option value="">Scegli un caricamento</option>
+                <option value="">{tr('Scegli un caricamento', 'Choose an upload')}</option>
                 {jobs.map(j => (
                   <option key={j.id} value={j.id}>
                     {j.files.map(f => f.name).join(', ')} · {j.status}
@@ -713,11 +981,11 @@ export function DocumentsIngestionPanel({
           </div>
           <div className="setup-actions" style={{ marginTop: '10px' }}>
             <label style={{ flex: '1 1 260px' }}>
-              Importa da URL pubblico (snapshot HTML anti-SSRF)
+              {tr('Importa da URL pubblico (snapshot HTML anti-SSRF)', 'Import from public URL (SSRF-safe HTML snapshot)')}
               <input
-                aria-label="URL pagina da importare"
+                aria-label={tr('URL pagina da importare', 'Page URL to import')}
                 type="url"
-                placeholder="https://docs.example.com/guida.html"
+                placeholder="https://docs.example.com/guide.html"
                 value={importUrl}
                 disabled={disabled}
                 onChange={e => setImportUrl(e.target.value)}
@@ -730,24 +998,9 @@ export function DocumentsIngestionPanel({
               onClick={() => {
                 const targetUrl = importUrl.trim();
                 if (!targetUrl) return;
-                action('Import URL', async () => {
+                action(autoQuickIndex ? 'Quick Index URL' : 'Import URL', async () => {
                   const next = await api<ImportJob>('/api/imports/from-url', { url: targetUrl });
-                  setJob(next);
-                  setDocId('');
-                  setUnitIndex(0);
-                  if ('parsing_config' in next) setParse(next.parsing_config as Config);
-                  if ('parsing_budget' in next) {
-                    const budget = next.parsing_budget as { max_calls: number; max_tokens: number };
-                    setMaxCalls(budget.max_calls);
-                    setMaxTokens(budget.max_tokens);
-                  }
-                  setJobs(await api<ImportJob[]>('/api/imports'));
-                  setPlan(null);
-                  setDirtyParse(true);
-                  setImportUrl('');
-                  onClearInitialImport();
-                  setStep(prev => (prev === 'all' ? 'all' : 2));
-                  setMessage('Snapshot HTML salvato. Configura il parser e controlla il piano prima di eseguirlo.');
+                  await handleImportedJob(next, 'url');
                 });
               }}
             >
@@ -761,7 +1014,7 @@ export function DocumentsIngestionPanel({
                 <label className="searchable-picker-search">
                   <Search size={15} />
                   <input
-                    aria-label="Cerca nel corpus"
+                    aria-label={tr('Cerca nel corpus', 'Search corpus')}
                     placeholder={tr('Cerca un documento…', 'Search documents…')}
                     value={docSearch}
                     onChange={e => setDocSearch(e.target.value)}
@@ -806,7 +1059,7 @@ export function DocumentsIngestionPanel({
                       type="button"
                       className="text-button corpus-reparse"
                       disabled={disabled}
-                      aria-label={`Modifica parsing ${name}`}
+                      aria-label={tr(`Modifica parsing ${name}`, `Edit parsing ${name}`)}
                       onClick={() => editParsing(name)}
                     >
                       {tr('Modifica parsing · OCR, tabelle e immagini', 'Edit parsing · OCR, tables & images')}
@@ -841,7 +1094,7 @@ export function DocumentsIngestionPanel({
 
       {showStep(2) && (
         <details className="advanced-drawer" style={{ marginTop: 0, marginBottom: '16px' }}>
-          <summary>Predefiniti di parsing del workspace</summary>
+          <summary>{tr('Predefiniti di parsing del workspace', 'Workspace parsing defaults')}</summary>
           <ParsingDefaultsPanel
             locked={disabled}
             onBusy={onBusy}
@@ -887,7 +1140,7 @@ export function DocumentsIngestionPanel({
                 className="secondary-button"
                 disabled={disabled}
                 onClick={() =>
-                  action('Caricamento predefiniti', async () => {
+                  action(tr('Caricamento predefiniti', 'Loading defaults'), async () => {
                     const saved = await api<ParsingDefaults>('/api/parsing-defaults');
                     setParse(saved.config);
                     setMaxCalls(saved.max_calls);
@@ -895,12 +1148,15 @@ export function DocumentsIngestionPanel({
                     setPlan(null);
                     setDirtyParse(true);
                     setMessage(
-                      'Predefiniti salvati applicati a questa importazione. Calcola il piano ed esegui il parsing per usarli.',
+                      tr(
+                        'Predefiniti salvati applicati a questa importazione. Calcola il piano ed esegui il parsing per usarli.',
+                        'Saved defaults applied to this import. Compute plan and run parsing to use them.',
+                      ),
                     );
                   })
                 }
               >
-                Usa predefiniti salvati per questa importazione
+                {tr('Usa predefiniti salvati per questa importazione', 'Apply saved defaults to this import')}
               </button>
               <button
                 type="button"
@@ -913,7 +1169,7 @@ export function DocumentsIngestionPanel({
                   onClearInitialImport();
                 }}
               >
-                Chiudi importazione
+                {tr('Chiudi importazione', 'Close import')}
               </button>
             </div>
             <p>
@@ -930,12 +1186,12 @@ export function DocumentsIngestionPanel({
               model={visionModel}
             />
             <details className="advanced-drawer">
-              <summary>Opzioni avanzate budget parsing</summary>
+              <summary>{tr('Opzioni avanzate budget parsing', 'Advanced parsing budget options')}</summary>
               <div className="setup-grid">
                 <label>
-                  Massimo chiamate parsing
+                  {tr('Massimo chiamate parsing', 'Max parsing calls')}
                   <input
-                    aria-label="Massimo chiamate parsing"
+                    aria-label={tr('Massimo chiamate parsing', 'Max parsing calls')}
                     type="number"
                     min={0}
                     max={500}
@@ -948,9 +1204,9 @@ export function DocumentsIngestionPanel({
                   />
                 </label>
                 <label>
-                  Budget token stimati parsing
+                  {tr('Budget token stimati parsing', 'Estimated parsing token budget')}
                   <input
-                    aria-label="Budget token stimati parsing"
+                    aria-label={tr('Budget token stimati parsing', 'Estimated parsing token budget')}
                     type="number"
                     min={1000}
                     max={5000000}
@@ -970,7 +1226,7 @@ export function DocumentsIngestionPanel({
                 className="secondary-button"
                 disabled={disabled}
                 onClick={() =>
-                  action('Piano', async () =>
+                  action(tr('Piano', 'Plan'), async () =>
                     setPlan(
                       await api<Plan>(`/api/imports/${job.id}/plan`, {
                         config: parse,
@@ -1005,19 +1261,21 @@ export function DocumentsIngestionPanel({
             {plan && (
               <div className="setup-plan">
                 <strong>
-                  Fino a {plan.max_api_calls} chiamate ·{' '}
-                  {plan.estimated_tokens.toLocaleString('it-IT')} token stimati ·{' '}
-                  {plan.within_budget ? 'entro il cap' : 'cap superato'}
+                  {tr('Fino a', 'Up to')} {plan.max_api_calls} {tr('chiamate', 'calls')} ·{' '}
+                  {plan.estimated_tokens.toLocaleString(locale === 'it' ? 'it-IT' : 'en-US')} {tr('token stimati', 'estimated tokens')} ·{' '}
+                  {plan.within_budget ? tr('entro il cap', 'within cap') : tr('cap superato', 'cap exceeded')}
                 </strong>
                 {plan.files.map(f => (
                   <p key={f.name}>
-                    {f.name}: {f.pages} pagine · {f.tables} tabelle · {f.images} figure
+                    {f.name}: {f.pages} {tr('pagine', 'pages')} · {f.tables} {tr('tabelle', 'tables')} · {f.images} {tr('figure', 'figures')}
                     {f.warnings.length ? ` · ${f.warnings.join('; ')}` : ''}
                   </p>
                 ))}
                 <small>
-                  Il riuso della cache può ridurre le chiamate. Consumi e costi effettivi sono
-                  registrati; motori PDF e modelli possono avere tariffe diverse.
+                  {tr(
+                    'Il riuso della cache può ridurre le chiamate. Consumi e costi effettivi sono registrati; motori PDF e modelli possono avere tariffe diverse.',
+                    'Cache hits may reduce actual calls. Reported usage and costs depend on selected PDF engines and models.',
+                  )}
                 </small>
               </div>
             )}
@@ -1026,9 +1284,9 @@ export function DocumentsIngestionPanel({
               <div className="setup-preview">
                 <div className="setup-grid">
                   <label>
-                    Documento in anteprima
+                    {tr('Documento in anteprima', 'Preview document')}
                     <select
-                      aria-label="Documento in anteprima"
+                      aria-label={tr('Documento in anteprima', 'Preview document')}
                       disabled={disabled}
                       value={doc.id}
                       onChange={e => {
@@ -1044,16 +1302,16 @@ export function DocumentsIngestionPanel({
                     </select>
                   </label>
                   <label>
-                    Elemento estratto
+                    {tr('Elemento estratto', 'Extracted element')}
                     <select
-                      aria-label="Elemento estratto"
+                      aria-label={tr('Elemento estratto', 'Extracted element')}
                       value={unitIndex}
                       onChange={e => setUnitIndex(Number(e.target.value))}
                     >
                       {doc.units.map((u, i) => (
                         <option key={i} value={i}>
-                          {i + 1} · pag. {u.page ?? '—'} · {u.section ?? 'Testo'} ·{' '}
-                          {u.metadata?.evidence_type ?? 'estratto'}
+                          {i + 1} · {tr('pag.', 'p.')} {u.page ?? '—'} · {u.section ?? tr('Testo', 'Text')} ·{' '}
+                          {u.metadata?.evidence_type ?? tr('estratto', 'snippet')}
                         </option>
                       ))}
                     </select>
@@ -1062,7 +1320,7 @@ export function DocumentsIngestionPanel({
                 {unit?.metadata.image_artifact && (
                   <img
                     src={`/api/assets/${unit.metadata.image_artifact}`}
-                    alt="Regione originale della pagina"
+                    alt={tr('Regione originale della pagina', 'Original page region')}
                   />
                 )}
                 <pre>
@@ -1076,7 +1334,7 @@ export function DocumentsIngestionPanel({
                   </p>
                 ))}
                 <details>
-                  <summary>Copertura e provenienza del parsing</summary>
+                  <summary>{tr('Copertura e provenienza del parsing', 'Parsing coverage & provenance')}</summary>
                   <pre>
                     {JSON.stringify(
                       {
@@ -1094,9 +1352,9 @@ export function DocumentsIngestionPanel({
             )}
             {job.pipeline && (
               <p>
-                {job.pipeline.requests_attempted} richieste API · costo riportato:{' '}
+                {job.pipeline.requests_attempted} {tr('richieste API', 'API calls')} · {tr('costo riportato', 'reported cost')}:{' '}
                 {job.pipeline.cost_reported_usd == null
-                  ? 'non disponibile'
+                  ? tr('non disponibile', 'unavailable')
                   : `${job.pipeline.cost_reported_usd.toFixed(8)} USD`}
               </p>
             )}
@@ -1115,20 +1373,20 @@ export function DocumentsIngestionPanel({
       {showStep(3) && job && doc && (
         <section className="panel setup-card">
           <div className="setup-index" style={{ borderTop: 0, paddingTop: 0, marginTop: 0 }}>
-            <span className="eyebrow">03 / CREA L’INDICE DALL&apos;IMPORTAZIONE</span>
+            <span className="eyebrow">{tr('03 / CREA L’INDICE DALL\'IMPORTAZIONE', '03 / BUILD INDEX FROM IMPORT')}</span>
             <div className="setup-grid">
               {selectField(
                 chunks,
                 setChunk,
                 'strategy',
-                'Chunking dei documenti caricati',
+                tr('Chunking dei documenti caricati', 'Uploaded document chunking'),
                 strategies,
               )}
               {numberField(
                 chunks,
                 setChunk,
                 'max_tokens',
-                'Token massimi chunk caricati',
+                tr('Token massimi chunk caricati', 'Max chunk tokens'),
                 8,
                 8192,
               )}
@@ -1137,23 +1395,23 @@ export function DocumentsIngestionPanel({
                   chunks,
                   setChunk,
                   'overlap',
-                  'Overlap chunk caricati',
+                  tr('Overlap chunk caricati', 'Chunk overlap'),
                   0,
                   Math.max(0, Number(chunks.max_tokens) - 1),
                 )}
               <label>
-                Destinazione documenti
+                {tr('Destinazione documenti', 'Document target')}
                 <select
-                  aria-label="Destinazione documenti"
+                  aria-label={tr('Destinazione documenti', 'Document target')}
                   disabled={disabled}
                   value={collection}
                   onChange={e => setCollection(e.target.value)}
                 >
                   <option value="replace">
-                    Nuova raccolta · conserva gli indici precedenti
+                    {tr('Nuova raccolta · conserva gli indici precedenti', 'New collection · keep previous indexes')}
                   </option>
                   <option value="append">
-                    Aggiungi all’indice attivo · sostituisci file omonimi
+                    {tr('Aggiungi all’indice attivo · sostituisci file omonimi', 'Append to active index · replace matching filenames')}
                   </option>
                 </select>
               </label>
@@ -1162,7 +1420,7 @@ export function DocumentsIngestionPanel({
               className="advanced-drawer"
               open={chunks.strategy !== 'tokens' || String(chunks.contextual_mode ?? 'none') !== 'none'}
             >
-              <summary>Opzioni avanzate chunking importazione</summary>
+              <summary>{tr('Opzioni avanzate chunking importazione', 'Advanced import chunking options')}</summary>
               <div className="setup-grid">
                 {['parent_child', 'sentence_window'].includes(String(chunks.strategy)) &&
                   numberField(
@@ -1170,8 +1428,8 @@ export function DocumentsIngestionPanel({
                     setChunk,
                     'parent_tokens',
                     chunks.strategy === 'parent_child'
-                      ? 'Token massimi parent caricati'
-                      : 'Token massimi finestra caricati',
+                      ? tr('Token massimi parent caricati', 'Max parent tokens')
+                      : tr('Token massimi finestra caricati', 'Max window tokens'),
                     64,
                     16384,
                   )}
@@ -1180,7 +1438,7 @@ export function DocumentsIngestionPanel({
                     chunks,
                     setChunk,
                     'window_sentences',
-                    'Frasi vicine dei documenti caricati',
+                    tr('Frasi vicine dei documenti caricati', 'Neighbor sentences'),
                     0,
                     5,
                   )}
@@ -1189,7 +1447,7 @@ export function DocumentsIngestionPanel({
                     chunks,
                     setChunk,
                     'character_size',
-                    'Caratteri per chunk caricati',
+                    tr('Caratteri per chunk caricati', 'Characters per chunk'),
                     32,
                     16000,
                   )}
@@ -1199,7 +1457,7 @@ export function DocumentsIngestionPanel({
                       chunks,
                       setChunk,
                       'semantic_threshold',
-                      'Soglia semantica documenti caricati',
+                      tr('Soglia semantica documenti caricati', 'Semantic threshold'),
                       0,
                       2,
                       0.01,
@@ -1208,7 +1466,7 @@ export function DocumentsIngestionPanel({
                       chunks,
                       setChunk,
                       'semantic_min_tokens',
-                      'Token minimi semantici caricati',
+                      tr('Token minimi semantici caricati', 'Min semantic tokens'),
                       8,
                       Number(chunks.max_tokens),
                     )}
@@ -1216,14 +1474,14 @@ export function DocumentsIngestionPanel({
                       chunks,
                       setChunk,
                       'semantic_buffer',
-                      'Gruppi vicini per embedding caricati',
+                      tr('Gruppi vicini per embedding caricati', 'Embedding neighbor buffer'),
                       0,
                       2,
                     )}
                     <label>
-                      Massimo chiamate chunking semantico
+                      {tr('Massimo chiamate chunking semantico', 'Max semantic chunking calls')}
                       <input
-                        aria-label="Massimo chiamate chunking semantico"
+                        aria-label={tr('Massimo chiamate chunking semantico', 'Max semantic chunking calls')}
                         disabled={disabled}
                         type="number"
                         min={1}
@@ -1233,9 +1491,9 @@ export function DocumentsIngestionPanel({
                       />
                     </label>
                     <label>
-                      Budget token chunking semantico
+                      {tr('Budget token chunking semantico', 'Semantic chunking token budget')}
                       <input
-                        aria-label="Budget token chunking semantico"
+                        aria-label={tr('Budget token chunking semantico', 'Semantic chunking token budget')}
                         disabled={disabled}
                         type="number"
                         min={1000}
@@ -1250,11 +1508,11 @@ export function DocumentsIngestionPanel({
                   chunks,
                   setChunk,
                   'contextual_mode',
-                  'Contextual Chunking importazione',
+                  tr('Contextual Chunking importazione', 'Import Contextual Chunking'),
                   {
-                    none: 'Nessuno (solo testo originale)',
-                    structural: 'Strutturale (deterministico · $0.00)',
-                    llm: 'LLM (contesto situazionale · cache)',
+                    none: tr('Nessuno (solo testo originale)', 'None (original text only)'),
+                    structural: tr('Strutturale (deterministico · $0.00)', 'Structural (deterministic · $0.00)'),
+                    llm: tr('LLM (contesto situazionale · cache)', 'LLM (situational context · cache)'),
                   },
                 )}
                 {chunks.contextual_mode === 'llm' &&
@@ -1262,7 +1520,7 @@ export function DocumentsIngestionPanel({
                     chunks,
                     setChunk,
                     'contextual_max_calls',
-                    'Budget chiamate contesto LLM importazione',
+                    tr('Budget chiamate contesto LLM importazione', 'Import LLM context call budget'),
                     1,
                     5000,
                   )}
@@ -1270,12 +1528,12 @@ export function DocumentsIngestionPanel({
               {chunks.contextual_mode === 'structural' && (
                 <div className="setup-grid" style={{ marginTop: '10px' }}>
                   <label style={{ gridColumn: '1 / -1' }}>
-                    Template contesto strutturale importazione
+                    {tr('Template contesto strutturale importazione', 'Import structural context template')}
                     <input
-                      aria-label="Template contesto strutturale importazione"
+                      aria-label={tr('Template contesto strutturale importazione', 'Import structural context template')}
                       disabled={disabled}
                       maxLength={500}
-                      placeholder="[Documento: {document} | Sezione: {section} | {location}]"
+                      placeholder={tr('[Documento: {document} | Sezione: {section} | {location}]', '[Document: {document} | Section: {section} | {location}]')}
                       value={String(chunks.contextual_template ?? '')}
                       onChange={e => setChunk('contextual_template', e.target.value)}
                     />
@@ -1285,20 +1543,20 @@ export function DocumentsIngestionPanel({
               {chunks.contextual_mode === 'llm' && (
                 <div className="setup-grid" style={{ marginTop: '10px' }}>
                   <label style={{ gridColumn: '1 / -1' }}>
-                    Prompt contesto LLM importazione
+                    {tr('Prompt contesto LLM importazione', 'Import LLM context prompt')}
                     <textarea
-                      aria-label="Prompt contesto LLM importazione"
+                      aria-label={tr('Prompt contesto LLM importazione', 'Import LLM context prompt')}
                       disabled={disabled}
                       maxLength={2000}
                       rows={2}
-                      placeholder="Fornisci un breve contesto situazionale (1-2 frasi) per collocare questo chunk."
+                      placeholder={tr('Fornisci un breve contesto situazionale (1-2 frasi) per collocare questo chunk.', 'Provide a short situational context (1-2 sentences) to situate this chunk.')}
                       value={String(chunks.contextual_prompt ?? '')}
                       onChange={e => setChunk('contextual_prompt', e.target.value)}
                     />
                   </label>
                   <ProviderOverrideField
                     capability="chat"
-                    label="Profilo AI contesto LLM importazione"
+                    label={tr('Profilo AI contesto LLM importazione', 'Import LLM context AI profile')}
                     providerId={(chunks.contextual_provider_id as string | null | undefined) ?? null}
                     modelValue={(chunks.contextual_model as string | null | undefined) ?? null}
                     onProviderChange={next => setChunk('contextual_provider_id', next)}
@@ -1306,12 +1564,12 @@ export function DocumentsIngestionPanel({
                     disabled={disabled}
                   />
                   <label>
-                    Modello contesto LLM importazione
+                    {tr('Modello contesto LLM importazione', 'Import LLM context model')}
                     <input
-                      aria-label="Modello contesto LLM importazione"
+                      aria-label={tr('Modello contesto LLM importazione', 'Import LLM context model')}
                       disabled={disabled}
                       maxLength={150}
-                      placeholder="Usa modello del profilo / ruolo"
+                      placeholder={tr('Usa modello del profilo / ruolo', 'Use profile / role model')}
                       value={String(chunks.contextual_model ?? '')}
                       onChange={e => setChunk('contextual_model', e.target.value)}
                     />
@@ -1321,8 +1579,10 @@ export function DocumentsIngestionPanel({
             </details>
             {dirtyParse && (
               <p className="setup-error">
-                Le impostazioni del parser sono cambiate: esegui nuovamente il parsing prima di
-                indicizzare.
+                {tr(
+                  'Le impostazioni del parser sono cambiate: esegui nuovamente il parsing prima di indicizzare.',
+                  'Parser settings changed: re-run parsing before indexing.',
+                )}
               </p>
             )}
             <button
@@ -1334,16 +1594,27 @@ export function DocumentsIngestionPanel({
               }
               onClick={runImportIndexJob}
             >
-              {busy === 'Indicizzazione' ? (
+              {busy === 'indexing' ? (
                 <LoaderCircle size={15} className="spin" />
               ) : (
                 <Database size={15} />
               )}
-              {tr('Crea e attiva indice', 'Create & activate index')}
               {chunks.strategy === 'semantic'
-                ? tr(' · embedding Provider AI', ' · AI Provider embeddings')
-                : tr(' · locale', ' · local')}
+                ? tr(
+                    'Crea e attiva indice (chunking semantico · AI)',
+                    'Build & activate index (semantic chunking · AI)',
+                  )
+                : tr(
+                    'Crea e attiva indice (chunking locale · 0 API)',
+                    'Build & activate index (local chunking · 0 API)',
+                  )}
             </button>
+            <small className="chunk-note" style={{ display: 'block', marginTop: '6px' }}>
+              {tr(
+                'Spezza i documenti in chunk ricercabili (BM25 pronto subito, nessuna chiamata API). Gli embedding vettoriali si preparano poi nello Step 4.',
+                'Splits parsed documents into searchable chunks (BM25 ready immediately, zero API calls). Vector embeddings can be built in Step 4.',
+              )}
+            </small>
           </div>
         </section>
       )}

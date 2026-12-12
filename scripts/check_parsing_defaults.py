@@ -62,40 +62,42 @@ def main():
             original = None
             try:
                 page.goto(base_url, wait_until="networkidle")
-                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
-                page.get_by_role("button", name="Mostra tutte le fasi", exact=True).click()
+                page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
+                page.get_by_role("button", name="Show all steps", exact=True).click()
+                page.get_by_label("Fast auto-indexing", exact=True).uncheck()
                 original = context.request.get(f"{base_url}/api/parsing-defaults").json()
-                expect(page.get_by_label("Importazioni documenti", exact=True)).to_have_value("")
-                page.get_by_text("Predefiniti di parsing del workspace", exact=True).click()
-                page.get_by_text("Modifica predefiniti: OCR, tabelle, immagini e parser", exact=True).click()
+                expect(page.get_by_label("Document imports", exact=True)).to_have_value("")
+                page.get_by_text("Workspace parsing defaults", exact=True).click()
+                page.get_by_text("Edit defaults: OCR, tables, images, and parser", exact=True).click()
                 defaults_panel = page.locator(".parsing-defaults-panel")
                 defaults_panel.get_by_text(
-                    "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+                    "Tables: detection, headers & format", exact=True
                 ).click()
-                defaults_panel.get_by_text("Immagini, grafici e diagrammi", exact=True).click()
-                page.get_by_label("Predefinito · Strategia tabelle", exact=True).select_option("json")
-                page.get_by_label("Predefinito · Strategia immagini", exact=True).select_option("caption")
-                page.get_by_label("Predefinito · OCR delle pagine", exact=True).select_option("off")
-                page.get_by_label("Massimo chiamate parsing predefinito", exact=True).fill("0")
+                defaults_panel.get_by_text("Images, charts & diagrams", exact=True).click()
+                page.get_by_label("Default · Table strategy", exact=True).select_option("json")
+                page.get_by_label("Default · Image strategy", exact=True).select_option("caption")
+                page.get_by_label("Default · Page OCR", exact=True).select_option("off")
+                page.get_by_label("Default max parsing calls", exact=True).fill("0")
                 with page.expect_response(
                     lambda r: r.url.endswith("/api/parsing-defaults") and r.request.method == "POST"
                 ) as pending:
-                    page.get_by_role("button", name="Salva predefiniti di parsing", exact=True).click()
+                    page.get_by_role("button", name="Save parsing defaults", exact=True).click()
                 assert pending.value.status == 200, pending.value.text()
                 page.reload(wait_until="networkidle")
-                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
-                page.get_by_role("button", name="Mostra tutte le fasi", exact=True).click()
-                page.get_by_text("Predefiniti di parsing del workspace", exact=True).click()
-                page.get_by_text("Modifica predefiniti: OCR, tabelle, immagini e parser", exact=True).click()
+                page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
+                page.get_by_role("button", name="Show all steps", exact=True).click()
+                page.get_by_label("Fast auto-indexing", exact=True).uncheck()
+                page.get_by_text("Workspace parsing defaults", exact=True).click()
+                page.get_by_text("Edit defaults: OCR, tables, images, and parser", exact=True).click()
                 defaults_panel = page.locator(".parsing-defaults-panel")
                 defaults_panel.get_by_text(
-                    "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+                    "Tables: detection, headers & format", exact=True
                 ).click()
-                expect(page.get_by_label("Predefinito · Strategia tabelle", exact=True)).to_have_value("json")
+                expect(page.get_by_label("Default · Table strategy", exact=True)).to_have_value("json")
                 image = io.BytesIO()
                 Image.new("RGB", (80, 80), "green").save(image, format="PNG")
                 with page.expect_response(lambda r: r.url.endswith("/api/documents/upload")) as pending:
-                    page.get_by_label("Carica documenti", exact=True).set_input_files(
+                    page.get_by_label("Upload documents", exact=True).set_input_files(
                         [
                             {
                                 "name": "default.md",
@@ -109,50 +111,50 @@ def main():
                 assert pending.value.status == 200
                 first = pending.value.json()
                 parse_card = page.locator(
-                    "section.setup-card", has_text="Estrazione e struttura dei documenti"
+                    "section.setup-card", has_text="Document extraction & structure"
                 )
                 parse_card.get_by_text(
-                    "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+                    "Tables: detection, headers & format", exact=True
                 ).click()
-                expect(page.get_by_label("Strategia tabelle", exact=True)).to_have_value("json")
-                expect(page.get_by_label("Massimo chiamate parsing", exact=True)).to_have_value("0")
-                page.get_by_label("Strategia tabelle", exact=True).select_option("html")
+                expect(page.get_by_label("Table strategy", exact=True)).to_have_value("json")
+                expect(page.get_by_label("Max parsing calls", exact=True)).to_have_value("0")
+                page.get_by_label("Table strategy", exact=True).select_option("html")
                 page.get_by_role(
-                    "button", name="Usa predefiniti salvati per questa importazione", exact=True
+                    "button", name="Apply saved defaults to this import", exact=True
                 ).click()
-                expect(page.get_by_label("Strategia tabelle", exact=True)).to_have_value("json")
-                page.get_by_label("Strategia tabelle", exact=True).select_option("html")
+                expect(page.get_by_label("Table strategy", exact=True)).to_have_value("json")
+                page.get_by_label("Table strategy", exact=True).select_option("html")
                 with page.expect_response(lambda r: r.url.endswith("/plan")) as pending:
-                    page.get_by_role("button", name="Calcola piano · nessuna inferenza", exact=True).click()
+                    page.get_by_role("button", name="Compute plan · no inference", exact=True).click()
                 assert pending.value.json()["max_api_calls"] == 0
                 with page.expect_response(
                     lambda r: "/parse" in r.url and r.request.method == "POST", timeout=240000
                 ) as pending:
                     page.get_by_role(
-                        "button", name="Esegui parsing · fino a 0 chiamate Provider AI", exact=True
+                        "button", name="Run parsing · up to 0 AI Provider calls", exact=True
                     ).click()
                 assert pending.value.status in (200, 202), pending.value.text()
-                expect(page.get_by_label("Documento in anteprima", exact=True)).to_be_visible(
+                expect(page.get_by_label("Preview document", exact=True)).to_be_visible(
                     timeout=30000
                 )
                 assert (
                     context.request.get(f"{base_url}/api/parsing-defaults").json()["config"]["table_strategy"]
                     == "json"
                 )
-                page.get_by_label("Predefinito · Strategia tabelle", exact=True).select_option("key_value")
+                page.get_by_label("Default · Table strategy", exact=True).select_option("key_value")
                 with page.expect_response(
                     lambda r: r.url.endswith("/api/parsing-defaults") and r.request.method == "POST"
                 ) as pending:
-                    page.get_by_role("button", name="Salva predefiniti di parsing", exact=True).click()
+                    page.get_by_role("button", name="Save parsing defaults", exact=True).click()
                 assert pending.value.status == 200
-                expect(page.get_by_label("Strategia tabelle", exact=True)).to_have_value("html")
+                expect(page.get_by_label("Table strategy", exact=True)).to_have_value("html")
                 old = context.request.get(f"{base_url}/api/imports/{first['id']}").json()
                 assert (
                     old["parsing_config"]["table_strategy"] == "html"
                     and old["pipeline"]["requests_attempted"] == 0
                 )
                 with page.expect_response(lambda r: r.url.endswith("/api/documents/upload")) as pending:
-                    page.get_by_label("Carica documenti", exact=True).set_input_files(
+                    page.get_by_label("Upload documents", exact=True).set_input_files(
                         {
                             "name": "next.md",
                             "mimeType": "text/markdown",
@@ -160,7 +162,7 @@ def main():
                         }
                     )
                 assert pending.value.json()["parsing_config"]["table_strategy"] == "key_value"
-                expect(page.get_by_label("Strategia tabelle", exact=True)).to_have_value("key_value")
+                expect(page.get_by_label("Table strategy", exact=True)).to_have_value("key_value")
                 page.locator(".parsing-defaults-panel").screenshot(
                     path=str(output / "parsing-defaults-desktop.png")
                 )

@@ -98,6 +98,7 @@ class AgentConfig(Contract):
     citation_policy: Literal["corpus", "corpus_or_calculator"] = "corpus"
     memory: MemoryConfig | None = None
     skills: tuple[InlineSkillRef, ...] = Field(default=(), max_length=50)
+    critique_prompt: str = Field(default="", max_length=12000)
     inline_tools: InlineToolsSpec | None = None
     inline_mcp_connections: tuple[InlineMCPConnectionRef, ...] = Field(default=(), max_length=32)
     output_fields: tuple[AgentOutputField, ...] = Field(default=(), max_length=16)
@@ -411,6 +412,25 @@ for _kind in CONTROL_RECEIVERS:
 
 def is_composable(graph):
     types = [n.type for n in graph.nodes]
+    if getattr(graph, "kind", "query") == "query":
+        if not any(t in {"retrieve", "graph_retrieve"} for t in types):
+            return True
+        if any(
+            n.type == "generate"
+            and (
+                bool((n.parameters or {}).get("prompt", "").strip())
+                or (n.parameters or {}).get("temperature") is not None
+                or (n.parameters or {}).get("require_sources", "auto") != "auto"
+            )
+            for n in graph.nodes
+        ):
+            return True
+        if any(
+            e.target_port in {"previous", "evidence"}
+            for e in graph.edges
+            if any(n.id == e.target and n.type == "generate" for n in graph.nodes)
+        ):
+            return True
     return (
         bool(getattr(graph, "result_node", None))
         or any(t in NEW_PORTS for t in types)

@@ -8,6 +8,7 @@ import {
   type AIProviderProfile,
   type ProviderCapabilityKey,
 } from './providerCapabilities';
+import { useUIPreferences } from './uiPreferences';
 
 let cachedProfiles: AIProviderProfile[] | null = null;
 let inflightLoad: Promise<AIProviderProfile[]> | null = null;
@@ -39,7 +40,7 @@ export function ProviderOverrideField({
   onModelChange,
   disabled,
   capability = 'chat',
-  label = 'Profilo AI (override nodo)',
+  label,
   providers: suppliedProviders,
 }: {
   providerId: string | null | undefined;
@@ -51,6 +52,8 @@ export function ProviderOverrideField({
   label?: string;
   providers?: AIProviderProfile[];
 }) {
+  const { tr } = useUIPreferences();
+  const effectiveLabel = label ?? tr('Profilo AI (override nodo)', 'AI Profile (node override)');
   const [loaded, setLoaded] = useState<AIProviderProfile[]>(suppliedProviders ?? cachedProfiles ?? []);
 
   useEffect(() => {
@@ -87,14 +90,14 @@ export function ProviderOverrideField({
   return (
     <div className="provider-override-field">
       <label>
-        {label}
+        {effectiveLabel}
         <select
-          aria-label={label}
+          aria-label={effectiveLabel}
           disabled={disabled}
           value={providerId ?? ''}
           onChange={e => onProviderChange(e.target.value || null)}
         >
-          <option value="">Usa predefinito del ruolo</option>
+          <option value="">{tr('Usa predefinito del ruolo', 'Use role default')}</option>
           {loaded.map(p => (
             <option key={p.id} value={p.id}>
               {p.name} · {PROVIDER_KIND_LABELS[p.kind]}
@@ -104,14 +107,14 @@ export function ProviderOverrideField({
       </label>
       {loaded.length > 1 && (
         <details className="advanced-drawer" style={{ marginTop: '6px' }}>
-          <summary>Cerca profilo o modello locale</summary>
+          <summary>{tr('Cerca profilo o modello locale', 'Search profile or local model')}</summary>
           <SearchablePicker
             compact
             items={pickerProfiles}
             selectedIds={providerId ? [providerId] : []}
             disabled={disabled}
-            ariaLabel={`Cerca ${label}`}
-            searchPlaceholder="Cerca profilo AI…"
+            ariaLabel={tr(`Cerca ${effectiveLabel}`, `Search ${effectiveLabel}`)}
+            searchPlaceholder={tr('Cerca profilo AI…', 'Search AI profile…')}
             onSelect={id => onProviderChange(id === providerId ? null : id)}
           />
           {onModelChange && pickerModels.length > 0 && (
@@ -121,8 +124,8 @@ export function ProviderOverrideField({
                 items={pickerModels}
                 selectedIds={modelValue ? [modelValue] : []}
                 disabled={disabled}
-                ariaLabel="Modelli del profilo selezionato"
-                searchPlaceholder="Cerca modello scoperto…"
+                ariaLabel={tr('Modelli del profilo selezionato', 'Models from selected profile')}
+                searchPlaceholder={tr('Cerca modello scoperto…', 'Search discovered model…')}
                 onSelect={id => onModelChange(id)}
               />
             </div>

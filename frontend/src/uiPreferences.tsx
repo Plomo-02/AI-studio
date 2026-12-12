@@ -30,7 +30,7 @@ export function readStoredTheme(): ThemeMode {
 }
 
 export function readStoredLocale(): Locale {
-  return readStorage(LOCALE_STORAGE_KEY) === 'en' ? 'en' : 'it';
+  return readStorage(LOCALE_STORAGE_KEY) === 'it' ? 'it' : 'en';
 }
 
 export function translateText(locale: Locale, itText: string, enText: string): string {
@@ -49,12 +49,12 @@ type UIPreferencesContextValue = {
 
 const UIPreferencesContext = createContext<UIPreferencesContextValue>({
   theme: 'light',
-  locale: 'it',
+  locale: 'en',
   setThemeMode: () => {},
   setLocaleMode: () => {},
   toggleTheme: () => {},
   toggleLocale: () => {},
-  tr: (itText: string) => itText,
+  tr: (_itText: string, enText: string) => enText,
 });
 
 function persistUIPreference(patch: Partial<{ theme: ThemeMode; locale: Locale }>) {

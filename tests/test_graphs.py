@@ -19,12 +19,12 @@ def test_export_import_and_layout_preserve_semantics():
 @pytest.mark.parametrize(
     "change, message",
     [
-        ("unknown_node", "sconosciuto"),
-        ("bad_port", "Porta"),
-        ("bad_type", "incompatibile"),
-        ("missing_input", "obbligatorio"),
-        ("missing_node", "mancante"),
-        ("duplicate_id", "duplicati"),
+        ("unknown_node", "Unknown node type"),
+        ("bad_port", "Unknown port"),
+        ("bad_type", "Incompatible port types"),
+        ("missing_input", "Required input"),
+        ("missing_node", "missing node"),
+        ("duplicate_id", "Duplicate or empty node ID"),
     ],
 )
 def test_rejects_invalid_graphs(change, message):
@@ -53,7 +53,7 @@ def test_invalid_parameters_and_disconnected_nodes():
     with pytest.raises(ValueError):
         graph.model_copy(update={"nodes": tuple(nodes)}).validate_graph()
     nodes = (*graph.nodes, Node(id="unused", type="query"))
-    with pytest.raises(ValueError, match="scollegati"):
+    with pytest.raises(ValueError, match="disconnected"):
         graph.model_copy(update={"nodes": nodes}).validate_graph()
 
 

@@ -20,6 +20,130 @@ from raglab.pipeline import dense_descriptor
 from raglab.pipeline_models import PARAMETERS, MultiQueryConfig, RewriteConfig, split_provider_override
 
 DESCRIPTIONS = {
+    "rewrite": ("Query Rewrite", "Makes the question standalone using conversation memory.", "llm"),
+    "graph_agent": (
+        "Agent Graph",
+        "Selects GraphRAG search strategy from the question and graph topology within the policy limits.",
+        "llm",
+    ),
+    "graph_retrieve": (
+        "GraphRAG",
+        "Searches entities and communities, traverses relations, and retrieves source chunks.",
+        "retrieval",
+    ),
+    "query": (
+        "Question",
+        "Passes the user's question into the pipeline for retrieval, routing, or answering.",
+        "local",
+    ),
+    "index_ref": ("Index", "Snapshot of workspace documents and selected chunking configuration.", "local"),
+    "multi_query": (
+        "Multi-query",
+        "Generates query variants; retrieval searches each one and merges results with RRF.",
+        "llm",
+    ),
+    "hyde": (
+        "HyDE",
+        "Generates hypothetical passages for dense search without treating them as sources.",
+        "llm",
+    ),
+    "retrieve": (
+        "Retrieval",
+        "BM25, dense embeddings, or hybrid fusion with metadata filters and candidate selection.",
+        "retrieval",
+    ),
+    "rerank": (
+        "Reranking",
+        "Re-orders retrieved candidates using a /rerank endpoint, LLM reranker, or local cross-encoder.",
+        "rerank",
+    ),
+    "mmr": ("MMR", "Balances relevance and diversity using stored candidate embeddings.", "local"),
+    "context": (
+        "Context",
+        "Deduplicates, expands parent/window context, and enforces token budgets.",
+        "local",
+    ),
+    "generate": (
+        "Answer",
+        "Generates the response from an optional system prompt, question, upstream output, or context.",
+        "llm",
+    ),
+    "python": ("Python", "Runs an isolated Python transform and validates its JSON output.", "local"),
+    "http": (
+        "HTTP",
+        "Sends bound JSON to a saved POST endpoint and validates its JSON response.",
+        "endpoint_tool",
+    ),
+    "agent": (
+        "Prompt Agent",
+        "Customizable system prompt with optional tools, skills, MCP servers, and memory.",
+        "llm",
+    ),
+    "react_agent": (
+        "ReAct",
+        "Alternates reasoning, tool calls, and observations within configured step limits.",
+        "llm",
+    ),
+    "self_rag": (
+        "Self-RAG",
+        "Retrieves sources, drafts an answer, critiques factual support, and refines if needed.",
+        "llm",
+    ),
+    "reflection_agent": (
+        "Reflection Agent",
+        "Generates and self-reviews answers using feedback, prompt rules, and connected tools.",
+        "llm",
+    ),
+    "router": ("Router", "Routes between path A or B using an LLM prompt or keyword matching.", "llm"),
+    "complexity_router": (
+        "Easy / Hard Router",
+        "Evaluates difficulty, selects a branch, and forwards a target model to downstream nodes.",
+        "llm",
+    ),
+    "decision": (
+        "Decision Model · Jev / Laya",
+        "Typed decisions (choice, yes/no probability, or score) via Jev or local Laya.",
+        "llm",
+    ),
+    "agent_loop": (
+        "Agentic Loop",
+        "Iterates between worker and reviewer, passing answers and feedback until accepted or capped.",
+        "llm",
+    ),
+    "tools": (
+        "Local Tools",
+        "Built-in workspace tools, custom Python scripts, and custom HTTP endpoints.",
+        "local",
+    ),
+    "mcp_tools": (
+        "MCP Server",
+        "Connects tools from a private workspace MCP server configuration.",
+        "local",
+    ),
+    "tools_merge": ("Merge Tools", "Combines two toolsets or MCP tool groups into one.", "local"),
+    "evidence_merge": (
+        "Merge Evidence",
+        "Combines and deduplicates candidate chunks from two retrieval branches.",
+        "local",
+    ),
+    "answer_merge": (
+        "Select Answer",
+        "Picks the first available answer from router branches (A, then B).",
+        "local",
+    ),
+    "condition": (
+        "Condition",
+        "Routes execution using a strict Boolean value from an earlier step.",
+        "local",
+    ),
+    "repeat": (
+        "Repeat",
+        "Runs a bounded internal graph until its Boolean continuation output is false.",
+        "local",
+    ),
+}
+
+DESCRIPTIONS_IT = {
     "rewrite": ("Query Rewrite", "Rende autonoma la domanda usando la memoria della conversazione.", "llm"),
     "graph_agent": (
         "Agent Graph",
@@ -31,8 +155,12 @@ DESCRIPTIONS = {
         "Cerca nodi e comunità, attraversa relazioni e recupera le fonti originali.",
         "retrieval",
     ),
-    "query": ("Domanda", "La domanda originale resta disponibile per la risposta e il reranking.", "local"),
-    "index_ref": ("Indice", "Snapshot dei documenti e del chunking selezionato.", "local"),
+    "query": (
+        "Domanda",
+        "Mette la domanda dell'utente a disposizione di retrieval, routing e risposta.",
+        "local",
+    ),
+    "index_ref": ("Indice", "Snapshot dei documenti del workspace e del chunking selezionato.", "local"),
     "multi_query": (
         "Multi-query",
         "Genera varianti della domanda; il retrieval le cerca e fonde con RRF.",
@@ -57,147 +185,126 @@ DESCRIPTIONS = {
     "context": ("Contesto", "Deduplica, espande parent/window e applica il budget del prompt.", "local"),
     "generate": (
         "Risposta",
-        "Risponde alla domanda originale usando esclusivamente le fonti selezionate.",
+        "Genera la risposta usando prompt personalizzabile, domanda, output precedenti o contesto.",
         "llm",
     ),
-}
-DESCRIPTIONS.update(
-    {
-        "agent": (
-            "Agente prompt",
-            "Prompt personalizzato, strumenti opzionali e risposta componibile.",
-            "llm",
+    "python": ("Python", "Esegue una trasformazione Python isolata e valida l'output JSON.", "local"),
+    "http": (
+        "HTTP",
+        "Invia dati JSON a un endpoint POST salvato e valida la risposta JSON.",
+        "endpoint_tool",
+    ),
+    "agent": (
+        "Agente prompt",
+        "Prompt personalizzato, strumenti, skill, server MCP e memoria opzionali.",
+        "llm",
+    ),
+    "react_agent": (
+        "ReAct",
+        "Alterna decisioni, chiamate strumenti e osservazioni entro il limite di passi.",
+        "llm",
+    ),
+    "self_rag": (
+        "Self-RAG",
+        "Recupera fonti, genera una bozza, verifica il supporto e corregge la risposta.",
+        "llm",
+    ),
+    "reflection_agent": (
+        "Agente revisore",
+        "Genera e verifica una risposta, usando feedback, prompt e strumenti collegati.",
+        "llm",
+    ),
+    "router": ("Router", "Sceglie il percorso A o B tramite prompt o parole chiave.", "llm"),
+    "complexity_router": (
+        "Router facile / difficile",
+        (
+            "Valuta la difficoltà, sceglie il ramo e passa il modello da usare agli agenti o "
+            "al nodo Risposta."
         ),
-        "react_agent": (
-            "ReAct",
-            "Alterna decisioni, chiamate strumenti e osservazioni entro il limite di passi.",
-            "llm",
+        "llm",
+    ),
+    "decision": (
+        "Decision model · Jev / Laya",
+        "Decisioni tipizzate: scelta, probabilità sì/no o punteggio tramite Jev o Laya locale.",
+        "llm",
+    ),
+    "agent_loop": (
+        "Loop agentico",
+        (
+            "Ripete lavoro con strumenti e verifica, passando risposta e feedback al ciclo "
+            "successivo fino all’accettazione o al limite."
         ),
-        "self_rag": (
-            "Self-RAG",
-            "Recupera fonti, genera una bozza, verifica il supporto e corregge la risposta.",
-            "llm",
-        ),
-        "reflection_agent": (
-            "Agente revisore",
-            "Genera e verifica una risposta, usando feedback e strumenti collegati.",
-            "llm",
-        ),
-        "router": ("Router", "Sceglie il percorso A o B tramite prompt o parole chiave.", "llm"),
-        "complexity_router": (
-            "Router facile / difficile",
-            (
-                "Valuta la difficoltà, sceglie il ramo e passa il modello da usare agli agenti o "
-                "al nodo Risposta."
-            ),
-            "llm",
-        ),
-        "decision": (
-            "Decision model · Jev / Laya",
-            "Decisioni tipizzate: scelta, probabilità sì/no o punteggio tramite Jev o Laya locale.",
-            "llm",
-        ),
-        "agent_loop": (
-            "Loop agentico",
-            (
-                "Ripete lavoro con strumenti e verifica, passando risposta e feedback al ciclo "
-                "successivo fino all’accettazione o al limite."
-            ),
-            "llm",
-        ),
-        "tools": (
-            "Strumenti locali",
-            "Tool integrati e funzioni personalizzate tramite endpoint HTTP.",
-            "local",
-        ),
-        "mcp_tools": (
-            "Server MCP",
-            "Collega gli strumenti di una connessione MCP privata dell'account.",
-            "local",
-        ),
-        "tools_merge": ("Unisci strumenti", "Unisce due gruppi di strumenti o server MCP.", "local"),
-        "evidence_merge": (
-            "Unisci risultati",
-            "Unisce e deduplica i chunk di due ricerche, anche su indici diversi.",
-            "local",
-        ),
-        "answer_merge": (
-            "Seleziona risposta",
-            "Usa la prima risposta disponibile dei rami del router (A, poi B).",
-            "local",
-        ),
-    }
-)
-
-CATEGORIES = {
-    "rag": ("Tipi di RAG e ricerca", {"retrieve", "graph_retrieve", "self_rag"}),
-    "query": ("Espansione e miglioramento query", {"rewrite", "multi_query", "hyde"}),
-    "results": ("Selezione dei risultati", {"rerank", "mmr"}),
-    "agents": ("Tipi di agenti", {"agent", "react_agent", "reflection_agent", "graph_agent", "agent_loop"}),
-    "decisions": ("Decisioni e routing", {"router", "complexity_router", "decision"}),
-    "tools": ("Strumenti e integrazioni", {"tools", "mcp_tools", "tools_merge"}),
-    "pipeline": (
-        "Dati e composizione",
-        {"query", "index_ref", "context", "generate", "evidence_merge", "answer_merge"},
+        "llm",
+    ),
+    "tools": (
+        "Strumenti locali",
+        "Tool integrati, script Python e funzioni personalizzate tramite endpoint HTTP.",
+        "local",
+    ),
+    "mcp_tools": (
+        "Server MCP",
+        "Collega gli strumenti di una connessione MCP privata del workspace.",
+        "local",
+    ),
+    "tools_merge": ("Unisci strumenti", "Unisce due gruppi di strumenti o server MCP.", "local"),
+    "evidence_merge": (
+        "Unisci risultati",
+        "Unisce e deduplica i chunk di due ricerche, anche su indici diversi.",
+        "local",
+    ),
+    "answer_merge": (
+        "Seleziona risposta",
+        "Usa la prima risposta disponibile dei rami del router (A, poi B).",
+        "local",
+    ),
+    "condition": (
+        "Condizione",
+        "Instrada l'esecuzione usando un valore booleano rigoroso prodotto prima.",
+        "local",
+    ),
+    "repeat": (
+        "Ripeti",
+        "Esegue un grafo interno entro un limite finché l'uscita booleana continua è vera.",
+        "local",
     ),
 }
 
-
-NEW_DESCRIPTIONS = {
-    "en": {
-        "python": (
-            "Python",
-            "Runs an isolated Python transform and validates its JSON output.",
-            "local",
-        ),
-        "http": (
-            "HTTP",
-            "Sends bound JSON to a saved POST endpoint and validates its JSON response.",
-            "endpoint_tool",
-        ),
-        "condition": (
-            "Condition",
-            "Routes execution using a strict Boolean value from an earlier step.",
-            "local",
-        ),
-        "repeat": (
-            "Repeat",
-            "Runs a bounded internal graph until its Boolean continuation output is false.",
-            "local",
-        ),
-    },
-    "it": {
-        "python": (
-            "Python",
-            "Esegue una trasformazione Python isolata e valida l'output JSON.",
-            "local",
-        ),
-        "http": (
-            "HTTP",
-            "Invia dati JSON a un endpoint POST salvato e valida la risposta JSON.",
-            "endpoint_tool",
-        ),
-        "condition": (
-            "Condizione",
-            "Instrada l'esecuzione usando un valore booleano rigoroso prodotto prima.",
-            "local",
-        ),
-        "repeat": (
-            "Ripeti",
-            "Esegue un grafo interno entro un limite finché l'uscita booleana continua è vera.",
-            "local",
-        ),
-    },
+CATEGORIES = {
+    "rag": ("RAG & Search", {"retrieve", "graph_retrieve", "self_rag"}),
+    "query": ("Query Expansion", {"rewrite", "multi_query", "hyde"}),
+    "results": ("Result Selection", {"rerank", "mmr"}),
+    "agents": ("Agents", {"agent", "react_agent", "reflection_agent", "graph_agent", "agent_loop"}),
+    "decisions": ("Routing & Decisions", {"router", "complexity_router", "decision"}),
+    "tools": ("Tools & Integrations", {"tools", "mcp_tools", "tools_merge", "http"}),
+    "pipeline": (
+        "Data & Composition",
+        {
+            "query",
+            "index_ref",
+            "context",
+            "generate",
+            "evidence_merge",
+            "answer_merge",
+            "python",
+            "condition",
+            "repeat",
+        },
+    ),
 }
 
-CATEGORIES["tools"] = (CATEGORIES["tools"][0], CATEGORIES["tools"][1] | {"http"})
-CATEGORIES["pipeline"] = (
-    CATEGORIES["pipeline"][0],
-    CATEGORIES["pipeline"][1] | {"python", "condition", "repeat"},
-)
+CATEGORIES_IT = {
+    "rag": "Tipi di RAG e ricerca",
+    "query": "Espansione e miglioramento query",
+    "results": "Selezione dei risultati",
+    "agents": "Tipi di agenti",
+    "decisions": "Decisioni e routing",
+    "tools": "Strumenti e integrazioni",
+    "pipeline": "Dati e composizione",
+}
 
 TEMPLATE_LABELS: dict[str, tuple[str, str]] = {
     "baseline": ("Baseline RAG", "RAG di base"),
+    "direct_answer": ("Direct Answer · LLM / Prompt", "Risposta diretta · LLM / Prompt"),
     "diverse": ("Hybrid + MMR", "Ibrida + MMR"),
     "advanced": ("Multi-query + HyDE + Rerank + MMR", "Multi-query + HyDE + rerank + MMR"),
     "graphrag": ("GraphRAG · Knowledge Search", "GraphRAG · ricerca sul grafo"),
@@ -210,9 +317,10 @@ TEMPLATE_LABELS: dict[str, tuple[str, str]] = {
 
 def template_catalog(locale: str = "en") -> list[dict[str, str]]:
     """Return Flowgraph starter templates localized for the requested UI locale."""
+    is_it = locale == "it"
     return [
-        {"id": tpl_id, "label": it_label}
-        for tpl_id, (_, it_label) in TEMPLATE_LABELS.items()
+        {"id": tpl_id, "label": it_label if is_it else en_label}
+        for tpl_id, (en_label, it_label) in TEMPLATE_LABELS.items()
     ]
 
 
@@ -223,8 +331,7 @@ def node_model(kind: str):
 def node_catalog(locale: str = "en", *, include_control: bool = False):
     """Return Flowgraph node catalog localized for the requested UI locale ('en' or 'it')."""
     is_it = locale == "it"
-    desc_map = DESCRIPTIONS
-    new_descriptions = NEW_DESCRIPTIONS["it" if is_it else "en"]
+    desc_map = DESCRIPTIONS_IT if is_it else DESCRIPTIONS
     result = []
     for kind, (inputs, outputs) in QUERY.items():
         inputs = dict(inputs)
@@ -265,8 +372,9 @@ def node_catalog(locale: str = "en", *, include_control: bool = False):
             defaults["require_sources"] = True
         if kind == "context":
             defaults = {"context_tokens": 2400}
-        label, description, cost = new_descriptions[kind] if kind in new_descriptions else desc_map[kind]
+        label, description, cost = desc_map[kind]
         category = next(key for key, (_, kinds) in CATEGORIES.items() if kind in kinds)
+        category_label = CATEGORIES_IT[category] if is_it else CATEGORIES[category][0]
         result.append(
             {
                 "type": kind,
@@ -274,7 +382,7 @@ def node_catalog(locale: str = "en", *, include_control: bool = False):
                 "description": description,
                 "cost": cost,
                 "category": category,
-                "category_label": CATEGORIES[category][0],
+                "category_label": category_label,
                 "inputs": inputs,
                 "outputs": outputs,
                 "defaults": defaults,
@@ -287,6 +395,25 @@ def node_catalog(locale: str = "en", *, include_control: bool = False):
 
 
 def template_graph(chunk_config, name="baseline"):
+    if name == "direct_answer":
+        graph = Graph(
+            kind="query",
+            result_node="generate",
+            nodes=(
+                Node(id="query", type="query"),
+                Node(
+                    id="generate",
+                    type="generate",
+                    parameters={
+                        "prompt": "Answer clearly and accurately using the provided inputs.",
+                        "require_sources": "auto",
+                    },
+                ),
+            ),
+            edges=(Edge(source="query", source_port="query", target="generate", target_port="query"),),
+        )
+        graph.validate_graph()
+        return graph
     if name in {"complexity", "loop"}:
         worker = Node(id="agent", type="agent_loop" if name == "loop" else "react_agent")
         nodes = [Node(id="query", type="query"), worker]
@@ -429,7 +556,11 @@ def execution_plan(
     llm_injected: bool | None = None,
     check_credentials: bool = False,
     allow_invalid=False,
+    locale: str = "en",
 ):
+    def _tr_plan(it_text: str, en_text: str) -> str:
+        return it_text if locale == "it" else en_text
+
     graph = graph.normalized()
     effective_llm_injected = (
         bool(task_generator is not None or generator is not None)
@@ -452,14 +583,18 @@ def execution_plan(
             llm_injected=effective_llm_injected,
             check_credentials=check_credentials,
             allow_invalid=allow_invalid,
+            locale=locale,
         )
-    order, struct_errors = graph.validate_detailed()
+    order, struct_errors = graph.validate_detailed(locale=locale)
     errors: list[dict[str, str | None]] = list(struct_errors)
     if graph.kind != "query":
         errors.append(
             {
                 "code": "invalid_graph_kind",
-                "message": "L'editor esegue pipeline query; il chunking si configura nella scheda dedicata",
+                "message": _tr_plan(
+                    "L'editor esegue pipeline query; il chunking si configura nella scheda dedicata",
+                    "The editor runs query pipelines; configure chunking in the Documents tab",
+                ),
                 "node_id": None,
             }
         )
@@ -474,6 +609,8 @@ def execution_plan(
             "graph_hash": None,
             "order": order,
             "index_id": index.id if index is not None else None,
+            "requires_index": True,
+            "requires_question": True,
             "requires_dense_index": False,
             "requires_llm": False,
             "dense_ready": False,
@@ -486,11 +623,20 @@ def execution_plan(
             "agent_choices": None,
             "conversation_memory": None,
             "warnings": (
-                ["Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline."]
+                [
+                    _tr_plan(
+                        "Modalità bozza senza indice: indicizza almeno un documento per eseguire la "
+                        "pipeline.",
+                        "Draft mode without an index: index at least one document to run this pipeline.",
+                    )
+                ]
                 if index is None
                 else []
             ),
-            "cache_note": "Correggi gli errori strutturali o di configurazione per stimare le chiamate.",
+            "cache_note": _tr_plan(
+                "Correggi gli errori strutturali o di configurazione per stimare le chiamate.",
+                "Fix structural or configuration errors to estimate API calls.",
+            ),
         }
 
     nodes = {n.type: n for n in graph.nodes}
@@ -543,7 +689,10 @@ def execution_plan(
     dense_ready, warnings = True, graph.compatibility_warnings()
     if index is None:
         warnings.append(
-            "Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline."
+            _tr_plan(
+                "Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline.",
+                "Draft mode without an index: index at least one document to run this pipeline.",
+            )
         )
     knowledge_ready, knowledge_vectors_ready, knowledge_id = True, True, None
     agent_choices = None
@@ -655,6 +804,7 @@ def execution_plan(
         generate=generate,
         llm_injected=effective_llm_injected,
         check_credentials=check_credentials,
+        locale=locale,
     )
     warnings.extend(cap_warnings)
     valid = len(errors) == 0
@@ -665,6 +815,8 @@ def execution_plan(
         "graph_hash": graph.semantic_hash(),
         "order": order,
         "index_id": index.id if index is not None else None,
+        "requires_index": True,
+        "requires_question": True,
         "requires_dense_index": requires_dense,
         "requires_llm": any(
             n.id in order_set and node_requires_llm(n, generate=generate) for n in graph.nodes
@@ -687,5 +839,8 @@ def execution_plan(
         "agent_choices": agent_choices,
         "conversation_memory": conversation_memory,
         "warnings": warnings,
-        "cache_note": "Conteggio conservativo: cache, duplicati e contesto vuoto possono evitare richieste.",
+        "cache_note": _tr_plan(
+            "Conteggio conservativo: cache, duplicati e contesto vuoto possono evitare richieste.",
+            "Conservative upper-bound estimate: caching, deduplication, and empty context may skip calls.",
+        ),
     }

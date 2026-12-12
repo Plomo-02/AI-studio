@@ -32,7 +32,12 @@ def test_draft_technical_export_succeeds_without_index(tmp_path):
     graph = default_graphs(ChunkConfig(), RetrievalConfig())[1]
     response = client.post(
         "/api/graphs/technical-export",
-        json={"name": "Pipeline bozza", "graph": graph.model_dump(mode="json"), "index_id": None},
+        json={
+            "name": "Pipeline bozza",
+            "graph": graph.model_dump(mode="json"),
+            "index_id": None,
+            "locale": "it",
+        },
     )
     assert response.status_code == 200, response.text
     payload = response.json()
@@ -55,13 +60,16 @@ def test_node_catalog_and_technical_export_match_engine_defaults(lab):
             Node(id="ret", type="retrieve"),
             Node(id="ga", type="graph_agent"),
             Node(id="gr", type="graph_retrieve"),
+            Node(id="em", type="evidence_merge"),
             Node(id="ctx", type="context"),
             Node(id="gen", type="generate"),
         ),
         edges=(
             Edge(source="q", source_port="query", target="ret", target_port="query"),
             Edge(source="idx", source_port="index", target="ret", target_port="index"),
-            Edge(source="ret", source_port="evidence", target="ctx", target_port="evidence"),
+            Edge(source="ret", source_port="evidence", target="em", target_port="a"),
+            Edge(source="gr", source_port="evidence", target="em", target_port="b"),
+            Edge(source="em", source_port="evidence", target="ctx", target_port="evidence"),
             Edge(source="ctx", source_port="context", target="gen", target_port="context"),
             Edge(source="q", source_port="query", target="gen", target_port="query"),
             Edge(source="q", source_port="query", target="ga", target_port="query"),
@@ -204,9 +212,10 @@ def test_excluded_nodes_with_deleted_connections_warn_instead_of_422(lab):
     )
     assert response.status_code == 200, response.text
     md = response.json()["markdown"]
-    for missing_id in (missing_mcp, missing_decision, missing_laya, missing_tool):
-        assert missing_id in md
-    assert "escluso" in md.lower()
+    assert "### q —" in md
+    assert "### active_agent —" in md
+    for excluded_node_id in ("excluded_mcp", "excluded_decision", "excluded_router", "excluded_tools"):
+        assert f"### {excluded_node_id} —" not in md
 
     # Active node referencing deleted MCP connection must still fail with 422
     broken_active = Graph(
@@ -253,6 +262,7 @@ def test_export_includes_last_run_summary_when_requested(lab):
             "graph": graph.model_dump(mode="json"),
             "index_id": index.id,
             "include_last_run": True,
+            "locale": "it",
         },
     )
     assert no_run.status_code == 200, no_run.text
@@ -273,7 +283,12 @@ def test_export_includes_last_run_summary_when_requested(lab):
     # Default include_last_run=False omits run summary
     without_run = client.post(
         "/api/graphs/technical-export",
-        json={"name": "Without run", "graph": graph.model_dump(mode="json"), "index_id": index.id},
+        json={
+            "name": "Without run",
+            "graph": graph.model_dump(mode="json"),
+            "index_id": index.id,
+            "locale": "it",
+        },
     )
     assert without_run.status_code == 200
     assert "## Riepilogo ultima run" not in without_run.json()["markdown"]
@@ -288,6 +303,7 @@ def test_export_includes_last_run_summary_when_requested(lab):
                 "index_id": index.id,
                 "include_last_run": True,
                 "run_id": explicit_run_id,
+                "locale": "it",
             },
         )
         assert with_run.status_code == 200, with_run.text
@@ -465,7 +481,11 @@ def test_technical_export_v2_exports_all_new_configs_and_redacts_all_secrets(
             Node(id="q", type="query"),
             Node(id="idx", type="index_ref", parameters={"index_id": snap.id}),
             Node(id="mq", type="multi_query", parameters={"count": 2, "provider_id": ollama.id}),
-            Node(id="ret", type="retrieve", parameters=RetrievalConfig(top_k=6).model_dump(mode="json")),
+            Node(
+                id="ret",
+                type="retrieve",
+                parameters=RetrievalConfig(mode="hybrid", top_k=6).model_dump(mode="json"),
+            ),
             Node(
                 id="rr",
                 type="rerank",
@@ -595,6 +615,95 @@ def test_technical_export_english_locale(tmp_path):
     assert "# Technical Sheet — Draft Pipeline" in md
     assert "## Document goal" in md
     assert "## Execution contract" in md
-    assert "## AI Profiles and default roles" in md
-    assert "configured AI Providers" in md
+    assert "## AI Profiles and used roles" in md
+    assert "Rebuild this pipeline" in md
+
+
+def test_technical_export_filters_to_only_used_components(tmp_path, counter):
+    from raglab.providers import (
+        AIProviderProfile,
+        ProviderCapabilities,
+        RoleDefaults,
+        save_provider,
+        save_roles,
+    )
+
+    ws = tmp_path / "filtered-ws"
+    app = create_app(ws, counter=counter)
+    client = TestClient(app)
+    store = Store(ws)
+
+    ollama_gen = save_provider(
+        store,
+        AIProviderProfile(
+            name="Ollama Active Gen",
+            kind="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+            capabilities=ProviderCapabilities(chat=True),
+        ),
+    )
+    unused_embed = save_provider(
+        store,
+        AIProviderProfile(
+            name="Unused Local Embedder",
+            kind="ollama",
+            base_url="http://127.0.0.1:11435/v1",
+            capabilities=ProviderCapabilities(embeddings=True),
+        ),
+    )
+    unused_rerank = save_provider(
+        store,
+        AIProviderProfile(
+            name="Unused Reranker",
+            kind="openai_compatible",
+            base_url="http://127.0.0.1:9000/v1",
+            capabilities=ProviderCapabilities(rerank=True),
+        ),
+    )
+    save_roles(
+        store,
+        RoleDefaults(
+            generation_provider_id=ollama_gen.id,
+            generation_model="llama3.2",
+            embedding_provider_id=unused_embed.id,
+            embedding_model="nomic-embed-text",
+            rerank_provider_id=unused_rerank.id,
+            rerank_model="bge-reranker",
+        ),
+    )
+    # Also save parsing defaults that shouldn't appear for a non-document graph
+    client.post(
+        "/api/parsing-defaults",
+        json={"config": ParseConfig(table_strategy="json").model_dump(), "max_calls": 5, "max_tokens": 20000},
+    )
+
+    graph = Graph(
+        kind="query",
+        result_node="generate",
+        nodes=(
+            Node(id="query", type="query"),
+            Node(id="generate", type="generate", parameters={"prompt": "Answer directly."}),
+            Node(id="unused_ret", type="retrieve"),
+        ),
+        edges=(Edge(source="query", source_port="query", target="generate", target_port="query"),),
+    )
+    res = client.post(
+        "/api/graphs/technical-export",
+        json={"name": "Direct Filtered", "graph": graph.model_dump(mode="json")},
+    )
+    assert res.status_code == 200, res.text
+    md = res.json()["markdown"]
+    assert "Ollama Active Gen" in md
+    assert "Unused Local Embedder" not in md
+    assert "Unused Reranker" not in md
+    assert "## Documents and index versions" not in md
+    assert "## GraphRAG Configuration" not in md
+    assert '"table_strategy": "json"' not in md
+    assert '"embedding"' not in md.split("## Graph to rebuild")[0]
+    assert "### unused_ret —" not in md
+    assert "Self-RAG requires an index" not in md
+    assert "Agentic Loop repeats" not in md
+    assert "### query —" in md
+    assert "### generate —" in md
+    assert "## Graph to rebuild" in md
 

@@ -1,4 +1,5 @@
 import type { PickerItem } from './SearchablePicker';
+import type { Locale } from './uiPreferences';
 
 export type ProviderKind = 'openrouter' | 'ollama' | 'openai_compatible';
 export type ProviderCapabilityKey = 'chat' | 'embeddings' | 'vision' | 'rerank' | 'late_chunking';
@@ -200,8 +201,9 @@ export function discoveredModelsToPickerItems(
 }
 
 /** Return the local-zero-cost suffix when cost_source === 'local'. */
-export function formatLocalCostSuffix(costSource?: string | null): string {
-  return costSource === 'local' ? ' (locale)' : '';
+export function formatLocalCostSuffix(costSource?: string | null, locale: Locale = 'en'): string {
+  if (costSource !== 'local') return '';
+  return locale === 'it' ? ' (locale)' : ' (local)';
 }
 
 export type RerankMode = 'api_rerank' | 'llm_rerank' | 'cross_encoder_local';
@@ -218,15 +220,18 @@ export function checkRerankProviderCapability(
   mode: RerankMode,
   profile: AIProviderProfile | undefined,
   localMlAvailable = false,
+  locale: Locale = 'en',
 ): RerankCapabilityCheck {
+  const it = locale === 'it';
   if (mode === 'cross_encoder_local') {
     if (localMlAvailable) {
       return { compatible: true, warning: null, alternatives: [] };
     }
     return {
       compatible: false,
-      warning:
-        'La modalità cross_encoder_local richiede il pacchetto opzionale .[local-ml]. In alternativa usa api_rerank, llm_rerank o il nodo mmr.',
+      warning: it
+        ? 'La modalità cross_encoder_local richiede il pacchetto opzionale .[local-ml]. In alternativa usa api_rerank, llm_rerank o il nodo mmr.'
+        : 'cross_encoder_local mode requires the optional .[local-ml] extra. Alternatively use api_rerank, llm_rerank, or the mmr node.',
       alternatives: ['api_rerank', 'llm_rerank', 'mmr'],
     };
   }
@@ -236,14 +241,18 @@ export function checkRerankProviderCapability(
   if (mode === 'api_rerank' && !profile.capabilities?.rerank) {
     return {
       compatible: false,
-      warning: `Il profilo «${profile.name}» non supporta l'endpoint /rerank. Usa la modalità locale llm_rerank oppure il nodo mmr.`,
+      warning: it
+        ? `Il profilo «${profile.name}» non supporta l'endpoint /rerank. Usa la modalità locale llm_rerank oppure il nodo mmr.`
+        : `Profile "${profile.name}" does not support the /rerank endpoint. Use llm_rerank mode or the mmr node instead.`,
       alternatives: ['llm_rerank', 'mmr'],
     };
   }
   if (mode === 'llm_rerank' && !profile.capabilities?.chat) {
     return {
       compatible: false,
-      warning: `Il profilo «${profile.name}» non supporta la capacità Chat richiesta da llm_rerank. Seleziona un profilo chat oppure usa il nodo mmr.`,
+      warning: it
+        ? `Il profilo «${profile.name}» non supporta la capacità Chat richiesta da llm_rerank. Seleziona un profilo chat oppure usa il nodo mmr.`
+        : `Profile "${profile.name}" does not support Chat required by llm_rerank. Select a chat profile or use the mmr node.`,
       alternatives: ['mmr'],
     };
   }
@@ -255,7 +264,9 @@ export function checkLateChunkingCapability(
   mode: LateChunkingMode,
   profile: AIProviderProfile | undefined,
   localMlAvailable = false,
+  locale: Locale = 'en',
 ): RerankCapabilityCheck {
+  const it = locale === 'it';
   if (mode === 'off') {
     return { compatible: true, warning: null, alternatives: [] };
   }
@@ -265,8 +276,9 @@ export function checkLateChunkingCapability(
     }
     return {
       compatible: false,
-      warning:
-        'La modalità Late Chunking locale richiede il pacchetto opzionale .[local-ml] (transformers + torch). Imposta off oppure usa un profilo HTTP con late_chunking.',
+      warning: it
+        ? 'La modalità Late Chunking locale richiede il pacchetto opzionale .[local-ml] (transformers + torch). Imposta off oppure usa un profilo HTTP con late_chunking.'
+        : 'Local Late Chunking requires the optional .[local-ml] extra (transformers + torch). Set off or use an HTTP profile with late_chunking.',
       alternatives: ['off', 'http'],
     };
   }
@@ -276,7 +288,9 @@ export function checkLateChunkingCapability(
   if (!profile.capabilities?.embeddings || !profile.capabilities?.late_chunking) {
     return {
       compatible: false,
-      warning: `Il profilo embedding «${profile.name}» non supporta late_chunking=true. Imposta off, scegli un profilo TEI/Jina compatibile oppure usa local (.[local-ml]).`,
+      warning: it
+        ? `Il profilo embedding «${profile.name}» non supporta late_chunking=true. Imposta off, scegli un profilo TEI/Jina compatibile oppure usa local (.[local-ml]).`
+        : `Embedding profile "${profile.name}" does not support late_chunking=true. Set off, pick a TEI/Jina profile, or use local (.[local-ml]).`,
       alternatives: ['off', 'local'],
     };
   }

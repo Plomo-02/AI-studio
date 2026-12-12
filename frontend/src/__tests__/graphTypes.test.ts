@@ -408,7 +408,7 @@ describe('GraphFlow pure projection helpers', () => {
     expect(projected[0].className).toBe('flow-edge-passed');
     expect(projected[0].style?.strokeWidth).toBe(2.4);
     expect(projected[0].style?.opacity).toBe(1);
-    expect(projected[0].ariaLabel).toContain('Dati trasferiti');
+    expect(projected[0].ariaLabel).toContain('Data transferred');
 
     expect(projected[1].className).toBe('flow-edge-inactive');
     expect(projected[1].style?.opacity).toBe(0.28);
@@ -416,7 +416,7 @@ describe('GraphFlow pure projection helpers', () => {
 
     expect(projected[2].className).toBe('flow-edge-excluded');
     expect(projected[2].style?.opacity).toBe(0.28);
-    expect(projected[2].ariaLabel).toContain('Fuori percorso');
+    expect(projected[2].ariaLabel).toContain('Excluded');
   });
 
   it('checks incident revision links even when another graph edge is invalid', () => {

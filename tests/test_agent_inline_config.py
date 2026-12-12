@@ -769,7 +769,7 @@ def test_execution_plan_validates_inline_resources_and_dense_requirements(lab):
     )
     dup_plan = execution_plan(dup_graph, base, store, EmbeddingConfig(), generate=True)
     assert not dup_plan["can_run"]
-    assert "stesso nome" in " ".join(dup_plan["warnings"])
+    assert "same name" in " ".join(dup_plan["warnings"])
 
     # Inline search tool with dense retrieval triggers dense_ready / requires_dense_index check
     dense_graph = Graph(

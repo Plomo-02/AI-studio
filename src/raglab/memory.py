@@ -22,7 +22,7 @@ def validate_conversation(store, identifier, index_id, revision=None):
     if not identifier:
         return None
     session = store.load_conversation(identifier)
-    if session["index_id"] != index_id:
+    if index_id is not None and session["index_id"] != index_id:
         raise ValueError("La conversazione appartiene a un altro indice: scegli una chat compatibile")
     if revision is not None and revision != session["revision"]:
         raise ValueError("La conversazione è cambiata: ricarica prima di eseguire")

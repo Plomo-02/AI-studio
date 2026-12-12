@@ -3,7 +3,7 @@ import { History, MessageSquare, Plus, Save, Settings2, Trash2 } from 'lucide-re
 import { MemoryFields } from './MemoryFields';
 import { api } from './api';
 import type { KnowledgeConfig } from './knowledgeTypes';
-import { memoryLabels, type Conversation } from './memoryTypes';
+import { getMemoryLabels, type Conversation } from './memoryTypes';
 import { useUIPreferences } from './uiPreferences';
 import { userStorage } from './userStorage';
 import './memory.css';
@@ -25,7 +25,8 @@ export function ConversationPanel({
   model: string;
   embedded?: boolean;
 }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
+  const memoryLabels = getMemoryLabels(locale);
   const [sessions, setSessions] = useState<Conversation[]>([]);
   const [config, setConfig] = useState<KnowledgeConfig>({});
   const [title, setTitle] = useState('');
@@ -98,7 +99,7 @@ export function ConversationPanel({
       onSelect(
         await api<Conversation>('/api/conversations', {
           index_id: indexId,
-          title: `Conversazione ${sessions.length + 1}`,
+          title: `${tr('Conversazione', 'Conversation')} ${sessions.length + 1}`,
         }),
       );
       setShowSettings(true);
@@ -175,7 +176,7 @@ export function ConversationPanel({
           <label>
             {tr('Nome conversazione', 'Conversation title')}
             <input
-              aria-label="Nome conversazione"
+              aria-label={tr('Nome conversazione', 'Conversation title')}
               maxLength={80}
               disabled={locked || busy}
               value={title}
@@ -205,20 +206,20 @@ export function ConversationPanel({
               <button
                 type="button"
                 className="studio-remove"
-                aria-label={`Elimina conversazione ${session.title}`}
+                aria-label={tr(`Elimina conversazione ${session.title}`, `Delete conversation ${session.title}`)}
                 disabled={locked || busy}
                 onClick={() => setConfirmDelete(true)}
               >
                 <Trash2 size={14} />
-                Elimina chat
+                {tr('Elimina chat', 'Delete chat')}
               </button>
             ) : (
               <span
                 className="integration-confirm"
                 role="group"
-                aria-label={`Conferma eliminazione ${session.title}`}
+                aria-label={tr(`Conferma eliminazione ${session.title}`, `Confirm delete ${session.title}`)}
               >
-                <span>Eliminare «{session.title}»?</span>
+                <span>{tr(`Eliminare «${session.title}»?`, `Delete «${session.title}»?`)}</span>
                 <button
                   type="button"
                   className="studio-remove"
@@ -226,7 +227,7 @@ export function ConversationPanel({
                   onClick={removeSession}
                 >
                   <Trash2 size={14} />
-                  Conferma eliminazione
+                  {tr('Conferma eliminazione', 'Confirm delete')}
                 </button>
                 <button
                   type="button"
@@ -234,13 +235,15 @@ export function ConversationPanel({
                   disabled={locked || busy}
                   onClick={() => setConfirmDelete(false)}
                 >
-                  Annulla
+                  {tr('Annulla', 'Cancel')}
                 </button>
               </span>
             )}
             <small>
-              Impostazioni della chat; un eventuale override nel nodo Rewrite o in un agente ha
-              precedenza. Le chat sono isolate per indice.
+              {tr(
+                'Impostazioni della chat; un eventuale override nel nodo Rewrite o in un agente ha precedenza. Le chat sono isolate per indice.',
+                'Chat settings; node-level overrides in Rewrite or an agent take precedence. Chats are isolated per index.',
+              )}
             </small>
           </div>
         </div>
@@ -254,25 +257,25 @@ export function ConversationPanel({
         >
           <summary>
             <History size={13} />
-            Cronologia della chat · {session.turns} turni salvati
+            {tr(`Cronologia della chat · ${session.turns} turni salvati`, `Chat history · ${session.turns} saved turns`)}
           </summary>
           {messages.slice(-10).map(t => (
             <article key={t.id}>
-              <strong>Tu · turno {t.sequence}</strong>
+              <strong>{tr('Tu', 'You')} · {tr('turno', 'turn')} {t.sequence}</strong>
               <p>{t.question}</p>
               {t.resolved && t.resolved !== t.question && (
-                <small>Query risolta: {t.resolved}</small>
+                <small>{tr('Query risolta:', 'Resolved query:')} {t.resolved}</small>
               )}
               {(t.answer || t.clarification) && (
                 <>
-                  <strong>{t.clarification ? 'Chiarimento richiesto' : 'Assistente'}</strong>
+                  <strong>{t.clarification ? tr('Chiarimento richiesto', 'Clarification requested') : tr('Assistente', 'Assistant')}</strong>
                   <p>{t.answer || t.clarification}</p>
                 </>
               )}
             </article>
           ))}
           {!messages.length && (
-            <p>La chat è pronta. Il primo turno verrà salvato dopo l’esecuzione.</p>
+            <p>{tr('La chat è pronta. Il primo turno verrà salvato dopo l’esecuzione.', 'Chat is ready. The first turn will be saved after running a query.')}</p>
           )}
         </details>
       )}
@@ -288,17 +291,17 @@ export function ConversationPanel({
       <div className="conversation-toolbar">
         <MessageSquare size={17} />
         <label>
-          CONVERSAZIONE
+          {tr('CONVERSAZIONE', 'CONVERSATION')}
           <select
-            aria-label="Conversazione attiva"
+            aria-label={tr('Conversazione attiva', 'Active conversation')}
             disabled={locked || busy}
             value={session?.id ?? ''}
             onChange={e => select(e.target.value)}
           >
-            <option value="">Nessuna · domanda indipendente</option>
+            <option value="">{tr('Nessuna · domanda indipendente', 'None · stateless query')}</option>
             {sessions.map(s => (
               <option key={s.id} value={s.id}>
-                {s.title} · {s.turns} turni
+                {s.title} · {s.turns} {tr('turni', 'turns')}
               </option>
             ))}
           </select>
@@ -310,7 +313,7 @@ export function ConversationPanel({
           onClick={create}
         >
           <Plus size={14} />
-          Nuova chat
+          {tr('Nuova chat', 'New chat')}
         </button>
         <button
           type="button"
@@ -319,7 +322,7 @@ export function ConversationPanel({
           onClick={() => (session ? setShowSettings(!showSettings) : create())}
         >
           <Settings2 size={14} />
-          Memoria
+          {tr('Memoria', 'Memory')}
         </button>
         {session && (
           <span className="tag">

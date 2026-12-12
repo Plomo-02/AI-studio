@@ -23,7 +23,7 @@ import {
 } from './runDiff';
 import { diffNodeRevisions, diffWorkspaceDependencies, nodeRevisionKey } from './runRevisions';
 import type { Hit, Recent, Run } from './types';
-import { useUIPreferences } from './uiPreferences';
+import { type Locale, useUIPreferences } from './uiPreferences';
 
 type Props = {
   recent: Recent[];
@@ -37,88 +37,105 @@ type Props = {
   onOpenSource: (path: string) => void;
 };
 
-const formatNumber = (n: number | null | undefined, digits = 0) =>
-  n == null ? '—' : n.toLocaleString('it-IT', { maximumFractionDigits: digits });
+const formatNumber = (n: number | null | undefined, digits = 0, locale: Locale = 'en') =>
+  n == null ? '—' : n.toLocaleString(locale === 'it' ? 'it-IT' : 'en-US', { maximumFractionDigits: digits });
 
-const formatTime = (ms: number | null | undefined) =>
-  ms == null ? '—' : ms < 1000 ? `${formatNumber(ms, 1)} ms` : `${formatNumber(ms / 1000, 2)} s`;
+const formatTime = (ms: number | null | undefined, locale: Locale = 'en') =>
+  ms == null
+    ? '—'
+    : ms < 1000
+      ? `${formatNumber(ms, 1, locale)} ms`
+      : `${formatNumber(ms / 1000, 2, locale)} s`;
 
-const formatMoney = (n: number | null | undefined, costSource?: string | null) =>
-  n == null ? '—' : `$${n.toFixed(6)}${formatLocalCostSuffix(costSource)}`;
+const formatMoney = (n: number | null | undefined, costSource?: string | null, locale: Locale = 'en') =>
+  n == null ? '—' : `$${n.toFixed(6)}${formatLocalCostSuffix(costSource, locale)}`;
 
-const formatPercent = (n: number | null | undefined) =>
-  n == null ? '—' : `${formatNumber(n * 100, 1)}%`;
+const formatPercent = (n: number | null | undefined, locale: Locale = 'en') =>
+  n == null ? '—' : `${formatNumber(n * 100, 1, locale)}%`;
 
-function formatDateTime(iso: string): string {
+function formatDateTime(iso: string, locale: Locale = 'en'): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso || '—';
-  return date.toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+  return date.toLocaleString(locale === 'it' ? 'it-IT' : 'en-US', { dateStyle: 'short', timeStyle: 'short' });
 }
 
-function statusMeta(status: string): { label: string; tone: 'green' | 'orange' | 'purple' | '' } {
+function statusMeta(
+  status: string,
+  locale: Locale = 'en',
+): { label: string; tone: 'green' | 'orange' | 'purple' | '' } {
+  const it = locale === 'it';
   switch (status) {
     case 'completed':
-      return { label: 'Completata', tone: 'green' };
+      return { label: it ? 'Completata' : 'Completed', tone: 'green' };
     case 'retrieval_only':
-      return { label: 'Solo retrieval', tone: '' };
+      return { label: it ? 'Solo retrieval' : 'Retrieval only', tone: '' };
     case 'running':
-      return { label: 'In corso', tone: 'purple' };
+      return { label: it ? 'In corso' : 'Running', tone: 'purple' };
     case 'cancelled':
-      return { label: 'Annullata', tone: 'orange' };
+      return { label: it ? 'Annullata' : 'Cancelled', tone: 'orange' };
     case 'interrupted':
-      return { label: 'Interrotta', tone: 'orange' };
+      return { label: it ? 'Interrotta' : 'Interrupted', tone: 'orange' };
     case 'blocked_configuration':
-      return { label: 'Bloccata', tone: 'orange' };
+      return { label: it ? 'Bloccata' : 'Blocked', tone: 'orange' };
     case 'needs_clarification':
-      return { label: 'Chiarimento', tone: 'orange' };
+      return { label: it ? 'Chiarimento' : 'Clarification', tone: 'orange' };
     case 'no_result':
-      return { label: 'Nessun risultato', tone: 'orange' };
+      return { label: it ? 'Nessun risultato' : 'No result', tone: 'orange' };
     case 'failed':
-      return { label: 'Errore', tone: 'orange' };
+      return { label: it ? 'Errore' : 'Error', tone: 'orange' };
     default:
       return { label: status, tone: '' };
   }
 }
 
-function formatMetricValue(value: number | null, unit: MetricDelta['unit']): string {
+function formatMetricValue(
+  value: number | null,
+  unit: MetricDelta['unit'],
+  locale: Locale = 'en',
+): string {
   if (value == null) return '—';
   switch (unit) {
     case 'ms':
-      return formatTime(value);
+      return formatTime(value, locale);
     case 'tokens':
-      return formatNumber(value);
+      return formatNumber(value, 0, locale);
     case 'usd':
-      return formatMoney(value);
+      return formatMoney(value, undefined, locale);
     case 'percent':
-      return formatPercent(value);
+      return formatPercent(value, locale);
     case 'score':
-      return formatNumber(value, 3);
+      return formatNumber(value, 3, locale);
   }
 }
 
-function formatMetricDelta(delta: number | null, unit: MetricDelta['unit']): string {
+function formatMetricDelta(
+  delta: number | null,
+  unit: MetricDelta['unit'],
+  locale: Locale = 'en',
+): string {
   if (delta == null) return '—';
   if (delta === 0) return '0';
   const sign = delta > 0 ? '+' : '−';
   const abs = Math.abs(delta);
   switch (unit) {
     case 'ms':
-      return `${sign}${formatTime(abs)}`;
+      return `${sign}${formatTime(abs, locale)}`;
     case 'tokens':
-      return `${sign}${formatNumber(abs)}`;
+      return `${sign}${formatNumber(abs, 0, locale)}`;
     case 'usd':
       return `${sign}$${abs.toFixed(6)}`;
     case 'percent':
-      return `${sign}${formatNumber(abs * 100, 1)} pp`;
+      return `${sign}${formatNumber(abs * 100, 1, locale)} pp`;
     case 'score':
-      return `${sign}${formatNumber(abs, 3)}`;
+      return `${sign}${formatNumber(abs, 3, locale)}`;
   }
 }
 
-function formatConfigValue(value: unknown): string {
-  if (value === undefined) return 'non impostato';
+function formatConfigValue(value: unknown, locale: Locale = 'en'): string {
+  const it = locale === 'it';
+  if (value === undefined) return it ? 'non impostato' : 'unset';
   if (value === null) return '—';
-  if (typeof value === 'boolean') return value ? 'Sì' : 'No';
+  if (typeof value === 'boolean') return value ? (it ? 'Sì' : 'Yes') : 'No';
   if (typeof value === 'string' || typeof value === 'number') return String(value);
   return JSON.stringify(value);
 }
@@ -151,7 +168,7 @@ export function RunHistoryCompare({
   const [technicalExportSignals, setTechnicalExportSignals] = useState<Record<string, number>>({});
 
   const filteredRecent = useMemo(() => {
-    const q = historyQuery.trim().toLocaleLowerCase('it');
+    const q = historyQuery.trim().toLocaleLowerCase(locale);
     return recent.filter(item => {
       if (historyCategory === 'completed' && item.status !== 'completed') return false;
       if (historyCategory === 'retrieval_only' && item.status !== 'retrieval_only') return false;
@@ -163,7 +180,7 @@ export function RunHistoryCompare({
         .toLocaleLowerCase(locale)
         .includes(q);
     });
-  }, [recent, historyQuery, historyCategory]);
+  }, [recent, historyQuery, historyCategory, locale]);
 
   useEffect(() => {
     if (currentRun?.run_id) {
@@ -236,7 +253,11 @@ export function RunHistoryCompare({
       setRunCache(prev => ({ ...prev, [a.run_id]: a, [b.run_id]: b }));
       setCompareIds({ a: runAId, b: runBId });
     } catch (e) {
-      setCompareError(e instanceof Error ? e.message : 'Impossibile caricare le run per il confronto.');
+      setCompareError(
+        e instanceof Error
+          ? e.message
+          : tr('Impossibile caricare le run per il confronto.', 'Unable to load runs for comparison.'),
+      );
     } finally {
       setLoadingCompare(false);
     }
@@ -246,16 +267,16 @@ export function RunHistoryCompare({
   const comparedRunB = compareIds ? runCache[compareIds.b] ?? null : null;
 
   const metricDeltas = useMemo(
-    () => (comparedRunA && comparedRunB ? computeMetricDeltas(comparedRunA, comparedRunB) : []),
-    [comparedRunA, comparedRunB],
+    () => (comparedRunA && comparedRunB ? computeMetricDeltas(comparedRunA, comparedRunB, locale) : []),
+    [comparedRunA, comparedRunB, locale],
   );
   const chunkDiff = useMemo(
     () => (comparedRunA && comparedRunB ? diffRunChunks(comparedRunA, comparedRunB) : null),
     [comparedRunA, comparedRunB],
   );
   const configDiff = useMemo(
-    () => (comparedRunA && comparedRunB ? diffRunConfigs(comparedRunA, comparedRunB) : null),
-    [comparedRunA, comparedRunB],
+    () => (comparedRunA && comparedRunB ? diffRunConfigs(comparedRunA, comparedRunB, locale) : null),
+    [comparedRunA, comparedRunB, locale],
   );
   const revisionDiff = useMemo(
     () => comparedRunA && comparedRunB
@@ -275,7 +296,7 @@ export function RunHistoryCompare({
   }
 
   function renderCompareAnswerColumn(label: 'Run A' | 'Run B', item: Run) {
-    const meta = statusMeta(item.status);
+    const meta = statusMeta(item.status, locale);
     const summary = recentById[item.run_id];
     const isPartial = isPartialCost(item);
     return (
@@ -285,21 +306,25 @@ export function RunHistoryCompare({
             <span className="ab-slot-badge">{label}</span>
             <span className={`tag ${meta.tone}`}>{meta.label}</span>
             {item.retrieval?.mode && <span className="tag">{item.retrieval.mode}</span>}
-            {isPartial && <span className="tag orange">Costo parziale</span>}
+            {isPartial && <span className="tag orange">{tr('Costo parziale', 'Partial cost')}</span>}
           </div>
           <span className="tiny-label">{item.run_id.slice(0, 8)}</span>
         </div>
         <p className="ab-question">{item.question}</p>
         <div className="ab-meta-strip">
-          <span>{summary ? formatDateTime(summary.started_at) : '—'}</span>
+          <span>{summary ? formatDateTime(summary.started_at, locale) : '—'}</span>
           <span>
-            {item.model ?? (item.generation_enabled === false ? 'Solo retrieval' : 'Modello n/d')}
+            {item.model ??
+              (item.generation_enabled === false
+                ? tr('Solo retrieval', 'Retrieval only')
+                : tr('Modello n/d', 'Model N/A'))}
           </span>
-          <span>{formatTime(item.metrics?.total_ms)}</span>
+          <span>{formatTime(item.metrics?.total_ms, locale)}</span>
           <span>
             {formatMoney(
               item.metrics?.query_cost_usd ?? item.pipeline?.cost_reported_usd ?? item.metrics?.cost_usd,
               item.metrics?.cost_source ?? item.pipeline?.cost_source,
+              locale,
             )}
           </span>
         </div>
@@ -319,8 +344,8 @@ export function RunHistoryCompare({
         <div className="ab-answer-text">
           {item.answer?.text ??
             (item.status === 'retrieval_only'
-              ? 'Solo retrieval: nessuna risposta generata.'
-              : item.error ?? 'Nessuna risposta disponibile.')}
+              ? tr('Solo retrieval: nessuna risposta generata.', 'Retrieval only: no answer generated.')
+              : item.error ?? tr('Nessuna risposta disponibile.', 'No answer available.'))}
         </div>
         {item.graph && <div className="run-technical-export">
           <button type="button" className="secondary-button" onClick={() => setTechnicalExportSignals(prev => ({ ...prev, [item.run_id]: (prev[item.run_id] ?? 0) + 1 }))}>
@@ -352,13 +377,13 @@ export function RunHistoryCompare({
       <div className="ab-column panel">
         <div className="ab-column-header">
           <strong>
-            {label} · {item.retrieved.length} chunk / {citations.length} citazioni
+            {label} · {item.retrieved.length} {tr('chunk', 'chunks')} / {citations.length} {tr('citazioni', 'citations')}
           </strong>
         </div>
         {citations.length > 0 && (
           <div className="ab-citations">
             <span className="ab-sublabel">
-              <BookOpen size={13} /> Fonti citate
+              <BookOpen size={13} /> {tr('Fonti citate', 'Cited sources')}
             </span>
             <div className="ab-citation-pills">
               {citations.map(c => (
@@ -377,7 +402,7 @@ export function RunHistoryCompare({
           </div>
         )}
         {item.retrieved.length === 0 ? (
-          <p className="ab-empty-note">Nessun chunk recuperato.</p>
+          <p className="ab-empty-note">{tr('Nessun chunk recuperato.', 'No chunks retrieved.')}</p>
         ) : (
           <div className="ab-chunk-list">
             {item.retrieved.map((hit: Hit, idx: number) => {
@@ -388,10 +413,10 @@ export function RunHistoryCompare({
               const badgeTone = status === 'shared' ? 'green' : side === 'A' ? 'purple' : 'orange';
               const badgeLabel =
                 status === 'shared'
-                  ? 'Condiviso'
+                  ? tr('Condiviso', 'Shared')
                   : side === 'A'
-                    ? 'Solo A'
-                    : 'Solo B';
+                    ? tr('Solo A', 'A only')
+                    : tr('Solo B', 'B only');
               return (
                 <article
                   key={`${side}-${hit.chunk.id}-${idx}`}
@@ -410,8 +435,8 @@ export function RunHistoryCompare({
                   <div className="ab-chunk-meta">
                     <strong>{shortName(hit.chunk.metadata.name ?? '')}</strong>
                     <small>
-                      {hit.chunk.page ? `Pagina ${hit.chunk.page} · ` : ''}
-                      {hit.chunk.section ?? 'Testo del documento'}
+                      {hit.chunk.page ? `${tr('Pagina', 'Page')} ${hit.chunk.page} · ` : ''}
+                      {hit.chunk.section ?? tr('Testo del documento', 'Document text')}
                     </small>
                   </div>
                   <pre className={isExpanded ? '' : 'clamped'}>{hit.chunk.text}</pre>
@@ -421,7 +446,7 @@ export function RunHistoryCompare({
                       className="text-button"
                       onClick={() => toggleChunkExpanded(expandKey)}
                     >
-                      {isExpanded ? 'Riduci' : 'Espandi'} <ChevronDown size={12} />
+                      {isExpanded ? tr('Riduci', 'Collapse') : tr('Espandi', 'Expand')} <ChevronDown size={12} />
                     </button>
                     <button
                       type="button"
@@ -430,7 +455,7 @@ export function RunHistoryCompare({
                         onOpenSource(`/api/runs/${item.run_id}/chunks/${hit.chunk.id}/source`)
                       }
                     >
-                      Apri fonte <ArrowUpRight size={13} />
+                      {tr('Apri fonte', 'Open source')} <ArrowUpRight size={13} />
                     </button>
                   </div>
                 </article>
@@ -446,13 +471,22 @@ export function RunHistoryCompare({
     <section className="workspace-history">
       <div className="workspace-history-header">
         <div>
-          <h2>Esecuzioni recenti</h2>
+          <h2>{tr('Esecuzioni recenti', 'Recent runs')}</h2>
           <p>
-            Seleziona una run per aprirla oppure scegli <strong>A</strong> e <strong>B</strong> per
-            il confronto affiancato.
+            {locale === 'it' ? (
+              <>
+                Seleziona una run per aprirla oppure scegli <strong>A</strong> e <strong>B</strong> per
+                il confronto affiancato.
+              </>
+            ) : (
+              <>
+                Select a run to open it or pick <strong>A</strong> and <strong>B</strong> for
+                side-by-side comparison.
+              </>
+            )}
           </p>
         </div>
-        <div className="ab-toolbar" aria-label="Controlli confronto A/B">
+        <div className="ab-toolbar" aria-label={tr('Controlli confronto A/B', 'A/B comparison controls')}>
           <span className={`ab-selection-pill ${runAId ? 'active' : ''}`}>
             A: {runAId ? runAId.slice(0, 8) : '—'}
           </span>
@@ -466,16 +500,16 @@ export function RunHistoryCompare({
                 className="secondary-button ab-small-btn"
                 onClick={swapSelection}
                 disabled={!runAId && !runBId}
-                title="Scambia Run A e Run B"
+                title={tr('Scambia Run A e Run B', 'Swap Run A and Run B')}
               >
-                <ArrowLeftRight size={13} /> Scambia
+                <ArrowLeftRight size={13} /> {tr('Scambia', 'Swap')}
               </button>
               <button
                 type="button"
                 className="text-button"
                 onClick={clearSelection}
               >
-                Azzera
+                {tr('Azzera', 'Clear')}
               </button>
             </>
           )}
@@ -490,7 +524,7 @@ export function RunHistoryCompare({
             ) : (
               <GitCompareArrows size={14} />
             )}
-            Confronta A/B
+            {tr('Confronta A/B', 'Compare A/B')}
           </button>
         </div>
       </div>
@@ -502,31 +536,31 @@ export function RunHistoryCompare({
       )}
 
       {comparedRunA && comparedRunB && chunkDiff && configDiff && (
-        <section className="ab-compare-panel" aria-label="Confronto A/B">
+        <section className="ab-compare-panel" aria-label={tr('Confronto A/B', 'A/B comparison')}>
           <div className="ab-compare-header">
             <div>
-              <span className="eyebrow">CONFRONTO A/B</span>
+              <span className="eyebrow">{tr('CONFRONTO A/B', 'A/B COMPARISON')}</span>
               <h3>
                 Run A ({comparedRunA.run_id.slice(0, 8)}) vs Run B ({comparedRunB.run_id.slice(0, 8)})
               </h3>
             </div>
             <div className="ab-compare-header-actions">
               <button type="button" className="secondary-button" onClick={swapSelection}>
-                <ArrowLeftRight size={14} /> Scambia A ↔ B
+                <ArrowLeftRight size={14} /> {tr('Scambia A ↔ B', 'Swap A ↔ B')}
               </button>
               <button
                 type="button"
                 className="secondary-button"
                 onClick={() => setCompareIds(null)}
-                aria-label="Chiudi confronto A/B"
+                aria-label={tr('Chiudi confronto A/B', 'Close A/B comparison')}
               >
-                <X size={14} /> Chiudi confronto
+                <X size={14} /> {tr('Chiudi confronto', 'Close comparison')}
               </button>
             </div>
           </div>
 
           <div className="ab-section">
-            <h4>1. Risposte affiancate</h4>
+            <h4>{tr('1. Risposte affiancate', '1. Side-by-side answers')}</h4>
             <div className="ab-grid-two">
               {renderCompareAnswerColumn('Run A', comparedRunA)}
               {renderCompareAnswerColumn('Run B', comparedRunB)}
@@ -566,19 +600,19 @@ export function RunHistoryCompare({
 
           <div className="ab-section">
             <div className="ab-section-heading">
-              <h4>2. Metriche e delta (B − A)</h4>
+              <h4>{tr('2. Metriche e delta (B − A)', '2. Metrics & delta (B − A)')}</h4>
               {(isPartialCost(comparedRunA) || isPartialCost(comparedRunB)) && (
-                <span className="tag orange">Costo parziale su almeno una run</span>
+                <span className="tag orange">{tr('Costo parziale su almeno una run', 'Partial cost on at least one run')}</span>
               )}
             </div>
             {metricDeltas.length === 0 ? (
-              <p className="ab-empty-note">Nessuna metrica numerica disponibile per il confronto.</p>
+              <p className="ab-empty-note">{tr('Nessuna metrica numerica disponibile per il confronto.', 'No numeric metrics available for comparison.')}</p>
             ) : (
               <div className="ab-table-wrap">
                 <table className="ab-metrics-table">
                   <thead>
                     <tr>
-                      <th>Metrica</th>
+                      <th>{tr('Metrica', 'Metric')}</th>
                       <th>Run A</th>
                       <th>Run B</th>
                       <th>Delta (B − A)</th>
@@ -588,8 +622,8 @@ export function RunHistoryCompare({
                     {metricDeltas.map(row => (
                       <tr key={row.key}>
                         <td>{row.label}</td>
-                        <td>{formatMetricValue(row.valueA, row.unit)}</td>
-                        <td>{formatMetricValue(row.valueB, row.unit)}</td>
+                        <td>{formatMetricValue(row.valueA, row.unit, locale)}</td>
+                        <td>{formatMetricValue(row.valueB, row.unit, locale)}</td>
                         <td>
                           <span
                             className={`ab-delta-pill ${
@@ -600,7 +634,7 @@ export function RunHistoryCompare({
                                   : 'neutral'
                             }`}
                           >
-                            {formatMetricDelta(row.delta, row.unit)}
+                            {formatMetricDelta(row.delta, row.unit, locale)}
                           </span>
                         </td>
                       </tr>
@@ -613,11 +647,11 @@ export function RunHistoryCompare({
 
           <div className="ab-section">
             <div className="ab-section-heading">
-              <h4>3. Citazioni e chunk recuperati</h4>
+              <h4>{tr('3. Citazioni e chunk recuperati', '3. Citations & retrieved chunks')}</h4>
               <div className="ab-chunk-summary-pills">
-                <span className="tag green">Condivisi: {chunkDiff.shared.length}</span>
-                <span className="tag purple">Solo A: {chunkDiff.onlyA.length}</span>
-                <span className="tag orange">Solo B: {chunkDiff.onlyB.length}</span>
+                <span className="tag green">{tr('Condivisi', 'Shared')}: {chunkDiff.shared.length}</span>
+                <span className="tag purple">{tr('Solo A', 'A only')}: {chunkDiff.onlyA.length}</span>
+                <span className="tag orange">{tr('Solo B', 'B only')}: {chunkDiff.onlyB.length}</span>
               </div>
             </div>
             <div className="ab-grid-two">
@@ -627,10 +661,13 @@ export function RunHistoryCompare({
           </div>
 
           <div className="ab-section">
-            <h4>4. Differenze di parametri e Flowgraph</h4>
+            <h4>{tr('4. Differenze di parametri e Flowgraph', '4. Parameter & Flowgraph differences')}</h4>
             {!configDiff.hasChanges ? (
               <p className="ab-empty-note">
-                Nessuna differenza di parametri o struttura Flowgraph tra Run A e Run B.
+                {tr(
+                  'Nessuna differenza di parametri o struttura Flowgraph tra Run A e Run B.',
+                  'No parameter or Flowgraph structure differences between Run A and Run B.',
+                )}
               </p>
             ) : (
               <div className="ab-config-diffs">
@@ -639,7 +676,7 @@ export function RunHistoryCompare({
                     <table className="ab-metrics-table">
                       <thead>
                         <tr>
-                          <th>Configurazione</th>
+                          <th>{tr('Configurazione', 'Configuration')}</th>
                           <th>Run A</th>
                           <th>Run B</th>
                         </tr>
@@ -649,10 +686,10 @@ export function RunHistoryCompare({
                           <tr key={item.key}>
                             <td>{item.label}</td>
                             <td>
-                              <code>{formatConfigValue(item.valueA)}</code>
+                              <code>{formatConfigValue(item.valueA, locale)}</code>
                             </td>
                             <td>
-                              <code>{formatConfigValue(item.valueB)}</code>
+                              <code>{formatConfigValue(item.valueB, locale)}</code>
                             </td>
                           </tr>
                         ))}
@@ -665,12 +702,12 @@ export function RunHistoryCompare({
                   <div className="ab-diff-chips">
                     {configDiff.addedNodes.map(n => (
                       <span key={`add-${n.id}`} className="tag green">
-                        + Nodo in B: {n.id} ({n.type})
+                        {tr('+ Nodo in B', '+ Node in B')}: {n.id} ({n.type})
                       </span>
                     ))}
                     {configDiff.removedNodes.map(n => (
                       <span key={`rem-${n.id}`} className="tag orange">
-                        − Nodo rimosso in B: {n.id} ({n.type})
+                        {tr('− Nodo rimosso in B', '− Node removed in B')}: {n.id} ({n.type})
                       </span>
                     ))}
                   </div>
@@ -679,7 +716,7 @@ export function RunHistoryCompare({
                 {configDiff.modifiedNodes.map(node => (
                   <div key={node.nodeId} className="ab-node-diff-card">
                     <div className="ab-node-diff-title">
-                      <strong>Nodo: {node.nodeId}</strong>
+                      <strong>{tr('Nodo', 'Node')}: {node.nodeId}</strong>
                       <span className="tiny-label">
                         {node.typeChanged ? `${node.typeA} → ${node.typeB}` : node.typeA}
                       </span>
@@ -688,7 +725,7 @@ export function RunHistoryCompare({
                       <table className="ab-metrics-table">
                         <thead>
                           <tr>
-                            <th>Parametro</th>
+                            <th>{tr('Parametro', 'Parameter')}</th>
                             <th>Run A</th>
                             <th>Run B</th>
                           </tr>
@@ -700,10 +737,10 @@ export function RunHistoryCompare({
                                 <code>{p.key}</code>
                               </td>
                               <td>
-                                <code>{formatConfigValue(p.valueA)}</code>
+                                <code>{formatConfigValue(p.valueA, locale)}</code>
                               </td>
                               <td>
-                                <code>{formatConfigValue(p.valueB)}</code>
+                                <code>{formatConfigValue(p.valueB, locale)}</code>
                               </td>
                             </tr>
                           ))}
@@ -720,7 +757,7 @@ export function RunHistoryCompare({
                         key={`edge-add-${e.source}-${e.source_port}-${e.target}-${e.target_port}`}
                         className="tag green"
                       >
-                        + Arco: {e.source}.{e.source_port} → {e.target}.{e.target_port}
+                        {tr('+ Arco', '+ Edge')}: {e.source}.{e.source_port} → {e.target}.{e.target_port}
                       </span>
                     ))}
                     {configDiff.removedEdges.map(e => (
@@ -728,7 +765,7 @@ export function RunHistoryCompare({
                         key={`edge-rem-${e.source}-${e.source_port}-${e.target}-${e.target_port}`}
                         className="tag orange"
                       >
-                        − Arco: {e.source}.{e.source_port} → {e.target}.{e.target_port}
+                        {tr('− Arco', '− Edge')}: {e.source}.{e.source_port} → {e.target}.{e.target_port}
                       </span>
                     ))}
                   </div>
@@ -740,7 +777,7 @@ export function RunHistoryCompare({
       )}
 
       {recent.length === 0 ? (
-        <p className="ab-empty-note">Le tue esecuzioni appariranno qui.</p>
+        <p className="ab-empty-note">{tr('Le tue esecuzioni appariranno qui.', 'Your runs will appear here.')}</p>
       ) : (
         <>
           <div className="compact-filter-bar">
@@ -748,25 +785,25 @@ export function RunHistoryCompare({
               <Search size={14} aria-hidden="true" />
               <input
                 type="search"
-                aria-label="Cerca nello storico run"
-                placeholder="Cerca domanda, modello o modalità…"
+                aria-label={tr('Cerca nello storico run', 'Search run history')}
+                placeholder={tr('Cerca domanda, modello o modalità…', 'Search question, model, or mode…')}
                 value={historyQuery}
                 onChange={e => setHistoryQuery(e.target.value)}
               />
             </label>
-            <div className="searchable-picker-chips" role="group" aria-label="Filtro stato run">
-              {[
-                ['all', 'Tutte'],
-                ['completed', 'Completate'],
-                ['retrieval_only', 'Solo retrieval'],
-                ['issues', 'Annullate/Errori'],
-              ].map(([id, label]) => (
+            <div className="searchable-picker-chips" role="group" aria-label={tr('Filtro stato run', 'Run status filter')}>
+              {([
+                ['all', tr('Tutte', 'All')],
+                ['completed', tr('Completate', 'Completed')],
+                ['retrieval_only', tr('Solo retrieval', 'Retrieval only')],
+                ['issues', tr('Annullate/Errori', 'Cancelled/Errors')],
+              ] as const).map(([id, label]) => (
                 <button
                   type="button"
                   key={id}
                   className={`picker-chip ${historyCategory === id ? 'active' : ''}`}
                   aria-pressed={historyCategory === id}
-                  onClick={() => setHistoryCategory(id as typeof historyCategory)}
+                  onClick={() => setHistoryCategory(id)}
                 >
                   {label}
                 </button>
@@ -774,11 +811,11 @@ export function RunHistoryCompare({
             </div>
           </div>
           {filteredRecent.length === 0 ? (
-            <p className="ab-empty-note">Nessuna esecuzione corrisponde ai filtri.</p>
+            <p className="ab-empty-note">{tr('Nessuna esecuzione corrisponde ai filtri.', 'No runs match the filters.')}</p>
           ) : (
             <div className="workspace-history-list">
               {filteredRecent.map(item => {
-            const meta = statusMeta(item.status);
+            const meta = statusMeta(item.status, locale);
             const isA = runAId === item.id;
             const isB = runBId === item.id;
             return (
@@ -799,25 +836,25 @@ export function RunHistoryCompare({
                       <span className={`tag ${meta.tone}`}>{meta.label}</span>
                       {item.mode && <span className="tag">{item.mode}</span>}
                       <span className="workspace-history-date">
-                        {formatDateTime(item.started_at)}
+                        {formatDateTime(item.started_at, locale)}
                       </span>
                       <strong className="workspace-history-question">{item.question}</strong>
                     </div>
                     <div className="workspace-history-meta">
                       <span>
-                        Modello:{' '}
+                        {tr('Modello', 'Model')}:{' '}
                         <strong>
                           {item.model ??
-                            (item.generation_enabled === false ? 'Solo retrieval' : '—')}
+                            (item.generation_enabled === false ? tr('Solo retrieval', 'Retrieval only') : '—')}
                         </strong>
                       </span>
                       <span>
-                        Latenza: <strong>{formatTime(item.duration_ms)}</strong>
+                        {tr('Latenza', 'Latency')}: <strong>{formatTime(item.duration_ms, locale)}</strong>
                       </span>
                       <span>
-                        Costo: <strong>{formatMoney(item.cost_reported_usd, item.cost_source)}</strong>
+                        {tr('Costo', 'Cost')}: <strong>{formatMoney(item.cost_reported_usd, item.cost_source, locale)}</strong>
                         {item.cost_partial && (
-                          <span className="tag orange workspace-history-partial">parziale</span>
+                          <span className="tag orange workspace-history-partial">{tr('parziale', 'partial')}</span>
                         )}
                       </span>
                       {!!item.node_revisions?.length && <span className="workspace-history-revisions">
@@ -832,8 +869,8 @@ export function RunHistoryCompare({
                     type="button"
                     className={`ab-pick-btn ${isA ? 'selected' : ''}`}
                     aria-pressed={isA}
-                    aria-label={`Seleziona run ${item.id.slice(0, 8)} come Run A`}
-                    title="Seleziona come Run A"
+                    aria-label={tr(`Seleziona run ${item.id.slice(0, 8)} come Run A`, `Select run ${item.id.slice(0, 8)} as Run A`)}
+                    title={tr('Seleziona come Run A', 'Select as Run A')}
                     onClick={() => selectSlot('A', item.id)}
                   >
                     A
@@ -842,8 +879,8 @@ export function RunHistoryCompare({
                     type="button"
                     className={`ab-pick-btn ${isB ? 'selected' : ''}`}
                     aria-pressed={isB}
-                    aria-label={`Seleziona run ${item.id.slice(0, 8)} come Run B`}
-                    title="Seleziona come Run B"
+                    aria-label={tr(`Seleziona run ${item.id.slice(0, 8)} come Run B`, `Select run ${item.id.slice(0, 8)} as Run B`)}
+                    title={tr('Seleziona come Run B', 'Select as Run B')}
                     onClick={() => selectSlot('B', item.id)}
                   >
                     B
@@ -853,7 +890,7 @@ export function RunHistoryCompare({
                     <span
                       className="workspace-history-confirm"
                       role="group"
-                      aria-label={`Conferma eliminazione run ${item.id.slice(0, 8)}`}
+                      aria-label={tr(`Conferma eliminazione run ${item.id.slice(0, 8)}`, `Confirm deleting run ${item.id.slice(0, 8)}`)}
                     >
                       <button
                         type="button"
@@ -862,7 +899,7 @@ export function RunHistoryCompare({
                         onClick={() => onDeleteRun(item.id)}
                       >
                         <Trash2 size={13} />
-                        Conferma
+                        {tr('Conferma', 'Confirm')}
                       </button>
                       <button
                         type="button"
@@ -870,15 +907,15 @@ export function RunHistoryCompare({
                         disabled={deletingRunId === item.id}
                         onClick={() => onSetConfirmDeleteRunId(null)}
                       >
-                        Annulla
+                        {tr('Annulla', 'Cancel')}
                       </button>
                     </span>
                   ) : (
                     <button
                       type="button"
                       className="studio-icon-button"
-                      aria-label={`Elimina run ${item.id.slice(0, 8)}`}
-                      title="Elimina run"
+                      aria-label={tr(`Elimina run ${item.id.slice(0, 8)}`, `Delete run ${item.id.slice(0, 8)}`)}
+                      title={tr('Elimina run', 'Delete run')}
                       disabled={locked || deletingRunId === item.id}
                       onClick={() => onSetConfirmDeleteRunId(item.id)}
                     >

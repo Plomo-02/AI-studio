@@ -11,6 +11,6 @@ export type DetectOllamaResult = {
 };
 
 /** Probe local Ollama on 127.0.0.1:11434, create/refresh its profile, and assign missing default roles. */
-export async function detectLocalOllama(locale: Locale = 'it'): Promise<DetectOllamaResult> {
+export async function detectLocalOllama(locale: Locale = 'en'): Promise<DetectOllamaResult> {
   return api<DetectOllamaResult>('/api/providers/detect-ollama', { locale });
 }

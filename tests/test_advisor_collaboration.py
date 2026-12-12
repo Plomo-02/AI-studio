@@ -115,7 +115,7 @@ def test_critic_claims_cannot_deny_present_dependencies_or_require_unknown_param
     payload = {"pipeline_design": design, "verified_facts": verified_design_facts(design)}
     with pytest.raises(ValueError, match="dipende gia"):
         check_review_references(review, payload, require_findings=True)
-    finding["claim"] = {"kind": "parameter_change", "node_type": "generate", "parameter": "require_sources"}
+    finding["claim"] = {"kind": "parameter_change", "node_type": "generate", "parameter": "unsupported_param"}
     with pytest.raises(ValueError, match="non supportata"):
         check_review_references(review, payload, require_findings=True)
     finding["claim"]["parameter"] = "max_output_tokens"

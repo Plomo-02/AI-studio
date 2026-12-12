@@ -3,6 +3,7 @@ import { Check, ExternalLink, LoaderCircle, Pencil, Plus, RefreshCw, Terminal, T
 import { api as integrationApi } from './api';
 import { StringListInput } from './StringListInput';
 import { formatStdioArgs, parseEnvJson, parseStdioArgs } from './toolHelpers';
+import { useUIPreferences } from './uiPreferences';
 
 type Connection = {
   id: string;
@@ -63,6 +64,7 @@ export function MCPConnections({
   onRegistryChange?: () => void;
   allowLocalExecution?: boolean;
 }) {
+  const { tr } = useUIPreferences();
   const [connections, setConnections] = useState<Connection[]>([]);
   const [catalog, setCatalog] = useState<Provider[]>([]);
   const [tools, setTools] = useState<Tool[]>([]);
@@ -204,10 +206,13 @@ export function MCPConnections({
     setForm(EMPTY_FORM);
     setNotice(
       saved.transport === 'stdio'
-        ? `Connessione MCP locale stdio «${saved.name}» salvata. Verifica gli strumenti disponibili.`
+        ? tr(
+            `Connessione MCP locale stdio «${saved.name}» salvata. Verifica gli strumenti disponibili.`,
+            `Local stdio MCP connection «${saved.name}» saved. Inspect available tools.`,
+          )
         : saved.auth === 'oauth'
-          ? 'Connessione salvata. Ora accedi al servizio.'
-          : 'Connessione selezionata. Verifica gli strumenti disponibili.',
+          ? tr('Connessione salvata. Ora accedi al servizio.', 'Connection saved. Now sign in to the service.')
+          : tr('Connessione selezionata. Verifica gli strumenti disponibili.', 'Connection selected. Inspect available tools.'),
     );
   }
 
@@ -224,7 +229,7 @@ export function MCPConnections({
     }
     onChange('connection_id', null);
     onRegistryChange?.();
-    setNotice(`Connessione «${removed.name}» eliminata.`);
+    setNotice(tr(`Connessione «${removed.name}» eliminata.`, `Connection «${removed.name}» deleted.`));
   }
 
   async function authorize() {
@@ -241,7 +246,7 @@ export function MCPConnections({
       } else {
         window.location.assign(result.authorization_url);
       }
-      setNotice('Completa l’accesso nella finestra del servizio, poi torna qui.');
+      setNotice(tr('Completa l’accesso nella finestra del servizio, poi torna qui.', 'Complete sign-in in the service window, then return here.'));
     } catch (e) {
       popup?.close();
       throw e;
@@ -279,30 +284,32 @@ export function MCPConnections({
   return (
     <div className="integration-settings">
       <div className="integration-intro">
-        <strong>Le tue connessioni</strong>
+        <strong>{tr('Le tue connessioni', 'Your connections')}</strong>
         <p>
-          Salva un servizio MCP HTTP o locale <code>stdio</code> nel tuo workspace, autorizzalo e
-          scegli quali strumenti può usare l’agente.
+          {tr(
+            'Salva un servizio MCP HTTP o locale stdio nel tuo workspace, autorizzalo e scegli quali strumenti può usare l’agente.',
+            'Save an HTTP or local stdio MCP service to your workspace, authorize it, and choose which tools the agent may use.',
+          )}
         </p>
       </div>
       <label>
-        Connessione MCP
+        {tr('Connessione MCP', 'MCP connection')}
         <select
-          aria-label="Connessione MCP"
+          aria-label={tr('Connessione MCP', 'MCP connection')}
           disabled={disabled || busy}
           value={String(value.connection_id ?? '')}
           onChange={e => onChange('connection_id', e.target.value || null)}
         >
           <option value="">
-            {connections.length ? 'Scegli una connessione…' : 'Aggiungi un servizio qui sotto'}
+            {connections.length ? tr('Scegli una connessione…', 'Choose a connection…') : tr('Aggiungi un servizio qui sotto', 'Add a service below')}
           </option>
           {!!value.connection_id && !selected && (
-            <option value={String(value.connection_id)}>Connessione assente in questo workspace</option>
+            <option value={String(value.connection_id)}>{tr('Connessione assente in questo workspace', 'Connection missing in this workspace')}</option>
           )}
           {connections.map(c => (
             <option key={c.id} value={c.id}>
               {c.name} · {c.transport === 'stdio' ? 'stdio' : 'HTTP'}
-              {c.auth === 'oauth' && !c.authorized ? ' · accesso da completare' : ''}
+              {c.auth === 'oauth' && !c.authorized ? tr(' · accesso da completare', ' · sign-in required') : ''}
             </option>
           ))}
         </select>
@@ -321,7 +328,7 @@ export function MCPConnections({
           }
         >
           <RefreshCw size={14} />
-          Aggiorna connessioni
+          {tr('Aggiorna connessioni', 'Refresh connections')}
         </button>
         {selected && (
           <button
@@ -331,7 +338,7 @@ export function MCPConnections({
             onClick={() => openEditForm(selected)}
           >
             <Pencil size={14} />
-            Modifica connessione
+            {tr('Modifica connessione', 'Edit connection')}
           </button>
         )}
         {selected?.transport !== 'stdio' && selected?.auth === 'oauth' && (
@@ -342,25 +349,25 @@ export function MCPConnections({
             onClick={() => perform(authorize)}
           >
             <ExternalLink size={14} />
-            {selected.authorized ? 'Rinnova accesso' : 'Accedi al servizio'}
+            {selected.authorized ? tr('Rinnova accesso', 'Refresh sign-in') : tr('Accedi al servizio', 'Sign in to service')}
           </button>
         )}
         {selected && confirmDeleteId !== selected.id && (
           <button
             type="button"
             className="studio-remove"
-            aria-label={`Elimina connessione ${selected.name}`}
+            aria-label={tr(`Elimina connessione ${selected.name}`, `Delete connection ${selected.name}`)}
             disabled={disabled || busy}
             onClick={() => setConfirmDeleteId(selected.id)}
           >
             <Trash2 size={14} />
-            Elimina connessione
+            {tr('Elimina connessione', 'Delete connection')}
           </button>
         )}
       </div>
       {selected && confirmDeleteId === selected.id && (
-        <div className="integration-confirm" role="group" aria-label={`Conferma eliminazione ${selected.name}`}>
-          <span>Eliminare «{selected.name}»?</span>
+        <div className="integration-confirm" role="group" aria-label={tr(`Conferma eliminazione ${selected.name}`, `Confirm delete ${selected.name}`)}>
+          <span>{tr(`Eliminare «${selected.name}»?`, `Delete «${selected.name}»?`)}</span>
           <button
             type="button"
             className="studio-remove"
@@ -368,7 +375,7 @@ export function MCPConnections({
             onClick={() => perform(removeSelected)}
           >
             <Trash2 size={14} />
-            Conferma eliminazione
+            {tr('Conferma eliminazione', 'Confirm delete')}
           </button>
           <button
             type="button"
@@ -376,7 +383,7 @@ export function MCPConnections({
             disabled={disabled || busy}
             onClick={() => setConfirmDeleteId(null)}
           >
-            Annulla
+            {tr('Annulla', 'Cancel')}
           </button>
         </div>
       )}
@@ -384,10 +391,10 @@ export function MCPConnections({
         <div className="mcp-selected-meta">
           <div className="mcp-selected-badges">
             <span className={`tag ${selected.transport === 'stdio' ? 'purple' : 'green'}`}>
-              {selected.transport === 'stdio' ? 'Locale stdio' : 'HTTP'}
+              {selected.transport === 'stdio' ? tr('Locale stdio', 'Local stdio') : 'HTTP'}
             </span>
             {selected.transport === 'stdio' && selected.has_env && (
-              <span className="tag">Env cifrate</span>
+              <span className="tag">{tr('Env cifrate', 'Encrypted env')}</span>
             )}
           </div>
           <small className="integration-address">
@@ -398,8 +405,10 @@ export function MCPConnections({
           </small>
           {selected.transport === 'stdio' && allowLocalExecution !== true && (
             <small role="note">
-              Sottoprocessi MCP <code>stdio</code> disabilitati di default: avvia il server con{' '}
-              <code>RAG_ALLOW_LOCAL_EXECUTION=1</code> per eseguire o ispezionare questa connessione.
+              {tr(
+                'Sottoprocessi MCP stdio disabilitati di default: avvia il server con RAG_ALLOW_LOCAL_EXECUTION=1 per eseguire o ispezionare questa connessione.',
+                'MCP stdio subprocesses are disabled by default: start the server with RAG_ALLOW_LOCAL_EXECUTION=1 to run or inspect.',
+              )}
             </small>
           )}
           <button
@@ -413,12 +422,12 @@ export function MCPConnections({
                   {},
                 );
                 setTools(result.tools);
-                setNotice(`${result.tools.length} strumenti trovati.`);
+                setNotice(tr(`${result.tools.length} strumenti trovati.`, `${result.tools.length} tools found.`));
               })
             }
           >
             {busy ? <LoaderCircle size={14} className="spin" /> : <Check size={14} />}
-            Verifica strumenti MCP
+            {tr('Verifica strumenti MCP', 'Inspect MCP tools')}
           </button>
         </div>
       )}
@@ -429,7 +438,7 @@ export function MCPConnections({
           <label className="mcp-tool" key={t.name}>
             <input
               type="checkbox"
-              aria-label={`Consenti ${t.name}`}
+              aria-label={tr(`Consenti ${t.name}`, `Allow ${t.name}`)}
               disabled={disabled || !available}
               checked={
                 (value.tools_selection !== 'selected' && !allowed.length) ||
@@ -454,8 +463,8 @@ export function MCPConnections({
             <strong>{t.name}</strong>
             <small>
               {t.annotations?.readOnlyHint
-                ? 'Sola lettura'
-                : 'Può modificare dati / permessi non dichiarati'}{' '}
+                ? tr('Sola lettura', 'Read-only')
+                : tr('Può modificare dati / permessi non dichiarati', 'May modify data / undeclared permissions')}{' '}
               · {t.description}
             </small>
           </label>
@@ -464,7 +473,7 @@ export function MCPConnections({
       <label className="studio-checkbox">
         <input
           type="checkbox"
-          aria-label="Usa tutti gli strumenti permessi"
+          aria-label={tr('Usa tutti gli strumenti permessi', 'Use all allowed tools')}
           disabled={disabled}
           checked={
             value.tools_selection !== 'selected' && !((value.allowed_tools ?? []) as string[]).length
@@ -474,14 +483,14 @@ export function MCPConnections({
             onChange('allowed_tools', []);
           }}
         />
-        Usa tutti gli strumenti permessi
+        {tr('Usa tutti gli strumenti permessi', 'Use all allowed tools')}
       </label>
       <label>
-        Strumenti consentiti
+        {tr('Strumenti consentiti', 'Allowed tools')}
         <StringListInput
-          label="Strumenti MCP consentiti"
+          label={tr('Strumenti MCP consentiti', 'Allowed MCP tools')}
           disabled={disabled}
-          placeholder="Nomi separati da virgola"
+          placeholder={tr('Nomi separati da virgola', 'Comma-separated names')}
           value={(value.allowed_tools ?? []) as string[]}
           onChange={values => {
             onChange('tools_selection', 'selected');
@@ -490,7 +499,7 @@ export function MCPConnections({
         />
       </label>
       {value.tools_selection === 'selected' && !((value.allowed_tools ?? []) as string[]).length && (
-        <small>Nessuno strumento selezionato: l’agente non riceverà tool da questa connessione.</small>
+        <small>{tr('Nessuno strumento selezionato: l’agente non riceverà tool da questa connessione.', 'No tools selected: the agent will receive no tools from this connection.')}</small>
       )}
       <label className="studio-checkbox">
         <input
@@ -499,10 +508,10 @@ export function MCPConnections({
           checked={value.allow_writes === true}
           onChange={e => onChange('allow_writes', e.target.checked)}
         />
-        Consenti anche strumenti che modificano dati
+        {tr('Consenti anche strumenti che modificano dati', 'Allow tools that modify data')}
       </label>
-      <small>All’inizio l’agente vede soltanto gli strumenti dichiarati di sola lettura dal server.</small>
-      <h3 className="tool-section-heading">Aggiungi un servizio</h3>
+      <small>{tr('All’inizio l’agente vede soltanto gli strumenti dichiarati di sola lettura dal server.', 'By default the agent sees only tools declared read-only by the server.')}</small>
+      <h3 className="tool-section-heading">{tr('Aggiungi un servizio', 'Add a service')}</h3>
       <div className="mcp-provider-grid">
         {catalog.map(provider => (
           <button
@@ -531,7 +540,7 @@ export function MCPConnections({
             <small>{provider.description}</small>
             <span>
               <Plus size={13} />
-              Collega
+              {tr('Collega', 'Connect')}
             </span>
           </button>
         ))}
@@ -544,7 +553,7 @@ export function MCPConnections({
           onClick={() => openNewForm('http')}
         >
           <Plus size={14} />
-          Server MCP HTTP personalizzato
+          {tr('Server MCP HTTP personalizzato', 'Custom HTTP MCP server')}
         </button>
         <button
           type="button"
@@ -553,7 +562,7 @@ export function MCPConnections({
           onClick={() => openNewForm('stdio')}
         >
           <Terminal size={14} />
-          Server MCP locale stdio
+          {tr('Server MCP locale stdio', 'Local stdio MCP server')}
         </button>
       </div>
       {formOpen && (
@@ -577,33 +586,33 @@ export function MCPConnections({
               disabled={disabled || busy}
               onClick={() => setForm(v => ({ ...v, transport: 'stdio', auth: 'bearer' }))}
             >
-              Locale stdio
+              {tr('Locale stdio', 'Local stdio')}
             </button>
           </div>
-          {field('name', 'Nome connessione MCP')}
+          {field('name', tr('Nome connessione MCP', 'MCP connection name'))}
           {form.transport === 'stdio' ? (
             <>
-              {field('command', 'Comando MCP stdio', 'text', 'python3, npx, uvx…')}
+              {field('command', tr('Comando MCP stdio', 'MCP stdio command'), 'text', 'python3, npx, uvx…')}
               {field(
                 'argsText',
-                'Argomenti comando',
+                tr('Argomenti comando', 'Command arguments'),
                 'text',
-                '-m mio_server_mcp --readonly',
+                '-m my_mcp_server --readonly',
               )}
               <small>
-                Separa gli argomenti con spazi (usa le virgolette per valori con spazi).
+                {tr('Separa gli argomenti con spazi (usa le virgolette per valori con spazi).', 'Separate arguments with spaces (use quotes for values with spaces).')}
               </small>
-              {field('cwd', 'Directory di lavoro (opzionale)', 'text', '/percorso/progetto')}
+              {field('cwd', tr('Directory di lavoro (opzionale)', 'Working directory (optional)'), 'text', '/path/to/project')}
               <label>
-                Variabili ambiente (JSON)
+                {tr('Variabili ambiente (JSON)', 'Environment variables (JSON)')}
                 <textarea
-                  aria-label="Variabili ambiente MCP (JSON)"
+                  aria-label={tr('Variabili ambiente MCP (JSON)', 'MCP environment variables (JSON)')}
                   rows={4}
                   spellCheck={false}
                   disabled={disabled || busy}
                   placeholder={
                     editingId && selected?.has_env
-                      ? '{"NUOVA_VAR": "..."} (lascia {} non modificato per mantenere)'
+                      ? '{"NEW_VAR": "..."} (leave {} unchanged to keep)'
                       : '{"API_KEY": "..."}'
                   }
                   value={form.envText}
@@ -615,24 +624,24 @@ export function MCPConnections({
               </label>
               <small>
                 {allowLocalExecution === true
-                  ? 'Esecuzione locale stdio abilitata sul server (RAG_ALLOW_LOCAL_EXECUTION=1). '
-                  : 'Esecuzione locale stdio disabilitata di default: avvia il server con RAG_ALLOW_LOCAL_EXECUTION=1 per abilitarla. '}
-                Le variabili ambiente sono cifrate in SecretStore.
+                  ? tr('Esecuzione locale stdio abilitata sul server (RAG_ALLOW_LOCAL_EXECUTION=1). ', 'Local stdio execution enabled on server (RAG_ALLOW_LOCAL_EXECUTION=1). ')
+                  : tr('Esecuzione locale stdio disabilitata di default: avvia il server con RAG_ALLOW_LOCAL_EXECUTION=1 per abilitarla. ', 'Local stdio execution is disabled by default: start server with RAG_ALLOW_LOCAL_EXECUTION=1 to enable. ')}
+                {tr('Le variabili ambiente sono cifrate in SecretStore.', 'Environment variables are encrypted in SecretStore.')}
               </small>
             </>
           ) : (
             <>
               {field('url', 'Endpoint MCP')}
               <label>
-                Accesso
+                {tr('Accesso', 'Authentication')}
                 <select
-                  aria-label="Accesso MCP"
+                  aria-label={tr('Accesso MCP', 'MCP authentication')}
                   disabled={disabled || busy}
                   value={form.auth}
                   onChange={e => setForm(v => ({ ...v, auth: e.target.value }))}
                 >
-                  <option value="bearer">Token Bearer / nessuna autenticazione</option>
-                  <option value="oauth">Accedi con OAuth</option>
+                  <option value="bearer">{tr('Token Bearer / nessuna autenticazione', 'Bearer token / no auth')}</option>
+                  <option value="oauth">{tr('Accedi con OAuth', 'Sign in with OAuth')}</option>
                 </select>
               </label>
               {form.auth === 'bearer' ? (
@@ -640,37 +649,39 @@ export function MCPConnections({
                   'token',
                   'Token MCP',
                   'password',
-                  editingId && selected?.has_token ? 'Token salvato · vuoto per mantenere' : '',
+                  editingId && selected?.has_token ? tr('Token salvato · vuoto per mantenere', 'Saved token · leave blank to keep') : '',
                   () => setTokenTouched(true),
                 )
               ) : (
                 <>
-                  {field('client_id', 'Client ID OAuth (se richiesto)')}
-                  {field('client_secret', 'Client secret OAuth (se richiesto)', 'password', '', () =>
+                  {field('client_id', tr('Client ID OAuth (se richiesto)', 'OAuth Client ID (if required)'))}
+                  {field('client_secret', tr('Client secret OAuth (se richiesto)', 'OAuth Client Secret (if required)'), 'password', '', () =>
                     setClientSecretTouched(true),
                   )}
-                  {field('scope', 'Permessi OAuth')}
+                  {field('scope', tr('Permessi OAuth', 'OAuth scopes'))}
                   <small>
-                    Redirect da registrare nel servizio: {window.location.origin}/api/mcp/oauth/callback.
-                    Se il servizio permette la registrazione automatica, lascia vuoto il Client ID.
+                    {tr(
+                      `Redirect da registrare nel servizio: ${window.location.origin}/api/mcp/oauth/callback. Se il servizio permette la registrazione automatica, lascia vuoto il Client ID.`,
+                      `Redirect URI to register: ${window.location.origin}/api/mcp/oauth/callback. Leave Client ID blank if dynamic client registration is supported.`,
+                    )}
                   </small>
                 </>
               )}
             </>
           )}
           <label>
-            Protocollo
+            {tr('Protocollo', 'Protocol')}
             <select
-              aria-label="Protocollo MCP"
+              aria-label={tr('Protocollo MCP', 'MCP protocol')}
               disabled={disabled || busy}
               value={form.protocol}
               onChange={e => setForm(v => ({ ...v, protocol: e.target.value }))}
             >
-              <option value="2025-11-25">Automatico · negoziazione compatibile</option>
+              <option value="2025-11-25">{tr('Automatico · negoziazione compatibile', 'Auto · compatible negotiation')}</option>
               <option value="2025-06-18">2025-06-18</option>
               <option value="2025-03-26">2025-03-26</option>
               {form.transport === 'http' && (
-                <option value="2026-07-28">2026-07-28 · senza sessione</option>
+                <option value="2026-07-28">{tr('2026-07-28 · senza sessione', '2026-07-28 · stateless')}</option>
               )}
             </select>
           </label>
@@ -681,7 +692,7 @@ export function MCPConnections({
               target="_blank"
               rel="noreferrer"
             >
-              Istruzioni del servizio
+              {tr('Istruzioni del servizio', 'Service documentation')}
               <ExternalLink size={13} />
             </a>
           )}
@@ -693,7 +704,7 @@ export function MCPConnections({
               onClick={() => perform(saveConnectionForm)}
             >
               <Plus size={14} />
-              {editingId ? 'Salva modifiche' : 'Salva e seleziona connessione'}
+              {editingId ? tr('Salva modifiche', 'Save changes') : tr('Salva e seleziona connessione', 'Save & select connection')}
             </button>
             <button
               type="button"
@@ -703,11 +714,14 @@ export function MCPConnections({
                 setEditingId(null);
               }}
             >
-              Chiudi
+              {tr('Chiudi', 'Close')}
             </button>
           </div>
           <small>
-            Credenziali cifrate nel tuo workspace. Il grafo contiene solo il riferimento alla connessione.
+            {tr(
+              'Credenziali cifrate nel tuo workspace. Il grafo contiene solo il riferimento alla connessione.',
+              'Credentials are encrypted in your workspace. The Flowgraph stores only the connection reference.',
+            )}
           </small>
         </div>
       )}

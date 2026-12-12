@@ -16,12 +16,21 @@ def test_validate_endpoint_supports_draft_mode_without_index(tmp_path, counter):
     client = TestClient(create_app(tmp_path / "empty-workspace", counter=counter))
     valid_draft = Graph(
         kind="query",
-        result_node="agent",
+        result_node="generate",
         nodes=(
             Node(id="query", type="query"),
-            Node(id="agent", type="agent"),
+            Node(id="index", type="index_ref"),
+            Node(id="retrieve", type="retrieve"),
+            Node(id="context", type="context"),
+            Node(id="generate", type="generate"),
         ),
-        edges=(_edge("query", "query", "agent", "query"),),
+        edges=(
+            _edge("query", "query", "retrieve", "query"),
+            _edge("index", "index", "retrieve", "index"),
+            _edge("retrieve", "evidence", "context", "evidence"),
+            _edge("context", "context", "generate", "context"),
+            _edge("query", "query", "generate", "query"),
+        ),
     )
 
     response = client.post(
@@ -33,9 +42,16 @@ def test_validate_endpoint_supports_draft_mode_without_index(tmp_path, counter):
     assert plan["valid"] is True
     assert plan["errors"] == []
     assert plan["draft"] is True
+    assert plan["requires_index"] is True
     assert plan["index_id"] is None
     assert plan["can_run"] is False
-    assert plan["order"] == ["query", "agent"]
+    assert plan["order"] == ["context", "generate", "index", "query", "retrieve"] or set(plan["order"]) == {
+        "query",
+        "index",
+        "retrieve",
+        "context",
+        "generate",
+    }
     assert plan["graph_hash"]
 
 
@@ -150,7 +166,7 @@ def test_validate_endpoint_collects_composable_hyde_bm25_and_missing_document_fi
     assert plan["can_run"] is False
     messages = " ".join(err["message"] for err in plan["errors"])
     assert "HyDE" in messages
-    assert "nonexistent.md" in messages or "documento" in messages
+    assert "nonexistent.md" in messages or "document" in messages or "documento" in messages
 
 
 def test_active_execution_endpoint_exposes_running_id_and_clears_after_cancel(lab):

@@ -37,31 +37,6 @@ type DiscoveredMcpTool = {
   annotations?: { readOnlyHint?: boolean };
 };
 
-const BUILTIN_TOOL_META: Array<{ id: BuiltinToolName; label: string; description: string }> = [
-  {
-    id: 'search',
-    label: 'search · Ricerca nell’indice',
-    description: 'Cerca passaggi nell’indice collegato con il metodo configurato.',
-  },
-  {
-    id: 'read_document',
-    label: 'read_document · Lettura documenti',
-    description: 'Legge il testo di un documento presente nell’indice collegato.',
-  },
-  {
-    id: 'calculator',
-    label: 'calculator · Calcolatrice',
-    description: 'Valuta espressioni aritmetiche semplici in modo deterministico.',
-  },
-];
-
-const SOURCE_LABELS: Record<'inline' | 'external' | 'merged' | 'skill', string> = {
-  inline: 'inline',
-  external: 'nodo collegato',
-  merged: 'unito (deduplicato)',
-  skill: 'skill on-demand',
-};
-
 export const agentKinds = ['agent', 'react_agent', 'self_rag', 'reflection_agent', 'agent_loop'];
 
 export function AgentFields({
@@ -87,6 +62,41 @@ export function AgentFields({
 }) {
   const { tr } = useUIPreferences();
   const [modalKind, setModalKind] = useState<InlineResourceKind | null>(null);
+  const builtinToolMeta = useMemo<Array<{ id: BuiltinToolName; label: string; description: string }>>(
+    () => [
+      {
+        id: 'search',
+        label: tr('search · Ricerca nell’indice', 'search · Index search'),
+        description: tr(
+          'Cerca passaggi nell’indice collegato con il metodo configurato.',
+          'Searches passages in the connected index with the configured retrieval mode.',
+        ),
+      },
+      {
+        id: 'read_document',
+        label: tr('read_document · Lettura documenti', 'read_document · Read document'),
+        description: tr(
+          'Legge il testo di un documento presente nell’indice collegato.',
+          'Reads full text of a document from the connected index.',
+        ),
+      },
+      {
+        id: 'calculator',
+        label: tr('calculator · Calcolatrice', 'calculator · Calculator'),
+        description: tr(
+          'Valuta espressioni aritmetiche semplici in modo deterministico.',
+          'Evaluates simple arithmetic expressions deterministically.',
+        ),
+      },
+    ],
+    [tr],
+  );
+  const sourceLabels: Record<'inline' | 'external' | 'merged' | 'skill', string> = {
+    inline: 'inline',
+    external: tr('nodo collegato', 'connected node'),
+    merged: tr('unito (deduplicato)', 'merged (deduplicated)'),
+    skill: tr('skill on-demand', 'on-demand skill'),
+  };
   const [inspectedMcpTools, setInspectedMcpTools] = useState<Record<string, DiscoveredMcpTool[]>>({});
   const [inspectingId, setInspectingId] = useState<string | null>(null);
   const [inspectError, setInspectError] = useState<Record<string, string>>({});
@@ -129,12 +139,12 @@ export function AgentFields({
   }, [catalogs?.skills, skills]);
 
   const toolPickerItems: PickerItem[] = useMemo(() => {
-    const builtins: PickerItem[] = BUILTIN_TOOL_META.map(b => ({
+    const builtins: PickerItem[] = builtinToolMeta.map(b => ({
       id: `builtin:${b.id}`,
       label: b.label,
       description: b.description,
       category: 'builtin',
-      categoryLabel: 'Integrati',
+      categoryLabel: tr('Integrati', 'Built-in'),
       badge: 'built-in',
     }));
     const endpoints: PickerItem[] = (catalogs?.endpoints ?? []).map(ep => ({
@@ -143,7 +153,7 @@ export function AgentFields({
       description: ep.description,
       meta: ep.url,
       category: 'endpoint',
-      categoryLabel: 'Endpoint HTTP',
+      categoryLabel: tr('Endpoint HTTP', 'HTTP endpoints'),
       badge: 'HTTP',
     }));
     const pythonItems: PickerItem[] = (catalogs?.pythonTools ?? []).map(py => ({
@@ -151,12 +161,12 @@ export function AgentFields({
       label: py.name,
       description: py.description,
       category: 'python',
-      categoryLabel: 'Script Python',
+      categoryLabel: tr('Script Python', 'Python scripts'),
       badge: 'Python -I',
       badgeTone: 'green',
     }));
     return [...builtins, ...endpoints, ...pythonItems];
-  }, [catalogs?.endpoints, catalogs?.pythonTools]);
+  }, [builtinToolMeta, catalogs?.endpoints, catalogs?.pythonTools, tr]);
 
   const selectedToolPickerIds = useMemo(
     () => [
@@ -174,14 +184,14 @@ export function AgentFields({
         label: conn.name,
         description:
           conn.transport === 'stdio'
-            ? conn.command || 'Comando stdio locale'
-            : conn.url || 'Server MCP HTTP',
+            ? conn.command || tr('Comando stdio locale', 'Local stdio command')
+            : conn.url || tr('Server MCP HTTP', 'HTTP MCP server'),
         category: conn.transport === 'stdio' ? 'stdio' : 'http',
         categoryLabel: conn.transport === 'stdio' ? 'stdio' : 'HTTP',
         badge: conn.transport === 'stdio' ? 'stdio' : 'HTTP',
         badgeTone: conn.transport === 'stdio' ? 'orange' : 'default',
       })),
-    [catalogs?.mcpConnections],
+    [catalogs?.mcpConnections, tr],
   );
 
   function updateSkills(next: InlineSkillRef[]) {
@@ -268,7 +278,10 @@ export function AgentFields({
     } catch (err) {
       setInspectError(prev => ({
         ...prev,
-        [connectionId]: err instanceof Error ? err.message : 'Ispezione MCP non riuscita',
+        [connectionId]:
+          err instanceof Error
+            ? err.message
+            : tr('Ispezione MCP non riuscita', 'MCP inspection failed'),
       }));
     } finally {
       setInspectingId(null);
@@ -337,7 +350,7 @@ export function AgentFields({
         value={value[key] == null ? '' : Number(value[key])}
         min={min}
         step={step}
-        placeholder="Nessun limite"
+        placeholder={tr('Nessun limite', 'No limit')}
         disabled={disabled}
         onChange={e => onChange(key, e.target.value === '' ? null : Number(e.target.value))}
       />
@@ -347,9 +360,9 @@ export function AgentFields({
   return (
     <>
       <label>
-        Prompt dell’agente
+        {tr('Prompt dell’agente', 'Agent system prompt')}
         <textarea
-          aria-label="Prompt dell’agente"
+          aria-label={tr('Prompt dell’agente', 'Agent system prompt')}
           rows={7}
           maxLength={12000}
           disabled={disabled}
@@ -413,13 +426,13 @@ export function AgentFields({
         onModelChange={v => onChange('model', v)}
         disabled={disabled}
         capability="chat"
-        label="Profilo AI dell’agente"
+        label={tr('Profilo AI dell’agente', 'Agent AI profile')}
       />
 
       <label>
-        Modello dell’agente
+        {tr('Modello dell’agente', 'Agent model')}
         <input
-          aria-label="Modello dell’agente"
+          aria-label={tr('Modello dell’agente', 'Agent model')}
           placeholder={model}
           disabled={disabled}
           value={String(value.model ?? '')}
@@ -427,23 +440,25 @@ export function AgentFields({
         />
       </label>
       <small>
-        Se colleghi la porta modello a un Router facile / difficile, viene usato il modello scelto dal
-        router.
+        {tr(
+          'Se colleghi la porta modello a un Router facile / difficile, viene usato il modello scelto dal router.',
+          'If you connect the model port to an Easy / Hard Router, the model chosen by the router is used.',
+        )}
       </small>
 
       {kind === 'agent_loop' && (
         <div className="loop-settings">
-          <h3>Ciclo di lavoro e verifica</h3>
+          <h3>{tr('Ciclo di lavoro e verifica', 'Work & verification loop')}</h3>
           <div className="loop-diagram">
-            <span>Agente + strumenti</span>
-            <span>→ Revisore</span>
-            <span>↻ Feedback oppure uscita</span>
+            <span>{tr('Agente + strumenti', 'Agent + tools')}</span>
+            <span>{tr('→ Revisore', '→ Reviewer')}</span>
+            <span>{tr('↻ Feedback oppure uscita', '↻ Feedback or exit')}</span>
           </div>
-          {number('max_iterations', 'Iterazioni massime del loop', 1, 8)}
+          {number('max_iterations', tr('Iterazioni massime del loop', 'Max loop iterations'), 1, 8)}
           <label>
-            Prompt del revisore
+            {tr('Prompt del revisore', 'Reviewer prompt')}
             <textarea
-              aria-label="Prompt del revisore"
+              aria-label={tr('Prompt del revisore', 'Reviewer prompt')}
               rows={4}
               disabled={disabled}
               value={String(value.review_prompt ?? '')}
@@ -451,66 +466,70 @@ export function AgentFields({
             />
           </label>
           <label>
-            Modello del revisore
+            {tr('Modello del revisore', 'Reviewer model')}
             <input
-              aria-label="Modello del revisore"
-              placeholder="Come l’agente"
+              aria-label={tr('Modello del revisore', 'Reviewer model')}
+              placeholder={tr('Come l’agente', 'Same as agent')}
               disabled={disabled}
               value={String(value.reviewer_model ?? '')}
               onChange={e => onChange('reviewer_model', e.target.value || null)}
             />
           </label>
           <label>
-            Al limite di iterazioni
+            {tr('Al limite di iterazioni', 'On iteration limit')}
             <select
-              aria-label="Al limite del loop"
+              aria-label={tr('Al limite del loop', 'On loop limit')}
               disabled={disabled}
               value={String(value.on_limit ?? 'abstain')}
               onChange={e => onChange('on_limit', e.target.value)}
             >
-              <option value="abstain">Astieniti se il revisore non approva</option>
-              <option value="last_answer">Restituisci l’ultima risposta, segnalando il limite</option>
+              <option value="abstain">{tr('Astieniti se il revisore non approva', 'Abstain if reviewer does not approve')}</option>
+              <option value="last_answer">{tr('Restituisci l’ultima risposta, segnalando il limite', 'Return last answer and flag limit')}</option>
             </select>
           </label>
           <small>
-            Ogni iterazione riceve risposta, evidenze e feedback del ciclo precedente. Il revisore può
-            interrompere il loop prima del limite. Tutti i cicli e i tool compaiono nella trace.
+            {tr(
+              'Ogni iterazione riceve risposta, evidenze e feedback del ciclo precedente. Il revisore può interrompere il loop prima del limite. Tutti i cicli e i tool compiono nella trace.',
+              'Each iteration receives the previous cycle answer, evidence, and feedback. The reviewer can stop the loop early. All cycles and tools appear in the trace.',
+            )}
           </small>
         </div>
       )}
 
       {/* Inline Skill configuration */}
-      <section className="agent-inline-section" aria-label="Skill inline dell'agente">
+      <section className="agent-inline-section" aria-label={tr('Skill inline dell\'agente', 'Agent inline skills')}>
         <div className="agent-inline-header">
           <div className="agent-inline-title">
             <BookOpen size={14} />
-            <h3>Skill</h3>
+            <h3>{tr('Skill', 'Skills')}</h3>
           </div>
           <button
             type="button"
             className="text-button"
-            aria-label="Crea nuova Skill"
+            aria-label={tr('Crea nuova Skill', 'Create new Skill')}
             disabled={disabled}
             onClick={() => setModalKind('skill')}
           >
             <Plus size={13} />
-            Crea nuovo
+            {tr('Crea nuovo', 'Create new')}
           </button>
         </div>
         <p className="agent-inline-hint">
-          <code>on_demand</code> espone solo indice + tool <code>load_skill(name)</code>;{' '}
-          <code>always_on</code> inietta le istruzioni nel prompt di sistema.
+          {tr(
+            'on_demand espone solo indice + tool load_skill(name); always_on inietta le istruzioni nel prompt di sistema.',
+            'on_demand exposes only the index + load_skill(name) tool; always_on injects instructions into the system prompt.',
+          )}
         </p>
         <SearchablePicker
           compact
           multi
           showCategories={false}
-          ariaLabel="Skill dell'agente"
-          searchPlaceholder="Cerca skill per nome o descrizione…"
+          ariaLabel={tr("Skill dell'agente", 'Agent skills')}
+          searchPlaceholder={tr('Cerca skill per nome o descrizione…', 'Search skill by name or description…')}
           emptyText={
             catalogs?.loading
-              ? 'Caricamento skill…'
-              : 'Nessuna skill in libreria. Usa "+ Crea nuovo" per aggiungerne una.'
+              ? tr('Caricamento skill…', 'Loading skills…')
+              : tr('Nessuna skill in libreria. Usa "+ Crea nuovo" per aggiungerne una.', 'No skills in library. Use "+ Create new" to add one.')
           }
           items={skillPickerItems}
           selectedIds={skills.map(s => s.skill_id)}
@@ -529,7 +548,7 @@ export function AgentFields({
                   </div>
                   <div className="agent-inline-attached-controls">
                     <select
-                      aria-label={`Modalità skill ${sk?.name ?? ref.skill_id}`}
+                      aria-label={tr(`Modalità skill ${sk?.name ?? ref.skill_id}`, `Skill mode ${sk?.name ?? ref.skill_id}`)}
                       disabled={disabled}
                       value={ref.mode}
                       onChange={e =>
@@ -540,12 +559,12 @@ export function AgentFields({
                       }
                     >
                       <option value="on_demand">on_demand (load_skill)</option>
-                      <option value="always_on">always_on (nel prompt)</option>
+                      <option value="always_on">{tr('always_on (nel prompt)', 'always_on (in prompt)')}</option>
                     </select>
                     <button
                       type="button"
                       className="text-button"
-                      aria-label={`Rimuovi skill ${sk?.name ?? ref.skill_id}`}
+                      aria-label={tr(`Rimuovi skill ${sk?.name ?? ref.skill_id}`, `Remove skill ${sk?.name ?? ref.skill_id}`)}
                       disabled={disabled}
                       onClick={() => toggleSkill(ref.skill_id)}
                     >
@@ -560,32 +579,34 @@ export function AgentFields({
       </section>
 
       {/* Inline Built-in, HTTP & Python tools */}
-      <section className="agent-inline-section" aria-label="Strumenti inline dell'agente">
+      <section className="agent-inline-section" aria-label={tr("Strumenti inline dell'agente", 'Agent inline tools')}>
         <div className="agent-inline-header">
           <div className="agent-inline-title">
             <Code2 size={14} />
-            <h3>Strumenti built-in, HTTP e Python</h3>
+            <h3>{tr('Strumenti built-in, HTTP e Python', 'Built-in, HTTP & Python tools')}</h3>
           </div>
           <button
             type="button"
             className="text-button"
-            aria-label="Crea nuovo strumento Python o HTTP"
+            aria-label={tr('Crea nuovo strumento Python o HTTP', 'Create new Python or HTTP tool')}
             disabled={disabled}
             onClick={() => setModalKind('python')}
           >
             <Plus size={13} />
-            Crea nuovo
+            {tr('Crea nuovo', 'Create new')}
           </button>
         </div>
         <p className="agent-inline-hint">
-          Seleziona tool integrati, endpoint HTTP o script Python isolati (<code>python -I</code>). Si
-          uniscono ai nodi esterni collegati alle porte dell’agente.
+          {tr(
+            'Seleziona tool integrati, endpoint HTTP o script Python isolati (python -I). Si uniscono ai nodi esterni collegati alle porte dell’agente.',
+            'Select built-in tools, HTTP endpoints, or isolated Python scripts (python -I). Combined with external tool nodes wired to this agent.',
+          )}
         </p>
         <SearchablePicker
           compact
           multi
-          ariaLabel="Strumenti built-in, HTTP e Python"
-          searchPlaceholder="Cerca search, calculator, Python o HTTP…"
+          ariaLabel={tr('Strumenti built-in, HTTP e Python', 'Built-in, HTTP & Python tools')}
+          searchPlaceholder={tr('Cerca search, calculator, Python o HTTP…', 'Search search, calculator, Python or HTTP…')}
           categoryOrder={['builtin', 'python', 'endpoint']}
           items={toolPickerItems}
           selectedIds={selectedToolPickerIds}
@@ -595,36 +616,39 @@ export function AgentFields({
       </section>
 
       {/* Inline MCP Connections */}
-      <section className="agent-inline-section" aria-label="Server MCP inline dell'agente">
+      <section className="agent-inline-section" aria-label={tr("Server MCP inline dell'agente", 'Agent inline MCP servers')}>
         <div className="agent-inline-header">
           <div className="agent-inline-title">
             <Plug size={14} />
-            <h3>Server MCP (HTTP / stdio)</h3>
+            <h3>{tr('Server MCP (HTTP / stdio)', 'MCP servers (HTTP / stdio)')}</h3>
           </div>
           <button
             type="button"
             className="text-button"
-            aria-label="Crea nuova connessione MCP"
+            aria-label={tr('Crea nuova connessione MCP', 'Create new MCP connection')}
             disabled={disabled}
             onClick={() => setModalKind('mcp')}
           >
             <Plus size={13} />
-            Crea nuovo
+            {tr('Crea nuovo', 'Create new')}
           </button>
         </div>
         <p className="agent-inline-hint">
-          Collega uno o più server MCP HTTP o stdio locale con filtro tool e controllo scritture.
+          {tr(
+            'Collega uno o più server MCP HTTP o stdio locale con filtro tool e controllo scritture.',
+            'Connect one or more HTTP or local stdio MCP servers with tool filtering and write controls.',
+          )}
         </p>
         <SearchablePicker
           compact
           multi
           showCategories={false}
-          ariaLabel="Server MCP dell'agente"
-          searchPlaceholder="Cerca connessione MCP…"
+          ariaLabel={tr("Server MCP dell'agente", 'Agent MCP servers')}
+          searchPlaceholder={tr('Cerca connessione MCP…', 'Search MCP connection…')}
           emptyText={
             catalogs?.loading
-              ? 'Caricamento connessioni MCP…'
-              : 'Nessuna connessione MCP configurata. Usa "+ Crea nuovo".'
+              ? tr('Caricamento connessioni MCP…', 'Loading MCP connections…')
+              : tr('Nessuna connessione MCP configurata. Usa "+ Crea nuovo".', 'No MCP connections configured. Use "+ Create new".')
           }
           items={mcpPickerItems}
           selectedIds={inlineMcp.map(c => c.connection_id)}
@@ -657,12 +681,12 @@ export function AgentFields({
                         ) : (
                           <RefreshCw size={12} />
                         )}
-                        Ispeziona tool
+                        {tr('Ispeziona tool', 'Inspect tools')}
                       </button>
                       <button
                         type="button"
                         className="text-button"
-                        aria-label={`Rimuovi MCP ${meta?.name ?? ref.connection_id}`}
+                        aria-label={tr(`Rimuovi MCP ${meta?.name ?? ref.connection_id}`, `Remove MCP ${meta?.name ?? ref.connection_id}`)}
                         disabled={disabled}
                         onClick={() => toggleMcpConnection(ref.connection_id)}
                       >
@@ -672,9 +696,9 @@ export function AgentFields({
                   </div>
                   <div className="agent-inline-mcp-controls">
                     <label>
-                      Selezione tool MCP
+                      {tr('Selezione tool MCP', 'MCP tool selection')}
                       <select
-                        aria-label={`Selezione tool MCP ${meta?.name ?? ref.connection_id}`}
+                        aria-label={tr(`Selezione tool MCP ${meta?.name ?? ref.connection_id}`, `MCP tool selection ${meta?.name ?? ref.connection_id}`)}
                         disabled={disabled}
                         value={ref.tools_selection}
                         onChange={e =>
@@ -683,21 +707,21 @@ export function AgentFields({
                           })
                         }
                       >
-                        <option value="all">Tutti i tool consentiti</option>
-                        <option value="subset">Solo subset selezionato</option>
+                        <option value="all">{tr('Tutti i tool consentiti', 'All tools allowed')}</option>
+                        <option value="subset">{tr('Solo subset selezionato', 'Selected subset only')}</option>
                       </select>
                     </label>
                     <label className="studio-checkbox">
                       <input
                         type="checkbox"
-                        aria-label={`Consenti scritture MCP ${meta?.name ?? ref.connection_id}`}
+                        aria-label={tr(`Consenti scritture MCP ${meta?.name ?? ref.connection_id}`, `Allow MCP writes ${meta?.name ?? ref.connection_id}`)}
                         disabled={disabled}
                         checked={ref.allow_writes}
                         onChange={e =>
                           patchMcpConnection(ref.connection_id, { allow_writes: e.target.checked })
                         }
                       />
-                      Consenti tool con scritture (<code>allow_writes</code>)
+                      {tr('Consenti tool con scritture', 'Allow write tools')} (<code>allow_writes</code>)
                     </label>
                   </div>
                   {ref.tools_selection === 'subset' && (
@@ -722,7 +746,7 @@ export function AgentFields({
                                   }
                                 />
                                 <span>
-                                  {tool.name} {!readOnly && <small>(scrittura)</small>}
+                                  {tool.name} {!readOnly && <small>({tr('scrittura', 'write')})</small>}
                                 </span>
                               </label>
                             );
@@ -730,9 +754,9 @@ export function AgentFields({
                         </div>
                       )}
                       <StringListInput
-                        label="Nomi tool MCP consentiti"
+                        label={tr('Nomi tool MCP consentiti', 'Allowed MCP tool names')}
                         value={ref.allowed_tools}
-                        placeholder="es. search_docs, read_issue"
+                        placeholder={tr('es. search_docs, read_issue', 'e.g. search_docs, read_issue')}
                         disabled={disabled}
                         onChange={nextAllowed =>
                           patchMcpConnection(ref.connection_id, { allowed_tools: nextAllowed })
@@ -753,21 +777,26 @@ export function AgentFields({
       </section>
 
       {/* Effective merged tools live summary */}
-      <section className="agent-inline-summary" aria-label="Strumenti effettivi attivi">
+      <section className="agent-inline-summary" aria-label={tr('Strumenti effettivi attivi', 'Effective active tools')}>
         <div className="agent-inline-header">
           <div className="agent-inline-title">
             <ShieldCheck size={14} />
-            <h3>Strumenti effettivi attivi</h3>
+            <h3>{tr('Strumenti effettivi attivi', 'Effective active tools')}</h3>
           </div>
           <span className="tag">{effectiveSummary.items.length}</span>
         </div>
         <p className="agent-inline-hint">
-          Riepilogo deduplicato tra configurazione inline e nodi esterni collegati (
-          <code>tools</code>, <code>mcp_tools</code>, <code>tools_merge</code>).
+          {tr(
+            'Riepilogo deduplicato tra configurazione inline e nodi esterni collegati (tools, mcp_tools, tools_merge).',
+            'Deduplicated summary combining inline configuration and connected external nodes (tools, mcp_tools, tools_merge).',
+          )}
         </p>
         {effectiveSummary.items.length === 0 ? (
           <p className="searchable-picker-empty">
-            Nessuno strumento attivo. Seleziona strumenti inline o collega un nodo Strumenti / Server MCP.
+            {tr(
+              'Nessuno strumento attivo. Seleziona strumenti inline o collega un nodo Strumenti / Server MCP.',
+              'No active tools. Select inline tools or connect a Tools / MCP Server node.',
+            )}
           </p>
         ) : (
           <ul className="agent-effective-list">
@@ -779,7 +808,7 @@ export function AgentFields({
                   {item.detail && <small>{item.detail}</small>}
                 </div>
                 <span className={`tag ${item.source === 'merged' ? 'accent' : ''}`}>
-                  {SOURCE_LABELS[item.source]}
+                  {sourceLabels[item.source]}
                 </span>
               </li>
             ))}
@@ -787,34 +816,37 @@ export function AgentFields({
         )}
       </section>
 
-      {number('max_steps', kind === 'agent_loop' ? 'Passi agente per iterazione' : 'Passi massimi agente', 1, 8)}
+      {number('max_steps', kind === 'agent_loop' ? tr('Passi agente per iterazione', 'Agent steps per iteration') : tr('Passi massimi agente', 'Agent max steps'), 1, 8)}
       {number(
         'max_tool_calls',
-        kind === 'agent_loop' ? 'Chiamate strumenti per iterazione' : 'Chiamate strumenti massime',
+        kind === 'agent_loop' ? tr('Chiamate strumenti per iterazione', 'Tool calls per iteration') : tr('Chiamate strumenti massime', 'Max tool calls'),
         0,
         16,
       )}
-      {number('max_output_tokens', 'Token risposta agente', 128, 2048)}
-      {number('context_tokens', 'Budget contesto agente', 128, 8000)}
-      {number('top_k', 'Top-k agente', 1, 50)}
+      {number('max_output_tokens', tr('Token risposta agente', 'Agent response tokens'), 128, 2048)}
+      {number('context_tokens', tr('Budget contesto agente', 'Agent context budget'), 128, 8000)}
+      {number('top_k', tr('Top-k agente', 'Agent top-k'), 1, 50)}
       <label>
-        Metodo di retrieval agente
+        {tr('Metodo di retrieval agente', 'Agent retrieval mode')}
         <select
-          aria-label="Metodo di retrieval agente"
+          aria-label={tr('Metodo di retrieval agente', 'Agent retrieval mode')}
           disabled={disabled}
           value={String(value.retrieval_mode ?? 'bm25')}
           onChange={e => onChange('retrieval_mode', e.target.value)}
         >
-          <option value="bm25">Lessicale BM25</option>
-          <option value="dense">Semantica densa</option>
-          <option value="hybrid">Ibrida RRF</option>
+          <option value="bm25">{tr('Lessicale BM25', 'BM25 lexical')}</option>
+          <option value="dense">{tr('Semantica densa', 'Dense semantic')}</option>
+          <option value="hybrid">{tr('Ibrida RRF', 'Hybrid RRF')}</option>
         </select>
       </label>
-      {number('candidate_k', 'Candidati per ricerca agente', 1, 200)}
-      {number('rrf_k', 'Costante RRF agente', 1, 1000)}
-      {optionalNumber('min_score', 'Score minimo agente', -1, 0.01)}
+      {number('candidate_k', tr('Candidati per ricerca agente', 'Agent search candidates'), 1, 200)}
+      {number('rrf_k', tr('Costante RRF agente', 'Agent RRF constant'), 1, 1000)}
+      {optionalNumber('min_score', tr('Score minimo agente', 'Agent min score'), -1, 0.01)}
       <small>
-        Usato da Self-RAG, dal tool search di ReAct/Loop e dalla nuova ricerca dell’agente revisore.
+        {tr(
+          'Usato da Self-RAG, dal tool search di ReAct/Loop e dalla nuova ricerca dell’agente revisore.',
+          'Used by Self-RAG, ReAct/Loop search tool, and reviewer follow-up retrieval.',
+        )}
       </small>
       <label className="studio-checkbox">
         <input
@@ -823,57 +855,70 @@ export function AgentFields({
           checked={value.require_sources === true || kind === 'self_rag'}
           onChange={e => onChange('require_sources', e.target.checked)}
         />
-        Richiedi citazioni del corpus
+        {tr('Richiedi citazioni del corpus', 'Require corpus citations')}
       </label>
       {kind !== 'self_rag' && (
         <label>
-          Citazioni per i calcoli
+          {tr('Citazioni per i calcoli', 'Calculation citations')}
           <select
-            aria-label="Citazioni per i calcoli"
+            aria-label={tr('Citazioni per i calcoli', 'Calculation citations')}
             disabled={disabled}
             value={String(value.citation_policy ?? 'corpus')}
             onChange={e => onChange('citation_policy', e.target.value)}
           >
-            <option value="corpus">Richiedi le fonti come per le altre risposte</option>
-            <option value="corpus_or_calculator">Accetta il numero verificato dalla calcolatrice</option>
+            <option value="corpus">{tr('Richiedi le fonti come per le altre risposte', 'Require sources like other answers')}</option>
+            <option value="corpus_or_calculator">{tr('Accetta il numero verificato dalla calcolatrice', 'Accept calculator-verified result')}</option>
           </select>
           <small>
-            Le risposte documentali mantengono l’obbligo di citazione. L’eccezione accetta soltanto il
-            numero effettivamente restituito dal tool.
+            {tr(
+              'Le risposte documentali mantengono l’obbligo di citazione. L’eccezione accetta soltanto il numero effettivamente restituito dal tool.',
+              'Document answers still require citations. This exception accepts only values returned by the calculator tool.',
+            )}
           </small>
         </label>
       )}
       <div className="architecture-note">
         <strong>
           {kind === 'self_rag'
-            ? 'Self-RAG: retrieval → bozza → critica → eventuale nuova ricerca'
+            ? tr('Self-RAG: retrieval → bozza → critica → eventuale nuova ricerca', 'Self-RAG: retrieve → draft → critique → retry retrieval')
             : kind === 'react_agent'
-              ? 'ReAct: decisione → strumento → osservazione → decisione'
-              : 'Ingressi e uscita dell’agente'}
+              ? tr('ReAct: decisione → strumento → osservazione → decisione', 'ReAct: decide → tool → observe → decide')
+              : tr('Ingressi e uscita dell’agente', 'Agent inputs and output')}
         </strong>
         <p>
           {kind === 'self_rag'
-            ? 'Indice obbligatorio: recupera fonti automaticamente e verifica ogni bozza. Le porte condivise con ReAct permettono di sostituire l’architettura senza rifare i collegamenti.'
+            ? tr(
+                'Indice obbligatorio: recupera fonti automaticamente e verifica ogni bozza. Le porte condivise con ReAct permettono di sostituire l’architettura senza rifare i collegamenti.',
+                'Index required: retrieves sources automatically and verifies each draft. Shared ports with ReAct let you swap architectures without rewiring.',
+              )
             : kind === 'react_agent'
-              ? 'Indice opzionale: sceglie gli strumenti dalla lista collegata o configurata inline. Non esegue una ricerca automatica né una critica obbligatoria della risposta.'
-              : 'La porta precedente riceve una risposta da un altro agente. Puoi configurare skill, tool e MCP direttamente qui o tramite nodi collegati.'}
+              ? tr(
+                  'Indice opzionale: sceglie gli strumenti dalla lista collegata o configurata inline. Non esegue una ricerca automatica né una critica obbligatoria della risposta.',
+                  'Index optional: picks tools from connected or inline list. Does not auto-retrieve or enforce a draft critique step.',
+                )
+              : tr(
+                  'La porta precedente riceve una risposta da un altro agente. Puoi configurare skill, tool e MCP direttamente qui o tramite nodi collegati.',
+                  'The previous port receives an answer from another agent. Configure skills, tools, and MCP directly here or via connected nodes.',
+                )}
         </p>
       </div>
       <details className="agent-memory-settings">
-        <summary>Memoria dell’agente</summary>
+        <summary>{tr('Memoria dell’agente', 'Agent memory')}</summary>
         <p>
-          Usa la memoria della chat attiva. Senza una chat selezionata non vengono inclusi turni
-          precedenti. La memoria dà contesto conversazionale e non sostituisce le fonti citabili.
+          {tr(
+            'Usa la memoria della chat attiva. Senza una chat selezionata non vengono inclusi turni precedenti. La memoria dà contesto conversazionale e non sostituisce le fonti citabili.',
+            'Uses the active chat memory. Without a selected chat, no previous turns are included. Memory provides conversational context and does not replace citable sources.',
+          )}
         </p>
         <label className="studio-checkbox">
           <input
             type="checkbox"
-            aria-label="Memoria propria dell’agente"
+            aria-label={tr('Memoria propria dell’agente', 'Agent custom memory')}
             disabled={disabled}
             checked={value.memory != null}
             onChange={e => onChange('memory', e.target.checked ? {} : null)}
           />
-          Impostazioni memoria proprie del nodo
+          {tr('Impostazioni memoria proprie del nodo', 'Node-specific memory settings')}
         </label>
         {value.memory != null && (
           <MemoryFields
@@ -911,6 +956,7 @@ export function ToolFields({
   onRegistryChange?: () => void;
   allowLocalExecution?: boolean;
 }) {
+  const { tr } = useUIPreferences();
   if (kind === 'mcp_tools') {
     return (
       <MCPConnections
@@ -923,15 +969,15 @@ export function ToolFields({
     );
   }
   if (kind !== 'tools') {
-    return <small>Collega i due gruppi alle porte A e B. L’uscita contiene gli strumenti di entrambi.</small>;
+    return <small>{tr('Collega i due gruppi alle porte A e B. L’uscita contiene gli strumenti di entrambi.', 'Connect the two groups to ports A and B. The output merges tools from both.')}</small>;
   }
   return (
     <>
-      <h3 className="tool-section-heading">Strumenti integrati</h3>
+      <h3 className="tool-section-heading">{tr('Strumenti integrati', 'Built-in tools')}</h3>
       {[
-        ['search', 'Ricerca nell’indice'],
-        ['read_document', 'Lettura documenti'],
-        ['calculator', 'Calcolatrice'],
+        ['search', tr('Ricerca nell’indice', 'Index search')],
+        ['read_document', tr('Lettura documenti', 'Read document')],
+        ['calculator', tr('Calcolatrice', 'Calculator')],
       ].map(([key, title]) => (
         <label key={key} className="studio-checkbox">
           <input
@@ -948,8 +994,10 @@ export function ToolFields({
         </label>
       ))}
       <small>
-        Ricerca e lettura usano l’indice collegato all’agente. La calcolatrice esegue solo operazioni
-        aritmetiche.
+        {tr(
+          'Ricerca e lettura usano l’indice collegato all’agente. La calcolatrice esegue solo operazioni aritmetiche.',
+          'Search and read_document use the index connected to the agent. Calculator performs arithmetic only.',
+        )}
       </small>
       <EndpointTools
         selected={(value.custom_tools ?? []) as string[]}

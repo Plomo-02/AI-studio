@@ -279,7 +279,7 @@ def test_graph_rejects_wrong_query_order_and_hyde_with_bm25(lab):
         Edge(source="hyde", source_port="query", target="multi_query", target_port="query"),
         Edge(source="multi_query", source_port="query", target="retrieve", target_port="query"),
     )
-    with pytest.raises(ValueError, match="precedere"):
+    with pytest.raises(ValueError, match="precede"):
         graph.model_copy(update={"edges": edges}).validate_graph()
     assert not execution_plan(graph, index, store, EmbeddingConfig(), generate=True)["can_run"]
 
@@ -300,10 +300,17 @@ def test_new_retrieval_settings_filter_scores_sections_and_document_counts(lab):
 def test_graph_api_saves_validates_executes_and_inspects_node_snapshots(web_lab):
     index, store, counter, questions, _ = web_lab
     client = TestClient(create_app(store.root, counter=counter, questions_path=questions))
-    catalog = client.get("/api/graphs/catalog").json()["nodes"]
+    assert client.get("/api/ui-preferences").json()["locale"] == "en"
+    catalog_en = client.get("/api/graphs/catalog").json()
+    catalog = catalog_en["nodes"]
     assert {"retrieve", "self_rag", "react_agent", "decision", "complexity_router", "agent_loop"} <= {
         node["type"] for node in catalog
     }
+    assert all("account" not in (n["description"] + n["label"]).lower() for n in catalog)
+    assert catalog_en["templates"][0]["label"] == "Baseline RAG"
+    catalog_it = client.get("/api/graphs/catalog?locale=it").json()
+    assert catalog_it["templates"][0]["label"] == "RAG di base"
+    assert any(n["label"] == "Risposta" for n in catalog_it["nodes"])
     graph = client.get("/api/graphs/template/baseline").json()
     plan = client.post("/api/graphs/validate", json={"graph": graph, "generate": False}).json()
     assert plan["can_run"] and plan["max_api_calls_estimate"] == 0

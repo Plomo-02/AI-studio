@@ -13,10 +13,17 @@ from raglab.embeddings import EmbeddingConfig, resolve_embedding_config
 from raglab.endpoint_tools import endpoint
 from raglab.generation import DEFAULT_MODEL, ConfigurationError
 from raglab.graph_studio import node_catalog, node_model
-from raglab.graphs import Graph
+from raglab.graphs import Graph, graph_requires_index, node_requires_llm
+from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.models import Contract
 from raglab.pipeline_models import split_provider_override
-from raglab.providers import list_providers, load_roles, public_profile, resolve_client_config
+from raglab.providers import (
+    BUILTIN_OPENROUTER_ID,
+    list_providers,
+    load_roles,
+    public_profile,
+    resolve_client_config,
+)
 from raglab.python_tools import get_python_tool
 from raglab.runtime import option, settings
 from raglab.skills_store import get_skill
@@ -32,7 +39,7 @@ class ExportRequest(Contract):
     max_estimated_tokens: int = Field(default=100000, ge=1000, le=500000)
     include_last_run: bool = False
     run_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
-    locale: Literal["it", "en"] = "it"
+    locale: Literal["it", "en"] = "en"
 
 
 def _tr(locale: str, it_text: str, en_text: str) -> str:
@@ -100,9 +107,16 @@ def _document_parse_reports(index):
     return reports
 
 
-def _sanitized_providers_section(store) -> dict:
+def _sanitized_providers_section(
+    store,
+    *,
+    used_roles: set[str],
+    used_provider_ids: set[str],
+) -> dict:
     profiles = []
     for profile in list_providers(store):
+        if profile.id not in used_provider_ids:
+            continue
         summary = public_profile(profile)
         header_keys = sorted(profile.custom_headers.keys())
         profiles.append(
@@ -123,8 +137,15 @@ def _sanitized_providers_section(store) -> dict:
                 "custom_header_keys": header_keys,
             }
         )
+    all_roles = load_roles(store).model_dump(mode="json")
+    filtered_roles: dict = {}
+    for role_name in ("generation", "embedding", "vision", "rerank"):
+        if role_name not in used_roles:
+            continue
+        filtered_roles[f"{role_name}_provider_id"] = all_roles.get(f"{role_name}_provider_id")
+        filtered_roles[f"{role_name}_model"] = all_roles.get(f"{role_name}_model")
     return {
-        "roles": load_roles(store).model_dump(mode="json"),
+        "roles": filtered_roles,
         "profiles": profiles,
     }
 
@@ -355,11 +376,11 @@ def _kg_vector_summary(store, kg_id, embedding_config):
 
 
 def _collect_knowledge_graphs(graph, order, base, store, locale: str = "it"):
+    order_set = set(order)
     by_id = {n.id: n for n in graph.nodes}
     kgs = {}
-    warnings = []
     for node in graph.nodes:
-        if node.type != "graph_retrieve":
+        if node.id not in order_set or node.type != "graph_retrieve":
             continue
         kg_id = node.parameters.get("knowledge_graph_id")
         index_edge = next((e for e in graph.edges if e.target == node.id and e.target_port == "index"), None)
@@ -370,35 +391,15 @@ def _collect_knowledge_graphs(graph, order, base, store, locale: str = "it"):
         )
         target_index_id = ref_index_id or (base.id if base is not None else None)
         if kg_id:
-            try:
-                kg = store.load_knowledge_graph(kg_id)
-                kgs[kg.id] = kg
-            except ValueError as error:
-                if node.id not in order:
-                    warnings.append(
-                        _tr(
-                            locale,
-                            f"Nota (nodo escluso `{node.id}`): grafo GraphRAG `{kg_id}` "
-                            f"non disponibile ({error}).",
-                            f"Note (excluded node `{node.id}`): GraphRAG graph `{kg_id}` "
-                            f"unavailable ({error}).",
-                        )
-                    )
-                else:
-                    raise
+            kg = store.load_knowledge_graph(kg_id)
+            kgs[kg.id] = kg
         elif target_index_id:
             try:
                 kg = store.load_knowledge_graph(None, index_id=target_index_id)
                 kgs[kg.id] = kg
             except ValueError:
                 pass
-    for item in store.list_knowledge_graphs():
-        if item["id"] not in kgs:
-            try:
-                kgs[item["id"]] = store.load_knowledge_graph(item["id"])
-            except ValueError:
-                pass
-    return list(kgs.values()), warnings
+    return list(kgs.values()), []
 
 
 def _resolve_last_run(store, run_id: str | None):
@@ -547,12 +548,109 @@ def _load_for_node(fn, store, identifier, label, active_node, rows, locale: str 
         return None
 
 
+def _used_roles_and_providers(
+    active_nodes,
+    active_edges,
+    used_indexes,
+    uses_index: bool,
+    roles,
+    body,
+    kgs,
+    store,
+) -> tuple[set[str], set[str]]:
+    """Determine strictly which AI roles and provider IDs are actually used by the active result path."""
+    active_types = {n.type for n in active_nodes}
+    used_roles: set[str] = set()
+    used_provider_ids: set[str] = set()
+
+    if any(node_requires_llm(n, generate=body.generate) for n in active_nodes):
+        used_roles.add("generation")
+
+    if "rerank" in active_types:
+        used_roles.add("rerank")
+
+    uses_embeddings = False
+    for node in active_nodes:
+        params = node.parameters or {}
+        if node.type == "retrieve":
+            mode = params.get("mode", "bm25")
+            if mode in {"dense", "hybrid"}:
+                uses_embeddings = True
+        elif node.type == "mmr":
+            uses_embeddings = True
+        elif node.type == "graph_retrieve":
+            gr_cfg = GraphRetrievalConfig.model_validate(params)
+            if gr_cfg.seed_mode != "lexical" or gr_cfg.chunk_mode in {"dense", "hybrid"}:
+                uses_embeddings = True
+        elif node.type == "graph_agent":
+            uses_embeddings = True
+        elif node.type in AGENTS:
+            has_idx = any(e.target == node.id and e.target_port == "index" for e in active_edges)
+            if (node.type == "self_rag" or has_idx) and params.get("retrieval_mode", "bm25") != "bm25":
+                uses_embeddings = True
+        mem = params.get("memory")
+        if isinstance(mem, dict) and mem.get("strategy") in {"retrieval", "hybrid"}:
+            if mem.get("retrieval_mode", "bm25") != "bm25":
+                uses_embeddings = True
+
+    if kgs:
+        for kg in kgs:
+            if store.find_any_vector_index(kg.id) is not None:
+                uses_embeddings = True
+
+    if uses_embeddings:
+        used_roles.add("embedding")
+
+    if uses_index:
+        for idx in used_indexes:
+            for doc in idx.documents:
+                rep = getattr(doc, "parse_report", None) or {}
+                cfg = rep.get("config") or {}
+                if cfg.get("mode") in {"vision", "openrouter_pdf"} or cfg.get("image_strategy") in {
+                    "caption",
+                    "ocr_and_caption",
+                }:
+                    used_roles.add("vision")
+                    pid = cfg.get("provider_id")
+                    if isinstance(pid, str) and pid:
+                        used_provider_ids.add(pid)
+        if roles.vision_provider_id or roles.vision_model:
+            if any(
+                getattr(doc, "format", None) == "pdf" or bool(getattr(doc, "parse_report", None))
+                for idx in used_indexes
+                for doc in idx.documents
+            ):
+                used_roles.add("vision")
+
+    for role_name in used_roles:
+        role_pid = getattr(roles, f"{role_name}_provider_id", None)
+        used_provider_ids.add(role_pid or BUILTIN_OPENROUTER_ID)
+
+    for node in active_nodes:
+        params = node.parameters or {}
+        for key in ("provider_id", "reviewer_provider_id"):
+            pid = params.get(key)
+            if isinstance(pid, str) and pid:
+                used_provider_ids.add(pid)
+        mem = params.get("memory")
+        if isinstance(mem, dict) and isinstance(mem.get("provider_id"), str) and mem["provider_id"]:
+            used_provider_ids.add(mem["provider_id"])
+
+    return used_roles, used_provider_ids
+
+
 def technical_document(body, store):
     from raglab.graph_revisions import safe_graph_snapshot
 
-    locale = getattr(body, "locale", "it")
+    locale = getattr(body, "locale", "en")
     graph = body.graph.normalized()
     order = graph.validate_graph()
+    active_ids = set(order)
+    active_nodes = [n for n in graph.nodes if n.id in active_ids]
+    active_types = {n.type for n in active_nodes}
+    active_edges = [e for e in graph.edges if e.source in active_ids and e.target in active_ids]
+    uses_index = graph_requires_index(graph, active_ids)
+
     if body.index_id:
         base = store.load_index(body.index_id)
     else:
@@ -560,7 +658,7 @@ def technical_document(body, store):
             base = store.load_index()
         except ValueError:
             base = None
-    catalog = {n["type"]: n for n in node_catalog()}
+    catalog = {n["type"]: n for n in node_catalog(locale)}
     roles = load_roles(store)
     try:
         llm = resolve_client_config(store, role="generation").model_dump(
@@ -571,6 +669,7 @@ def technical_document(body, store):
             "model": roles.generation_model or option("RAG_LLM_MODEL", DEFAULT_MODEL),
             "configuration": _tr(locale, "Credenziali da configurare", "Credentials to be configured"),
         }
+
     rows = [
         _tr(locale, f"# Scheda tecnica — {body.name}", f"# Technical Sheet — {body.name}"),
         "",
@@ -579,12 +678,9 @@ def technical_document(body, store):
         _tr(
             locale,
             "Ricostruire questa pipeline conservando il comportamento e tutte le configurazioni. "
-            "Il grafo JSON in fondo è la fonte dei collegamenti. I riferimenti agli indici e "
-            "alle connessioni "
-            "sono locali al workspace: ricreare i servizi nel progetto di destinazione e rimapparne gli ID.",
-            "Rebuild this pipeline while preserving its exact behavior and full configuration. "
-            "The JSON graph at the bottom is the source of truth for connections. Index and connection "
-            "references are workspace-local: recreate services in the target project and remap their IDs.",
+            "Il grafo JSON in fondo è la fonte dei collegamenti.",
+            "Rebuild this pipeline while preserving its exact behavior and active configuration. "
+            "The JSON graph at the bottom is the source of truth for connections.",
         ),
         "",
         _tr(locale, "## Contratto di esecuzione", "## Execution contract"),
@@ -601,76 +697,140 @@ def technical_document(body, store):
         ),
         _tr(
             locale,
-            "- Ordine dei predecessori del risultato: " + " → ".join(order) + ".",
-            "- Result predecessors topological order: " + " → ".join(order) + ".",
+            "- Ordine topologico dei nodi attivi: " + " → ".join(order) + ".",
+            "- Active nodes topological order: " + " → ".join(order) + ".",
         ),
         _tr(
             locale,
             "- DAG esterno, massimo 64 nodi e 192 frecce; un solo collegamento per porta di ingresso.",
             "- Outer DAG, up to 64 nodes and 192 edges; at most one connection per input port.",
         ),
-        _tr(
-            locale,
-            "- I nodi scollegati dal risultato non vengono eseguiti. Una porta collegata che riceve null "
-            "disattiva il ramo; una lista vuota di chunk resta invece un dato valido.",
-            "- Nodes disconnected from the result are skipped. A connected port receiving null "
-            "disables that branch; an empty chunk list remains valid data.",
-        ),
-        _tr(
-            locale,
-            "- Seleziona risposta usa A se disponibile, poi B. Le unioni di evidenze deduplicano i chunk.",
-            "- Answer selector picks A when available, otherwise B. Evidence unions deduplicate chunks.",
-        ),
-        _tr(
-            locale,
-            "- La porta modello prevale sul modello locale. Gli agenti non ereditano tool "
-            "attraverso domanda o risposta.",
-            "- The model input port overrides the local node model. Agents do not inherit tools "
-            "across query or answer ports.",
-        ),
-        _tr(
-            locale,
-            "- ReAct alterna azioni e osservazioni. Self-RAG richiede l’indice, recupera "
-            "prima della bozza e applica la critica.",
-            "- ReAct alternates actions and observations. Self-RAG requires an index, retrieves "
-            "before drafting, and applies self-critique.",
-        ),
-        _tr(
-            locale,
-            "- Loop agentico ripete agente e revisore internamente: passa risposta, evidenze e feedback, "
-            "si ferma all’accettazione o al limite configurato.",
-            "- Agentic Loop repeats agent and reviewer internally: passes answer, evidence, and feedback, "
-            "stopping on acceptance or configured iteration cap.",
-        ),
-        _tr(
-            locale,
-            "- L’arresto è cooperativo prima della prossima azione; le richieste già inviate "
-            "terminano normalmente.",
-            "- Cancellation is cooperative before the next action; in-flight requests finish normally.",
-        ),
-        "",
-        _tr(locale, "## Documenti e versioni di indice", "## Documents and index versions"),
-        "",
     ]
-    references = [n for n in graph.nodes if n.type == "index_ref"]
-    if not references:
-        if base is not None:
-            rows.append(
-                _tr(
-                    locale,
-                    "Indice di base del workspace: `" + base.id + "`.",
-                    "Default workspace index: `" + base.id + "`.",
-                )
+    if "answer_merge" in active_types:
+        rows.append(
+            _tr(
+                locale,
+                "- Seleziona risposta usa A se disponibile, poi B.",
+                "- Answer selector picks A when available, otherwise B.",
             )
+        )
+    if "evidence_merge" in active_types:
+        rows.append(
+            _tr(
+                locale,
+                "- Le unioni di evidenze deduplicano i chunk.",
+                "- Evidence unions deduplicate chunks.",
+            )
+        )
+    if any(e.target_port == "model" for e in active_edges):
+        rows.append(
+            _tr(
+                locale,
+                "- La porta modello prevale sul modello locale.",
+                "- The model input port overrides the local node model.",
+            )
+        )
+    if "react_agent" in active_types:
+        rows.append(
+            _tr(
+                locale,
+                "- ReAct alterna azioni e osservazioni entro il limite di passi e chiamate strumenti.",
+                "- ReAct alternates actions and observations within configured step and tool-call limits.",
+            )
+        )
+    if "self_rag" in active_types:
+        rows.append(
+            _tr(
+                locale,
+                "- Self-RAG richiede l’indice, recupera prima della bozza e applica la critica.",
+                "- Self-RAG requires an index, retrieves before drafting, and applies self-critique.",
+            )
+        )
+    if "agent_loop" in active_types:
+        rows.append(
+            _tr(
+                locale,
+                "- Loop agentico ripete agente e revisore internamente: passa risposta, evidenze e feedback, "
+                "si ferma all’accettazione o al limite configurato.",
+                "- Agentic Loop repeats agent and reviewer internally: passes answer, evidence, "
+                "and feedback, stopping on acceptance or configured iteration cap.",
+            )
+        )
+    rows.append(
+        _tr(
+            locale,
+            "- L’arresto è cooperativo prima della prossima azione; le richieste già inviate terminano "
+            "normalmente.",
+            "- Cancellation is cooperative before the next action; in-flight requests finish normally.",
+        )
+    )
+
+    used_indexes = []
+    references = [n for n in active_nodes if n.type == "index_ref"]
+    if uses_index:
+        rows += ["", _tr(locale, "## Documenti e versioni di indice", "## Documents and index versions"), ""]
+        if not references:
+            if base is not None:
+                used_indexes.append(base)
+                rows.append(
+                    _tr(
+                        locale,
+                        "Indice di base del workspace: `" + base.id + "`.",
+                        "Default workspace index: `" + base.id + "`.",
+                    )
+                )
+                rows += [
+                    _tr(
+                        locale,
+                        "Configurazione del chunking (indice di base):",
+                        "Chunking configuration (default index):",
+                    ),
+                    block(base.chunk_config.model_dump(mode="json")),
+                ]
+                if parsed := _document_parse_reports(base):
+                    rows += [
+                        _tr(
+                            locale,
+                            "Configurazione e stato del parsing dei documenti:",
+                            "Document parsing configuration and status:",
+                        ),
+                        block(parsed),
+                    ]
+            else:
+                rows.append(
+                    _tr(
+                        locale,
+                        "Modalità bozza: nessun indice creato nel workspace.",
+                        "Draft mode: no index created in this workspace yet.",
+                    )
+                )
+        for node in references:
+            target_id = node.parameters.get("index_id")
+            index = store.load_index(target_id) if target_id else base
+            if index is None:
+                rows += [
+                    f"### {node.id}",
+                    _tr(
+                        locale,
+                        "Modalità bozza: nessun indice associato (verrà usato l’indice attivo quando "
+                        "disponibile).",
+                        "Draft mode: no index attached (the active index will be used once available).",
+                    ),
+                ]
+                continue
+            used_indexes.append(index)
             rows += [
+                f"### {node.id}",
                 _tr(
                     locale,
-                    "Configurazione del chunking (indice di base):",
-                    "Chunking configuration (default index):",
+                    f"Indice `{index.id}`; {len(index.documents)} documenti, {len(index.chunks)} chunk.",
+                    f"Index `{index.id}`; {len(index.documents)} documents, {len(index.chunks)} chunks.",
                 ),
-                block(base.chunk_config.model_dump(mode="json")),
+                _tr(locale, "Documenti: ", "Documents: ") + ", ".join(d.name for d in index.documents) + ".",
+                _tr(locale, "Configurazione del chunking:", "Chunking configuration:"),
+                block(index.chunk_config.model_dump(mode="json")),
             ]
-            if parsed := _document_parse_reports(base):
+            if parsed := _document_parse_reports(index):
                 rows += [
                     _tr(
                         locale,
@@ -679,87 +839,35 @@ def technical_document(body, store):
                     ),
                     block(parsed),
                 ]
-        else:
-            rows.append(
-                _tr(
-                    locale,
-                    "Modalità bozza: nessun indice creato nel workspace.",
-                    "Draft mode: no index created in this workspace yet.",
-                )
-            )
-    for node in references:
-        target_id = node.parameters.get("index_id")
-        try:
-            index = store.load_index(target_id) if target_id else base
-        except ValueError as error:
-            if node.id not in order:
-                rows += [
-                    f"### {node.id}",
-                    _tr(
-                        locale,
-                        f"Avviso (nodo escluso dal risultato): indice `{target_id}` "
-                        f"non disponibile ({error}).",
-                        f"Warning (excluded from result): index `{target_id}` unavailable ({error}).",
-                    ),
-                ]
-                continue
-            raise
-        if index is None:
-            rows += [
-                f"### {node.id}",
-                _tr(
-                    locale,
-                    "Modalità bozza: nessun indice associato "
-                    "(verrà usato l’indice attivo quando disponibile).",
-                    "Draft mode: no index attached (the active index will be used once available).",
-                ),
-            ]
-            continue
-        rows += [
-            f"### {node.id}",
-            _tr(
-                locale,
-                f"Indice `{index.id}`; {len(index.documents)} documenti, {len(index.chunks)} chunk.",
-                f"Index `{index.id}`; {len(index.documents)} documents, {len(index.chunks)} chunks.",
-            ),
-            _tr(locale, "Documenti: ", "Documents: ") + ", ".join(d.name for d in index.documents) + ".",
-            _tr(locale, "Configurazione del chunking:", "Chunking configuration:"),
-            block(index.chunk_config.model_dump(mode="json")),
-        ]
-        if parsed := _document_parse_reports(index):
-            rows += [
-                _tr(
-                    locale,
-                    "Configurazione e stato del parsing dei documenti:",
-                    "Document parsing configuration and status:",
-                ),
-                block(parsed),
-            ]
-    current_settings = settings.get()
-    if (store.root / "parsing-defaults.json").is_file() or (
-        isinstance(current_settings, dict) and "parsing_defaults" in current_settings
-    ):
-        from raglab.pdf_models import current_parsing_defaults
+        current_settings = settings.get()
+        if (store.root / "parsing-defaults.json").is_file() or (
+            isinstance(current_settings, dict) and "parsing_defaults" in current_settings
+        ):
+            from raglab.pdf_models import current_parsing_defaults
 
-        parsing_defaults = current_parsing_defaults(store).model_dump(mode="json")
-        rows += [
-            _tr(
-                locale,
-                "Configurazione predefinita di parsing (workspace):",
-                "Default parsing configuration (workspace):",
-            ),
-            block(parsing_defaults),
-        ]
+            parsing_defaults = current_parsing_defaults(store).model_dump(mode="json")
+            rows += [
+                _tr(
+                    locale,
+                    "Configurazione predefinita di parsing (workspace):",
+                    "Default parsing configuration (workspace):",
+                ),
+                block(parsing_defaults),
+            ]
 
     try:
         embedding_config = resolve_embedding_config(store)
     except ConfigurationError:
         embedding_config = EmbeddingConfig.from_env()
     vision_model = roles.vision_model or (option("vision_model", "").strip() or None)
-    providers_summary = _sanitized_providers_section(store)
-    kgs, kg_warnings = _collect_knowledge_graphs(graph, order, base, store, locale=locale)
-    has_graphrag_nodes = any(n.type in {"graph_retrieve", "graph_agent"} for n in graph.nodes)
-    if kgs or has_graphrag_nodes:
+
+    has_graphrag_nodes = bool({"graph_retrieve", "graph_agent"} & active_types)
+    kgs, kg_warnings = (
+        _collect_knowledge_graphs(graph, order, base, store, locale=locale)
+        if has_graphrag_nodes
+        else ([], [])
+    )
+    if has_graphrag_nodes:
         rows += ["", _tr(locale, "## Configurazione GraphRAG", "## GraphRAG Configuration"), ""]
         rows.extend(kg_warnings)
         if not kgs:
@@ -786,36 +894,43 @@ def technical_document(body, store):
                 block(_kg_vector_summary(store, kg.id, embedding_config)),
             ]
 
+    used_roles, used_provider_ids = _used_roles_and_providers(
+        active_nodes, active_edges, used_indexes, uses_index, roles, body, kgs, store
+    )
+    providers_summary = _sanitized_providers_section(
+        store, used_roles=used_roles, used_provider_ids=used_provider_ids
+    )
+    if providers_summary["profiles"] or providers_summary["roles"]:
+        rows += [
+            "",
+            _tr(locale, "## Profili AI e ruoli utilizzati", "## AI Profiles and used roles"),
+            "",
+            block(providers_summary),
+        ]
+
+    global_summary = {
+        **({"generation": llm} if "generation" in used_roles else {}),
+        **({"embedding": embedding_config.model_dump(mode="json")} if "embedding" in used_roles else {}),
+        **({"vision_model": vision_model} if "vision" in used_roles and vision_model else {}),
+        **(
+            {"execute_generate_nodes": body.generate}
+            if "generate" in active_types
+            else {}
+        ),
+        "max_api_calls": body.max_api_calls,
+        "max_estimated_tokens": body.max_estimated_tokens,
+    }
     rows += [
-        "",
-        _tr(locale, "## Profili AI e ruoli predefiniti", "## AI Profiles and default roles"),
-        "",
-        block(providers_summary),
         "",
         _tr(locale, "## Modelli globali e limiti della run", "## Global models and run limits"),
         "",
-        block(
-            {
-                "generation": llm,
-                "embedding": embedding_config.model_dump(mode="json"),
-                **({"vision_model": vision_model} if vision_model else {}),
-                "execute_generate_nodes": body.generate,
-                "max_api_calls": body.max_api_calls,
-                "max_estimated_tokens": body.max_estimated_tokens,
-            }
-        ),
-        _tr(
-            locale,
-            "Un modello nullo nel nodo usa il modello globale; una porta modello collegata ha precedenza.",
-            "A null node model falls back to the global model; a connected model port takes precedence.",
-        ),
+        block(global_summary),
         "",
         _tr(locale, "## Nodi e configurazioni effettive", "## Nodes and effective configurations"),
         "",
     ]
-    active_nodes = set(order)
-    for node in graph.nodes:
-        active_node = node.id in active_nodes
+    for node in active_nodes:
+        active_node = True
         definition = catalog[node.type]
         values = {**definition["defaults"], **node.parameters}
         model = node_model(node.type)
@@ -834,11 +949,7 @@ def technical_document(body, store):
             f"### {node.id} — {definition['label']}",
             definition["description"],
             _tr(locale, "Stato nel piano: ", "Plan status: ")
-            + (
-                _tr(locale, "raggiunge il risultato.", "reaches result.")
-                if active_node
-                else _tr(locale, "escluso dal risultato.", "excluded from result.")
-            ),
+            + _tr(locale, "attivo sul risultato.", "reaches result."),
             _tr(locale, "Ingressi: ", "Inputs: ")
             + "; ".join(
                 f"{p}: {t}"
@@ -926,7 +1037,7 @@ def technical_document(body, store):
                     block(remote),
                 ]
     rows += ["", _tr(locale, "## Collegamenti espliciti", "## Explicit connections"), ""]
-    rows.extend(f"- `{e.source}.{e.source_port}` → `{e.target}.{e.target_port}`." for e in graph.edges)
+    rows.extend(f"- `{e.source}.{e.source_port}` → `{e.target}.{e.target_port}`." for e in active_edges)
     rows += ["", _tr(locale, "## Memoria e servizi esterni", "## Memory and external services"), ""]
     if body.conversation_id:
         session = store.load_conversation(body.conversation_id)

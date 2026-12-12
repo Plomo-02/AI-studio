@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, FileUp, LoaderCircle, Pencil, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import { api } from './api';
 import { SearchablePicker, type PickerItem } from './SearchablePicker';
+import { useUIPreferences } from './uiPreferences';
 
 export type SkillItem = {
   id: string;
@@ -14,13 +15,13 @@ export type SkillItem = {
 };
 
 const SAMPLE_SKILL_MD = `---
-name: mia-skill
-description: Descrivi quando l'agente deve attivare questa skill.
+name: my-skill
+description: Describe when the agent should load this skill.
 ---
 
-# Istruzioni
+# Instructions
 
-1. Definisci i passi operativi chiari per l'agente.
+1. Define clear operational steps for the agent.
 `;
 
 export function SkillsPanel({
@@ -30,6 +31,7 @@ export function SkillsPanel({
   disabled: boolean;
   onRegistryChange?: () => void;
 }) {
+  const { tr } = useUIPreferences();
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,7 +80,7 @@ export function SkillsPanel({
         if (rows.length > 0) setSelectedId(rows[0].id);
       })
       .catch(e => {
-        if (active) setError(e instanceof Error ? e.message : 'Errore caricamento Skill');
+        if (active) setError(e instanceof Error ? e.message : tr('Errore caricamento Skill', 'Failed to load Skills'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -123,10 +125,10 @@ export function SkillsPanel({
       await reload(saved.id);
       setFormOpen(false);
       setEditingId(null);
-      setNotice(`Skill «${saved.name}» salvata.`);
+      setNotice(tr(`Skill «${saved.name}» salvata.`, `Skill «${saved.name}» saved.`));
       onRegistryChange?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Salvataggio Skill non riuscito.');
+      setError(e instanceof Error ? e.message : tr('Salvataggio Skill non riuscito.', 'Failed to save Skill.'));
     } finally {
       setBusy(false);
     }
@@ -143,10 +145,10 @@ export function SkillsPanel({
       });
       await reload(saved.id);
       setImportOpen(false);
-      setNotice(`Skill «${saved.name}» importata da ${importFilename || 'SKILL.md'}.`);
+      setNotice(tr(`Skill «${saved.name}» importata da ${importFilename || 'SKILL.md'}.`, `Skill «${saved.name}» imported from ${importFilename || 'SKILL.md'}.`));
       onRegistryChange?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Importazione SKILL.md non riuscita.');
+      setError(e instanceof Error ? e.message : tr('Importazione SKILL.md non riuscita.', 'SKILL.md import failed.'));
     } finally {
       setBusy(false);
     }
@@ -163,10 +165,10 @@ export function SkillsPanel({
       const saved = await api.post<SkillItem>('/api/skills/import', formData);
       await reload(saved.id);
       setImportOpen(false);
-      setNotice(`Skill «${saved.name}» importata dal file ${file.name}.`);
+      setNotice(tr(`Skill «${saved.name}» importata dal file ${file.name}.`, `Skill «${saved.name}» imported from file ${file.name}.`));
       onRegistryChange?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Upload file SKILL.md non riuscito.');
+      setError(e instanceof Error ? e.message : tr('Upload file SKILL.md non riuscito.', 'SKILL.md file upload failed.'));
     } finally {
       setBusy(false);
     }
@@ -188,10 +190,10 @@ export function SkillsPanel({
         setFormOpen(false);
         setEditingId(null);
       }
-      setNotice(`Skill «${skill.name}» eliminata.`);
+      setNotice(tr(`Skill «${skill.name}» eliminata.`, `Skill «${skill.name}» deleted.`));
       onRegistryChange?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Eliminazione Skill non riuscita.');
+      setError(e instanceof Error ? e.message : tr('Eliminazione Skill non riuscita.', 'Failed to delete Skill.'));
     } finally {
       setBusy(false);
     }
@@ -206,7 +208,7 @@ export function SkillsPanel({
           label: skill.name,
           description: skill.description,
           category: hasMetadata ? 'tagged' : 'standard',
-          categoryLabel: hasMetadata ? 'Con metadati' : 'Standard',
+          categoryLabel: hasMetadata ? tr('Con metadati', 'With metadata') : 'Standard',
           badge: 'SKILL.md',
           badgeTone: 'green',
           meta: skill.filename ?? 'SKILL.md',
@@ -218,16 +220,19 @@ export function SkillsPanel({
           ],
         };
       }),
-    [skills],
+    [skills, tr],
   );
 
   return (
     <div className="integration-settings">
       <div className="setup-subpanel-header">
         <div>
-          <h3>Libreria Skill (SKILL.md)</h3>
+          <h3>{tr('Libreria Skill (SKILL.md)', 'Skill Library (SKILL.md)')}</h3>
           <p className="muted-text">
-            Pacchetti riutilizzabili con frontmatter YAML (<code>name</code>, <code>description</code>) e istruzioni Markdown.
+            {tr(
+              'Pacchetti riutilizzabili con frontmatter YAML (name, description) e istruzioni Markdown.',
+              'Reusable bundles with YAML frontmatter (name, description) and Markdown instructions.',
+            )}
           </p>
         </div>
         <div className="integration-actions">
@@ -238,11 +243,11 @@ export function SkillsPanel({
             onClick={() => {
               setError('');
               setNotice('');
-              reload().catch(e => setError(e instanceof Error ? e.message : 'Errore caricamento'));
+              reload().catch(e => setError(e instanceof Error ? e.message : tr('Errore caricamento', 'Loading error')));
             }}
           >
             <RefreshCw size={14} />
-            Aggiorna
+            {tr('Aggiorna', 'Refresh')}
           </button>
           <button
             type="button"
@@ -256,7 +261,7 @@ export function SkillsPanel({
             }}
           >
             <FileUp size={14} />
-            Importa SKILL.md
+            {tr('Importa SKILL.md', 'Import SKILL.md')}
           </button>
           <button
             type="button"
@@ -265,17 +270,17 @@ export function SkillsPanel({
             onClick={() => openEditor()}
           >
             <Plus size={14} />
-            Nuova Skill
+            {tr('Nuova Skill', 'New Skill')}
           </button>
         </div>
       </div>
 
       {loading ? (
-        <small>Caricamento libreria Skill…</small>
+        <small>{tr('Caricamento libreria Skill…', 'Loading Skill library…')}</small>
       ) : skills.length === 0 ? (
         <div className="endpoint-empty">
           <BookOpen size={18} />
-          <span>Nessuna Skill salvata. Crea una nuova Skill o importa un file SKILL.md.</span>
+          <span>{tr('Nessuna Skill salvata. Crea una nuova Skill o importa un file SKILL.md.', 'No saved Skills. Create a new Skill or import a SKILL.md file.')}</span>
         </div>
       ) : (
         <SearchablePicker
@@ -283,8 +288,8 @@ export function SkillsPanel({
           items={pickerItems}
           selectedIds={selectedId ? [selectedId] : []}
           disabled={disabled || busy}
-          ariaLabel="Libreria Skill"
-          searchPlaceholder="Cerca Skill per nome, descrizione o metadati…"
+          ariaLabel={tr('Libreria Skill', 'Skill Library')}
+          searchPlaceholder={tr('Cerca Skill per nome, descrizione o metadati…', 'Search Skills by name, description, or metadata…')}
           categoryOrder={['standard', 'tagged']}
           onSelect={id => setSelectedId(id)}
         />
@@ -302,28 +307,28 @@ export function SkillsPanel({
           <div className="endpoint-tool-actions">
             <button
               type="button"
-              aria-label={`Modifica skill ${selected.name}`}
+              aria-label={tr(`Modifica skill ${selected.name}`, `Edit skill ${selected.name}`)}
               disabled={disabled || busy}
               onClick={() => openEditor(selected)}
             >
               <Pencil size={12} />
-              Modifica
+              {tr('Modifica', 'Edit')}
             </button>
             {confirmDeleteId !== selected.id && (
               <button
                 type="button"
-                aria-label={`Elimina skill ${selected.name}`}
+                aria-label={tr(`Elimina skill ${selected.name}`, `Delete skill ${selected.name}`)}
                 disabled={disabled || busy}
                 onClick={() => setConfirmDeleteId(selected.id)}
               >
                 <Trash2 size={12} />
-                Elimina
+                {tr('Elimina', 'Delete')}
               </button>
             )}
           </div>
           {confirmDeleteId === selected.id && (
-            <div className="integration-confirm" role="group" aria-label={`Conferma eliminazione ${selected.name}`}>
-              <span>Eliminare «{selected.name}»?</span>
+            <div className="integration-confirm" role="group" aria-label={tr(`Conferma eliminazione ${selected.name}`, `Confirm delete ${selected.name}`)}>
+              <span>{tr(`Eliminare «${selected.name}»?`, `Delete «${selected.name}»?`)}</span>
               <button
                 type="button"
                 className="studio-remove"
@@ -331,7 +336,7 @@ export function SkillsPanel({
                 onClick={() => remove(selected)}
               >
                 <Trash2 size={14} />
-                Conferma eliminazione
+                {tr('Conferma eliminazione', 'Confirm delete')}
               </button>
               <button
                 type="button"
@@ -339,12 +344,12 @@ export function SkillsPanel({
                 disabled={disabled || busy}
                 onClick={() => setConfirmDeleteId(null)}
               >
-                Annulla
+                {tr('Annulla', 'Cancel')}
               </button>
             </div>
           )}
           <details className="advanced-drawer">
-            <summary>Anteprima istruzioni &amp; sorgente SKILL.md</summary>
+            <summary>{tr('Anteprima istruzioni & sorgente SKILL.md', 'Preview instructions & SKILL.md source')}</summary>
             <pre className="skill-preview-code">
               {selected.raw_markdown ?? selected.instructions}
             </pre>
@@ -355,10 +360,10 @@ export function SkillsPanel({
       {importOpen && (
         <div className="endpoint-tool-form">
           <div className="endpoint-tools-heading">
-            <h3>Importa file o testo SKILL.md</h3>
+            <h3>{tr('Importa file o testo SKILL.md', 'Import SKILL.md file or text')}</h3>
             <button
               type="button"
-              aria-label="Chiudi importazione SKILL.md"
+              aria-label={tr('Chiudi importazione SKILL.md', 'Close SKILL.md import')}
               disabled={busy}
               onClick={() => setImportOpen(false)}
             >
@@ -367,10 +372,10 @@ export function SkillsPanel({
           </div>
           <label className="secondary-button setup-upload-inline">
             <FileUp size={14} />
-            <span>Carica file .md dal computer</span>
+            <span>{tr('Carica file .md dal computer', 'Upload .md file from computer')}</span>
             <input
               type="file"
-              aria-label="Carica file SKILL.md"
+              aria-label={tr('Carica file SKILL.md', 'Upload SKILL.md file')}
               accept=".md,.markdown,text/markdown"
               disabled={disabled || busy}
               onChange={e => {
@@ -383,19 +388,19 @@ export function SkillsPanel({
             />
           </label>
           <label>
-            Nome file riferimento
+            {tr('Nome file riferimento', 'Reference filename')}
             <input
-              aria-label="Nome file SKILL.md"
+              aria-label={tr('Nome file SKILL.md', 'SKILL.md filename')}
               disabled={disabled || busy}
               value={importFilename}
               onChange={e => setImportFilename(e.target.value)}
             />
           </label>
           <label>
-            Oppure incolla il contenuto SKILL.md completo
+            {tr('Oppure incolla il contenuto SKILL.md completo', 'Or paste full SKILL.md content')}
             <textarea
               className="endpoint-schema"
-              aria-label="Contenuto SKILL.md da importare"
+              aria-label={tr('Contenuto SKILL.md da importare', 'SKILL.md content to import')}
               rows={9}
               spellCheck={false}
               disabled={disabled || busy}
@@ -411,7 +416,7 @@ export function SkillsPanel({
               onClick={importMarkdownText}
             >
               {busy ? <LoaderCircle size={14} className="spin" /> : <FileUp size={14} />}
-              Importa da testo
+              {tr('Importa da testo', 'Import from text')}
             </button>
             <button
               type="button"
@@ -419,7 +424,7 @@ export function SkillsPanel({
               disabled={busy}
               onClick={() => setImportOpen(false)}
             >
-              Chiudi
+              {tr('Chiudi', 'Close')}
             </button>
           </div>
         </div>
@@ -428,10 +433,10 @@ export function SkillsPanel({
       {formOpen && (
         <div className="endpoint-tool-form">
           <div className="endpoint-tools-heading">
-            <h3>{editingId ? 'Modifica Skill' : 'Nuova Skill'}</h3>
+            <h3>{editingId ? tr('Modifica Skill', 'Edit Skill') : tr('Nuova Skill', 'New Skill')}</h3>
             <button
               type="button"
-              aria-label="Annulla modifica Skill"
+              aria-label={tr('Annulla modifica Skill', 'Cancel Skill edit')}
               disabled={busy}
               onClick={() => {
                 setFormOpen(false);
@@ -442,9 +447,9 @@ export function SkillsPanel({
             </button>
           </div>
           <label>
-            Nome della Skill
+            {tr('Nome della Skill', 'Skill name')}
             <input
-              aria-label="Nome della Skill"
+              aria-label={tr('Nome della Skill', 'Skill name')}
               placeholder="sql-audit"
               maxLength={120}
               disabled={disabled || busy}
@@ -453,9 +458,9 @@ export function SkillsPanel({
             />
           </label>
           <label>
-            Descrizione (usata dall’agente per scegliere quando caricarla)
+            {tr('Descrizione (usata dall’agente per scegliere quando caricarla)', 'Description (used by the agent to decide when to load it)')}
             <textarea
-              aria-label="Descrizione della Skill"
+              aria-label={tr('Descrizione della Skill', 'Skill description')}
               rows={2}
               maxLength={2000}
               disabled={disabled || busy}
@@ -464,10 +469,10 @@ export function SkillsPanel({
             />
           </label>
           <label>
-            Istruzioni Markdown
+            {tr('Istruzioni Markdown', 'Markdown instructions')}
             <textarea
               className="endpoint-schema"
-              aria-label="Istruzioni Markdown della Skill"
+              aria-label={tr('Istruzioni Markdown della Skill', 'Skill Markdown instructions')}
               rows={9}
               disabled={disabled || busy}
               value={instructions}
@@ -475,11 +480,11 @@ export function SkillsPanel({
             />
           </label>
           <details className="advanced-drawer">
-            <summary>Opzioni avanzate</summary>
+            <summary>{tr('Opzioni avanzate', 'Advanced options')}</summary>
             <label>
-              Nome file esportazione
+              {tr('Nome file esportazione', 'Export filename')}
               <input
-                aria-label="Nome file esportazione Skill"
+                aria-label={tr('Nome file esportazione Skill', 'Skill export filename')}
                 disabled={disabled || busy}
                 value={filename}
                 onChange={e => setFilename(e.target.value)}
@@ -494,7 +499,7 @@ export function SkillsPanel({
               onClick={save}
             >
               {busy ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
-              Salva Skill
+              {tr('Salva Skill', 'Save Skill')}
             </button>
             <button
               type="button"
@@ -505,7 +510,7 @@ export function SkillsPanel({
                 setEditingId(null);
               }}
             >
-              Annulla
+              {tr('Annulla', 'Cancel')}
             </button>
           </div>
         </div>

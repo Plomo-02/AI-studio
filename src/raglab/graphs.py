@@ -128,9 +128,13 @@ class Graph(Contract):
             nodes.append(node)
         return {**value, "nodes": nodes, "context_compatibility": notes}
 
-    def compatibility_warnings(self):
+    def compatibility_warnings(self, locale: str = "en"):
         return [
-            f"{note.node_id}: compatibilita context v1; parametri senza effetto rimossi: "
+            _msg(
+                locale,
+                f"{note.node_id}: compatibilita context v1; parametri senza effetto rimossi: ",
+                f"{note.node_id}: context v1 compatibility; removed no-op parameters: ",
+            )
             + ", ".join(note.ignored_parameters)
             for note in self.context_compatibility
         ]
@@ -219,17 +223,39 @@ class Graph(Contract):
             errors.append(error)
 
         if not self.nodes:
-            add_error("empty_graph", "Grafo vuoto o ID dei nodi duplicati/vuoti", None)
+            add_error(
+                "empty_graph",
+                _msg(
+                    locale,
+                    "Grafo vuoto o ID dei nodi duplicati/vuoti",
+                    "Empty graph or duplicate/empty node IDs",
+                ),
+                None,
+            )
             return [], errors
 
         by_id: dict[str, Node] = {}
         seen_ids: set[str] = set()
         for node in self.nodes:
             if not node.id:
-                add_error("empty_node_id", "Grafo vuoto o ID dei nodi duplicati/vuoti", None)
+                add_error(
+                    "empty_node_id",
+                    _msg(
+                        locale,
+                        "Grafo vuoto o ID dei nodi duplicati/vuoti",
+                        "Empty graph or duplicate/empty node IDs",
+                    ),
+                    None,
+                )
             elif node.id in seen_ids:
                 add_error(
-                    "duplicate_node_id", f"Grafo vuoto o ID dei nodi duplicati/vuoti ({node.id})", node.id
+                    "duplicate_node_id",
+                    _msg(
+                        locale,
+                        f"Grafo vuoto o ID dei nodi duplicati/vuoti ({node.id})",
+                        f"Duplicate or empty node ID ({node.id})",
+                    ),
+                    node.id,
                 )
             else:
                 seen_ids.add(node.id)
@@ -240,9 +266,17 @@ class Graph(Contract):
             if model is None:
                 if node.parameters:
                     message = (
-                        f"{node.id}: il nodo {node.type} non accetta parametri"
+                        _msg(
+                            locale,
+                            f"{node.id}: il nodo {node.type} non accetta parametri",
+                            f"{node.id}: node type {node.type} accepts no parameters",
+                        )
                         if node.type in NEW_PARAMETERS
-                        else f"{node.id}: il nodo {node.type} non accetta parametri in questa versione"
+                        else _msg(
+                            locale,
+                            f"{node.id}: il nodo {node.type} non accetta parametri in questa versione",
+                            f"{node.id}: node type {node.type} accepts no parameters in this version",
+                        )
                     )
                     add_error("invalid_parameters", message, node.id)
                 return
@@ -257,14 +291,20 @@ class Graph(Contract):
                 parts = []
                 for item in exc.errors():
                     loc = ".".join(str(part) for part in item.get("loc", ()))
-                    msg = str(item.get("msg", "valore non valido"))
+                    msg = str(item.get("msg", _msg(locale, "valore non valido", "invalid value")))
                     parts.append(f"{loc}: {msg}" if loc else msg)
                 add_error("invalid_parameters", f"{node.id}: {'; '.join(parts) or str(exc)}", node.id)
 
         for node in self.nodes:
             if node.type not in allowed:
                 add_error(
-                    "unknown_node_type", f"Tipo di nodo sconosciuto per {self.kind}: {node.type}", node.id
+                    "unknown_node_type",
+                    _msg(
+                        locale,
+                        f"Tipo di nodo sconosciuto per {self.kind}: {node.type}",
+                        f"Unknown node type for {self.kind}: {node.type}",
+                    ),
+                    node.id,
                 )
             else:
                 if node.type == "condition" and not _allow_control:
@@ -580,7 +620,11 @@ class Graph(Contract):
                 existing = (
                     edge.target if edge.target in by_id else (edge.source if edge.source in by_id else None)
                 )
-                add_error("missing_edge_node", "Arco con riferimento a nodo mancante", existing)
+                add_error(
+                    "missing_edge_node",
+                    _msg(locale, "Arco con riferimento a nodo mancante", "Edge references a missing node"),
+                    existing,
+                )
                 continue
             source_node = by_id[edge.source]
             target_node = by_id[edge.target]
@@ -592,19 +636,32 @@ class Graph(Contract):
                 offending = edge.source if edge.source_port not in source_ports else edge.target
                 add_error(
                     "unknown_port",
-                    f"Porta sconosciuta nell'arco {edge.source}.{edge.source_port} "
-                    f"verso {edge.target}.{edge.target_port}. "
-                    f"Uscite {source_node.type}: {', '.join(source_ports)}; "
-                    f"ingressi {target_node.type}: {', '.join(target_ports)}",
+                    _msg(
+                        locale,
+                        f"Porta sconosciuta nell'arco {edge.source}.{edge.source_port} "
+                        f"verso {edge.target}.{edge.target_port}. "
+                        f"Uscite {source_node.type}: {', '.join(source_ports)}; "
+                        f"ingressi {target_node.type}: {', '.join(target_ports)}",
+                        f"Unknown port in edge {edge.source}.{edge.source_port} "
+                        f"to {edge.target}.{edge.target_port}. "
+                        f"{source_node.type} outputs: {', '.join(source_ports)}; "
+                        f"{target_node.type} inputs: {', '.join(target_ports)}",
+                    ),
                     offending,
                 )
                 continue
             if not compatible_port_types(source_ports[edge.source_port], target_ports[edge.target_port]):
                 add_error(
                     "incompatible_port_type",
-                    f"Porte di tipo incompatibile: {edge.source}.{edge.source_port} "
-                    f"({source_ports[edge.source_port]}) verso {edge.target}.{edge.target_port} "
-                    f"({target_ports[edge.target_port]})",
+                    _msg(
+                        locale,
+                        f"Porte di tipo incompatibile: {edge.source}.{edge.source_port} "
+                        f"({source_ports[edge.source_port]}) verso {edge.target}.{edge.target_port} "
+                        f"({target_ports[edge.target_port]})",
+                        f"Incompatible port types: {edge.source}.{edge.source_port} "
+                        f"({source_ports[edge.source_port]}) to {edge.target}.{edge.target_port} "
+                        f"({target_ports[edge.target_port]})",
+                    ),
                     edge.target,
                 )
                 continue
@@ -612,7 +669,11 @@ class Graph(Contract):
             if key in occupied:
                 add_error(
                     "duplicate_input_edge",
-                    f"Una porta di input può ricevere un solo arco ({edge.target}.{edge.target_port})",
+                    _msg(
+                        locale,
+                        f"Una porta di input può ricevere un solo arco ({edge.target}.{edge.target_port})",
+                        f"An input port can only receive one connection ({edge.target}.{edge.target_port})",
+                    ),
                     edge.target,
                 )
                 continue
@@ -632,7 +693,11 @@ class Graph(Contract):
                     queue.append(target)
         if len(order) != len(by_id):
             cycle_node = next((n.id for n in self.nodes if n.id and indegree.get(n.id, 0) > 0), None)
-            add_error("cycle", "Ciclo non consentito nel grafo RAG", cycle_node)
+            add_error(
+                "cycle",
+                _msg(locale, "Ciclo non consentito nel grafo RAG", "Cycles are not allowed in the Flowgraph"),
+                cycle_node,
+            )
 
         terminals: list[str] = []
         if self.kind == "query" and is_composable(self):
@@ -640,14 +705,24 @@ class Graph(Contract):
                 terminals = [output_node(self).id]
             except ValueError as error:
                 selected_ref = self.result_node if self.result_node in by_id else None
-                add_error("missing_terminal", str(error), selected_ref)
+                msg = str(error)
+                if locale != "it":
+                    if "Seleziona un nodo con uscita risposta" in msg:
+                        msg = "Select a node with an Answer output as the pipeline result"
+                    elif "Collega i risultati a una sola uscita finale" in msg:
+                        msg = "Connect results to a single final output; use Select Answer to merge branches"
+                add_error("missing_terminal", msg, selected_ref)
         else:
             terminal_type = "index" if self.kind == "ingestion" else "generate"
             terminals = [n.id for n in self.nodes if n.type == terminal_type]
             if len(terminals) != 1:
                 add_error(
                     "missing_terminal",
-                    "Serve esattamente un nodo terminale",
+                    _msg(
+                        locale,
+                        "Serve esattamente un nodo terminale",
+                        "Exactly one terminal node is required",
+                    ),
                     terminals[1] if len(terminals) > 1 else None,
                 )
 
@@ -666,7 +741,11 @@ class Graph(Contract):
                     if node.id and node.id not in reachable:
                         add_error(
                             "disconnected_nodes",
-                            f"Sono presenti nodi scollegati dal risultato: {node.id}",
+                            _msg(
+                                locale,
+                                f"Sono presenti nodi scollegati dal risultato: {node.id}",
+                                f"Nodes disconnected from the result node: {node.id}",
+                            ),
                             node.id,
                         )
         elif not self.result_node:
@@ -705,7 +784,15 @@ class Graph(Contract):
                     )
             for port in node_ports(node, self.kind)[0]:
                 if port not in OPTIONAL_INPUTS.get(node.type, set()) and (node.id, port) not in occupied:
-                    add_error("missing_input", f"Input obbligatorio non collegato: {node.id}.{port}", node.id)
+                    add_error(
+                        "missing_input",
+                        _msg(
+                            locale,
+                            f"Input obbligatorio non collegato: {node.id}.{port}",
+                            f"Required input not connected: {node.id}.{port}",
+                        ),
+                        node.id,
+                    )
 
         if self.kind == "query" and not is_composable(self) and all(n.type in QUERY for n in self.nodes):
             for node_type in QUERY:
@@ -714,14 +801,22 @@ class Graph(Contract):
                 if count > 1 or (node_type in {"query", "index_ref", "context", "generate"} and count != 1):
                     add_error(
                         "invalid_node_count",
-                        f"La pipeline richiede un solo nodo {node_type}",
+                        _msg(
+                            locale,
+                            f"La pipeline richiede un solo nodo {node_type}",
+                            f"Pipeline requires exactly one {node_type} node",
+                        ),
                         matching[1].id if count > 1 else None,
                     )
             retrievers = [n for n in self.nodes if n.type in {"retrieve", "graph_retrieve"}]
             if len(retrievers) != 1:
                 add_error(
                     "invalid_retriever_count",
-                    "Serve un solo retrieval: classico oppure GraphRAG",
+                    _msg(
+                        locale,
+                        "Serve un solo retrieval: classico oppure GraphRAG",
+                        "Requires a single retriever: classic Retrieval or GraphRAG",
+                    ),
                     retrievers[1].id if len(retrievers) > 1 else None,
                 )
             else:
@@ -736,13 +831,25 @@ class Graph(Contract):
                 ):
                     add_error(
                         "invalid_rewrite_order",
-                        "Rewrite deve ricevere la domanda originale e precedere gli altri trasformatori",
+                        _msg(
+                            locale,
+                            "Rewrite deve ricevere la domanda originale e precedere gli altri trasformatori",
+                            "Rewrite must receive the original question and precede other query transformers",
+                        ),
                         rewrite.id,
                     )
                 agent = next((n for n in self.nodes if n.type == "graph_agent"), None)
                 if agent:
                     if retrieve_node.type != "graph_retrieve":
-                        add_error("invalid_graph_agent", "Agent Graph richiede un nodo GraphRAG", agent.id)
+                        add_error(
+                            "invalid_graph_agent",
+                            _msg(
+                                locale,
+                                "Agent Graph richiede un nodo GraphRAG",
+                                "Agent Graph requires a GraphRAG node",
+                            ),
+                            agent.id,
+                        )
                     for port in ("query", "plan"):
                         if not any(
                             e.source == agent.id
@@ -753,7 +860,11 @@ class Graph(Contract):
                         ):
                             add_error(
                                 "invalid_graph_agent_edge",
-                                "Agent Graph deve collegare query e piano direttamente a GraphRAG",
+                                _msg(
+                                    locale,
+                                    "Agent Graph deve collegare query e piano direttamente a GraphRAG",
+                                    "Agent Graph must connect query and plan directly to GraphRAG",
+                                ),
                                 agent.id,
                             )
                 try:
@@ -775,7 +886,11 @@ class Graph(Contract):
                     if hyde_node and incompatible_hyde:
                         add_error(
                             "incompatible_hyde",
-                            "HyDE richiede retrieval denso/ibrido oppure seed GraphRAG densi/ibridi",
+                            _msg(
+                                locale,
+                                "HyDE richiede retrieval denso/ibrido oppure seed GraphRAG densi/ibridi",
+                                "HyDE requires dense/hybrid retrieval or dense/hybrid GraphRAG seeds",
+                            ),
                             hyde_node.id,
                         )
                 except ValidationError:
@@ -792,7 +907,11 @@ class Graph(Contract):
 
                     collect(multi.id)
                     if any(by_id[a].type == "hyde" for a in ancestors if a in by_id):
-                        add_error("invalid_query_order", "Multi-query deve precedere HyDE", multi.id)
+                        add_error(
+                            "invalid_query_order",
+                            _msg(locale, "Multi-query deve precedere HyDE", "Multi-query must precede HyDE"),
+                            multi.id,
+                        )
                 for edge in self.edges:
                     if (
                         edge.target in by_id
@@ -803,12 +922,50 @@ class Graph(Contract):
                     ):
                         add_error(
                             "invalid_query_input",
-                            "Generazione, MMR e reranking devono ricevere la domanda originale",
+                            _msg(
+                                locale,
+                                "Generazione, MMR e reranking devono ricevere la domanda originale",
+                                "Answer, MMR, and Reranking must receive the original question",
+                            ),
                             edge.target,
                         )
 
         active_order = [identifier for identifier in order if identifier in reachable]
         return active_order, errors
+
+
+def graph_requires_index(graph: Graph, active_ids: set[str] | None = None) -> bool:
+    """Return True iff executing the active slice of `graph` requires a workspace/node document index."""
+    if active_ids is None:
+        order, _ = graph.validate_detailed()
+        active_ids = set(order) if order else {n.id for n in graph.nodes}
+    index_node_types = {
+        "index_ref",
+        "retrieve",
+        "graph_retrieve",
+        "self_rag",
+        "graph_agent",
+        "mmr",
+        "context",
+    }
+    for node in graph.nodes:
+        if node.id not in active_ids:
+            continue
+        if node.type in index_node_types:
+            return True
+        if node.type in AGENTS and any(
+            e.target == node.id and e.target_port == "index" for e in graph.edges
+        ):
+            return True
+    return False
+
+
+def graph_requires_question(graph: Graph, active_ids: set[str] | None = None) -> bool:
+    """Return True iff executing the active slice of `graph` consumes a user question node."""
+    if active_ids is None:
+        order, _ = graph.validate_detailed()
+        active_ids = set(order) if order else {n.id for n in graph.nodes}
+    return any(n.id in active_ids and n.type == "query" for n in graph.nodes)
 
 
 def node_requires_llm(node: Node, *, generate: bool = True) -> bool:
@@ -832,6 +989,7 @@ def validate_provider_capabilities(
     generate: bool = True,
     llm_injected: bool = False,
     check_credentials: bool = False,
+    locale: str = "en",
 ) -> tuple[list[str], bool]:
     """Validate node AI provider capabilities and chat credentials against workspace profiles."""
     if store is None:
@@ -857,8 +1015,14 @@ def validate_provider_capabilities(
                 if not is_local_ml_available():
                     ready = False
                     warnings.append(
-                        f"{node.id}: La modalità cross_encoder_local richiede l'extra opzionale .[local-ml]; "
-                        "usa api_rerank, llm_rerank o il nodo mmr."
+                        f"{node.id}: "
+                        + _msg(
+                            locale,
+                            "La modalità cross_encoder_local richiede l'extra opzionale .[local-ml]; "
+                            "usa api_rerank, llm_rerank o il nodo mmr.",
+                            "Mode cross_encoder_local requires optional extra .[local-ml]; "
+                            "use api_rerank, llm_rerank, or the mmr node.",
+                        )
                     )
                 continue
             try:
@@ -870,15 +1034,27 @@ def validate_provider_capabilities(
             if configured.mode == "api_rerank" and not profile.capabilities.rerank:
                 ready = False
                 warnings.append(
-                    f"{node.id}: Il profilo AI «{profile.name}» non supporta l'endpoint /rerank; "
-                    "usa la modalità locale llm_rerank oppure il nodo mmr."
+                    f"{node.id}: "
+                    + _msg(
+                        locale,
+                        f"Il profilo AI «{profile.name}» non supporta l'endpoint /rerank; "
+                        "usa la modalità locale llm_rerank oppure il nodo mmr.",
+                        f"AI profile «{profile.name}» does not support /rerank; "
+                        "use local llm_rerank mode or the mmr node.",
+                    )
                 )
             elif configured.mode == "llm_rerank":
                 if not profile.capabilities.chat:
                     ready = False
                     warnings.append(
-                        f"{node.id}: Il profilo AI «{profile.name}» non supporta la capacità Chat "
-                        "richiesta da llm_rerank; seleziona un profilo chat oppure usa il nodo mmr."
+                        f"{node.id}: "
+                        + _msg(
+                            locale,
+                            f"Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta da "
+                            "llm_rerank; seleziona un profilo chat oppure usa il nodo mmr.",
+                            f"AI profile «{profile.name}» does not support Chat capability required by "
+                            "llm_rerank; select a chat profile or use the mmr node.",
+                        )
                     )
                 elif check_credentials and not llm_injected:
                     try:

@@ -56,6 +56,7 @@ def selected_indexes(graph, base, store):
         else base
         for n in graph.nodes
         if n.type == "index_ref" and n.id in graph.validate_graph()
+        and ((p := IndexRefConfig.model_validate(n.parameters)).index_id or base is not None)
     }
 
 
@@ -88,15 +89,16 @@ def evidence_indexes(graph, node_id, references, base):
 
 
 def combined_index(references, base, store):
-    values = {i.id: i for i in references.values()}
+    values = {i.id: i for i in references.values() if i is not None}
     if not values:
         return base
     if len(values) == 1:
         return next(iter(values.values()))
     documents, chunks = {}, {}
     ordered = [values[key] for key in sorted(values)]
+    ref_tok_hash = base.tokenizer_hash if base is not None else ordered[0].tokenizer_hash
     for index in ordered:
-        if index.tokenizer_hash != base.tokenizer_hash:
+        if index.tokenizer_hash != ref_tok_hash:
             raise ValueError("Gli indici collegati devono usare lo stesso tokenizer")
         documents.update((d.id, d) for d in index.documents)
         chunks.update((c.id, c) for c in index.chunks)
@@ -106,12 +108,13 @@ def combined_index(references, base, store):
         documents=tuple(documents[key] for key in sorted(documents)),
         chunks=tuple(chunks[key] for key in sorted(chunks)),
         chunk_config=ordered[0].chunk_config,
-        tokenizer_hash=base.tokenizer_hash,
+        tokenizer_hash=ref_tok_hash,
         implementation="composite-runtime-v1",
     )
-    active = store.load_index().id
+    active = store.active_index_id()
     store.save_index(result)
-    store.activate_index(active)
+    if active:
+        store.activate_index(active)
     return result
 
 
@@ -142,6 +145,9 @@ def execution_plan(
     from raglab.knowledge.vectors import descriptor_for
     from raglab.pipeline_models import MultiQueryConfig
 
+    def _tr_plan(it_text: str, en_text: str) -> str:
+        return it_text if locale == "it" else en_text
+
     graph = graph.normalized()
     order, struct_errors = graph.validate_detailed(
         locale=locale,
@@ -153,7 +159,10 @@ def execution_plan(
         errors.append(
             {
                 "code": "invalid_graph_kind",
-                "message": "L'editor esegue pipeline query; il chunking si configura nella scheda dedicata",
+                "message": _tr_plan(
+                    "L'editor esegue pipeline query; il chunking si configura nella scheda dedicata",
+                    "The editor runs query pipelines; configure chunking in the Documents tab",
+                ),
                 "node_id": None,
             }
         )
@@ -163,12 +172,6 @@ def execution_plan(
     error_nodes = {err["node_id"] for err in struct_errors if err.get("node_id")}
     by_id = {n.id: n for n in graph.nodes if n.id}
     order_set = set(order)
-    requires_index = any(
-        n.id in order_set
-        and n.type in {"index_ref", "retrieve", "graph_retrieve", "self_rag", "graph_agent", "mmr", "context"}
-        for n in graph.nodes
-    )
-    requires_question = any(n.id in order_set and n.type == "query" for n in graph.nodes)
     check_nodes = [
         n
         for n in graph.nodes
@@ -197,8 +200,13 @@ def execution_plan(
             except ValidationError:
                 references[n.id] = base
 
+    from raglab.graphs import graph_requires_index, graph_requires_question, validate_provider_capabilities
+
+    order_set = set(order)
+    requires_index = graph_requires_index(graph, order_set)
+    requires_question = graph_requires_question(graph, order_set)
     warnings, calls, searches, ready, dense_ready, graph_ready = (
-        graph.compatibility_warnings(),
+        graph.compatibility_warnings(locale=locale),
         0,
         0,
         True,
@@ -211,7 +219,10 @@ def execution_plan(
     requires_embedder = False
     if base is None and requires_index:
         warnings.append(
-            "Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline."
+            _tr_plan(
+                "Modalità bozza senza indice: indicizza almeno un documento per eseguire la pipeline.",
+                "Draft mode without an index: index at least one document to run this pipeline.",
+            )
         )
 
     def check_memory_budget(node_id, memory):
@@ -219,8 +230,13 @@ def execution_plan(
         if not memory["within_budget"]:
             ready = False
             warnings.append(
-                f"{node_id}: memoria oltre il limite di chiamate embedding "
-                f"({memory['embedding_calls']} previste): riduci la storia o aumenta il limite"
+                f"{node_id}: "
+                + _tr_plan(
+                    f"memoria oltre il limite di chiamate embedding ({memory['embedding_calls']} previste): "
+                    "riduci la storia o aumenta il limite",
+                    f"memory exceeds embedding call budget ({memory['embedding_calls']} estimated): "
+                    "shorten history or raise the limit",
+                )
             )
 
     def tool_sources(identifier):
@@ -277,20 +293,26 @@ def execution_plan(
                 warnings.append(f"{node.id}: {error}")
         selected = input_index(graph, node, references, base)
         if selected is not None and base is not None and selected.tokenizer_hash != base.tokenizer_hash:
+            tok_msg = _tr_plan(f"{node.id}: tokenizer incompatibile", f"{node.id}: incompatible tokenizer")
             errors.append(
                 {
                     "code": "incompatible_tokenizer",
-                    "message": f"{node.id}: tokenizer incompatibile",
+                    "message": tok_msg,
                     "node_id": node.id,
                 }
             )
             if not allow_invalid:
-                raise ValueError(f"{node.id}: tokenizer incompatibile")
+                raise ValueError(tok_msg)
         if node.type == "mcp_tools":
             try:
                 remote = connection(store, MCPToolsConfig.model_validate(node.parameters).connection_id)
                 if remote.get("auth") == "oauth" and not remote.get("authorized"):
-                    raise ValueError("Completa l’accesso al servizio nelle impostazioni MCP")
+                    raise ValueError(
+                        _tr_plan(
+                            "Completa l’accesso al servizio nelle impostazioni MCP",
+                            "Complete service sign-in in MCP settings",
+                        )
+                    )
             except ValueError as error:
                 ready = False
                 warnings.append(f"{node.id}: {error}")
@@ -343,7 +365,11 @@ def execution_plan(
             if not targets or len({digest(n.parameters) for n in targets}) > 1:
                 ready = False
                 warnings.append(
-                    f"{node.id}: collega il piano a GraphRAG; per configurazioni diverse duplica Agent Graph"
+                    f"{node.id}: "
+                    + _tr_plan(
+                        "collega il piano a GraphRAG; per configurazioni diverse duplica Agent Graph",
+                        "connect plan to GraphRAG; duplicate Agent Graph for different configurations",
+                    )
                 )
         if node.type in AGENTS:
             config = NEW_PARAMETERS[node.type].model_validate(node.parameters)
@@ -370,7 +396,13 @@ def execution_plan(
                 existing = seen_map.get(name)
                 if existing is not None and existing != (kind_tag, identifier):
                     ready = False
-                    warnings.append(f"{target_node_id}: Due tool collegati usano lo stesso nome: {name}")
+                    warnings.append(
+                        f"{target_node_id}: "
+                        + _tr_plan(
+                            f"Due tool collegati usano lo stesso nome: {name}",
+                            f"Two connected tools share the same name: {name}",
+                        )
+                    )
                 else:
                     seen_map[name] = (kind_tag, identifier)
 
@@ -411,7 +443,12 @@ def execution_plan(
                 try:
                     remote = connection(store, ref.connection_id)
                     if remote.get("auth") == "oauth" and not remote.get("authorized"):
-                        raise ValueError("Completa l’accesso al servizio nelle impostazioni MCP")
+                        raise ValueError(
+                            _tr_plan(
+                                "Completa l’accesso al servizio nelle impostazioni MCP",
+                                "Complete service sign-in in MCP settings",
+                            )
+                        )
                 except ValueError as error:
                     ready = False
                     warnings.append(f"{node.id}: {error}")
@@ -483,7 +520,12 @@ def execution_plan(
                 try:
                     remote = decision_connection(store, config.connection_id)
                     if remote["provider"] != config.mode:
-                        raise ValueError("Connessione di un altro decision model")
+                        raise ValueError(
+                            _tr_plan(
+                                "Connessione di un altro decision model",
+                                "Connection belongs to a different decision model",
+                            )
+                        )
                 except ValueError as error:
                     ready = False
                     warnings.append(f"{node.id}: {error}")
@@ -543,7 +585,11 @@ def execution_plan(
                     graph_ready = False
                     dense = False
                     warnings.append(
-                        f"{node.id}: indicizza i documenti e prepara GraphRAG prima dell'esecuzione"
+                        f"{node.id}: "
+                        + _tr_plan(
+                            "indicizza i documenti e prepara GraphRAG prima dell'esecuzione",
+                            "index documents and prepare GraphRAG before running",
+                        )
                     )
                 else:
                     try:
@@ -568,12 +614,20 @@ def execution_plan(
                         )
                         query_embeddings = any(requirements.values())
                         if planner and planner.type != "graph_agent":
-                            raise ValueError("Il piano GraphRAG deve arrivare da Agent Graph")
+                            raise ValueError(
+                                _tr_plan(
+                                    "Il piano GraphRAG deve arrivare da Agent Graph",
+                                    "GraphRAG plan must come from Agent Graph",
+                                )
+                            )
                         if policy:
                             planner_index = input_index(graph, planner, references, base)
                             if planner_index is None or planner_index.id != selected.id:
                                 raise ValueError(
-                                    "Agent Graph e GraphRAG devono usare la stessa versione indice"
+                                    _tr_plan(
+                                        "Agent Graph e GraphRAG devono usare la stessa versione indice",
+                                        "Agent Graph and GraphRAG must use the same index version",
+                                    )
                                 )
                             choices = capabilities(
                                 knowledge,
@@ -589,8 +643,11 @@ def execution_plan(
                                 for key in ("search_modes", "seed_modes", "traversals", "chunk_modes")
                             ):
                                 raise ValueError(
-                                    "Nessuna scelta Agent Graph disponibile: "
-                                    "modifica politica o prepara vettori"
+                                    _tr_plan(
+                                        "Nessuna scelta Agent Graph disponibile: modifica politica o prepara "
+                                        "vettori",
+                                        "No Agent Graph choices available: adjust policy or prepare vectors",
+                                    )
                                 )
                             query_embeddings = (
                                 any(m != "lexical" for m in choices["seed_modes"])
@@ -601,7 +658,12 @@ def execution_plan(
                             descriptor_for(knowledge, store, embedding_config)
                         dense = requirements["chunk_vectors"] and (not policy or policy.on_error == "manual")
                         if has_hyde and not policy and config.seed_mode == "lexical":
-                            raise ValueError("HyDE richiede seed GraphRAG densi o ibridi")
+                            raise ValueError(
+                                _tr_plan(
+                                    "HyDE richiede seed GraphRAG densi o ibridi",
+                                    "HyDE requires dense or hybrid GraphRAG seeds",
+                                )
+                            )
                         calls += variants if query_embeddings else 0
                         requires_embedder |= query_embeddings
                     except ValueError as error:
@@ -615,7 +677,10 @@ def execution_plan(
                     errors.append(
                         {
                             "code": "incompatible_hyde",
-                            "message": "HyDE richiede retrieval denso o ibrido",
+                            "message": _tr_plan(
+                                "HyDE richiede retrieval denso o ibrido",
+                                "HyDE requires dense or hybrid retrieval",
+                            ),
                             "node_id": last_query_writer.id,
                         }
                     )
@@ -628,7 +693,11 @@ def execution_plan(
                 errors.append(
                     {
                         "code": "missing_document_filter",
-                        "message": f"{node.id}: documento non presente nell'indice collegato",
+                        "message": f"{node.id}: "
+                        + _tr_plan(
+                            "documento non presente nell'indice collegato",
+                            "document not present in connected index",
+                        ),
                         "node_id": node.id,
                     }
                 )
@@ -653,7 +722,6 @@ def execution_plan(
                 except ValueError as error:
                     dense_ready = False
                     warnings.append(f"{node.id}: {error}")
-    from raglab.graphs import validate_provider_capabilities
 
     nested_plans = []
     for node in check_nodes:
@@ -798,6 +866,7 @@ def execution_plan(
         generate=generate,
         llm_injected=effective_llm_injected,
         check_credentials=check_credentials,
+        locale=locale,
     )
     warnings.extend(cap_warnings)
     if not cap_ready:
@@ -807,16 +876,25 @@ def execution_plan(
 
     inactive = [n.id for n in graph.nodes if n.id and n.id not in order_set]
     if inactive and not struct_errors:
-        warnings.append("Nodi esclusi dal risultato selezionato: " + ", ".join(inactive))
+        warnings.append(
+            _tr_plan(
+                "Nodi esclusi dal risultato selezionato: ",
+                "Nodes excluded from the selected result path: ",
+            )
+            + ", ".join(inactive)
+        )
     if calls > max_api_calls:
         warnings.append(
-            f"Sono previste fino a {calls} richieste: aumenta il budget o riduci i passi degli agenti"
+            _tr_plan(
+                f"Sono previste fino a {calls} richieste: aumenta il budget o riduci i passi degli agenti",
+                f"Up to {calls} API calls estimated: increase the budget or reduce agent steps",
+            )
         )
     valid = len(errors) == 0
     return {
         "valid": valid,
         "errors": errors,
-        "draft": base is None,
+        "draft": requires_index and base is None,
         "graph_hash": (
             graph.semantic_hash(
                 external_inputs=external_input_types,
@@ -845,7 +923,7 @@ def execution_plan(
             for n in graph.nodes
         ),
         "can_run": valid
-        and (base is not None or not requires_index)
+        and (not requires_index or base is not None)
         and ready
         and dense_ready
         and graph_ready
@@ -855,7 +933,10 @@ def execution_plan(
         "knowledge_ready": graph_ready,
         "knowledge_vectors_ready": graph_ready,
         "warnings": warnings,
-        "cache_note": "Limiti conservativi per nodo; i rami non scelti dal router non eseguono il modello.",
+        "cache_note": _tr_plan(
+            "Limiti conservativi per nodo; i rami non scelti dal router non eseguono il modello.",
+            "Conservative per-node limits; unselected router branches skip model execution.",
+        ),
     }
 
 
@@ -1205,11 +1286,6 @@ def query(
 
         node_id, node = ledger.node_id, active_node()
         configured = NEW_PARAMETERS[node.type].model_validate(params)
-        if inputs.get("query") is None:
-            inputs = {
-                **inputs,
-                "query": QueryBundle(original="", searches=(SearchInput(query=" "),)),
-            }
         if configured.strategy_graph is not None:
             result = run_strategy_node(node_id, node, inputs, params)
             meta = evidence_meta.get(id(inputs.get("evidence")), {"quality_k": len(result["evidence"])})
@@ -1221,8 +1297,9 @@ def query(
             report.setdefault("agents", {})[node_id] = result["diagnostics"]
             return result
         policy = configured.memory or policy_for(RewriteConfig(), session)
+        query_text = inputs["query"].effective if inputs.get("query") is not None else ""
         memory = build_memory(
-            inputs["query"].effective,
+            query_text,
             session,
             policy,
             store,
@@ -1389,11 +1466,15 @@ def query(
             gen_params["model"] = model_input["model"]
         configured = GenerateConfig.model_validate(gen_params)
         effective_provider_id = gen_provider_id or model_input.get("provider_id")
+        query_bundle = inputs.get("query")
+        question_text = query_bundle.effective if query_bundle is not None else ""
         ctx = inputs.get("context")
         raw_evidence = inputs.get("evidence")
         structured_data = inputs.get("data")
+        previous = inputs.get("previous")
         if ctx is not None:
             ctx = dict(ctx)
+        has_context_input = ctx is not None or raw_evidence is not None
         if ctx is None:
             if raw_evidence and snapshot is not None:
                 ctx = build_context(raw_evidence, snapshot, counter, 2400)
@@ -1416,16 +1497,19 @@ def query(
         node_views[active_key()] = (ctx, ctx.get("evidence", []), ctx.get("evidence_meta", {}))
         if not generate:
             return {"answer": None, "diagnostics": {"bypassed": True, "reason": "Generazione disattivata"}}
-        if not ctx["citations"]:
-            answer = Answer(
-                text="Non ho trovato evidenze sufficienti nei documenti selezionati.", abstained=True
-            )
-        else:
-            if generator is not None:
-                actual = generator
-            else:
-                from raglab.providers import resolve_client_config
 
+        effective_require_sources = (
+            True
+            if configured.require_sources == "true"
+            else (False if configured.require_sources == "false" else has_context_input)
+        )
+
+        def _resolve_actual(fallback_to_task: bool = False):
+            if generator is not None:
+                return generator
+            from raglab.providers import resolve_client_config
+
+            try:
                 resolved = resolve_client_config(
                     store,
                     role="generation",
@@ -1436,20 +1520,38 @@ def query(
                     else None,
                 )
                 report["generator_config"] = resolved.model_dump(mode="json")
-                actual = OpenRouterGenerator(resolved)
+                return OpenRouterGenerator(resolved)
+            except ConfigurationError:
+                if fallback_to_task and task_generator is not None:
+                    return task_generator
+                raise
+
+        if effective_require_sources and not ctx["citations"]:
+            answer = Answer(
+                text="Non ho trovato evidenze sufficienti nei documenti selezionati.", abstained=True
+            )
+            model_called = False
+            reason = "Astensione locale: nessuna evidenza"
+        elif effective_require_sources:
+            actual = _resolve_actual(fallback_to_task=False)
+
+            def _call_grounded():
+                if isinstance(actual, OpenRouterGenerator):
+                    res = actual.generate(
+                        question_text,
+                        ctx["text"],
+                        ctx["citations"],
+                        prompt=configured.prompt or None,
+                        temperature=configured.temperature,
+                    )
+                else:
+                    res = actual.generate(question_text, ctx["text"], ctx["citations"])
+                return res, res.diagnostics
+
             result, _ = ledger.call(
                 "generation",
                 len(ctx["text"].encode()) + configured.max_output_tokens + 1500,
-                lambda: (
-                    (
-                        result := actual.generate(
-                            inputs["query"].effective,
-                            ctx["text"],
-                            ctx["citations"],
-                        )
-                    ),
-                    result.diagnostics,
-                ),
+                _call_grounded,
             )
             answer = result.answer
             answer_details[id(answer)] = {
@@ -1460,15 +1562,86 @@ def query(
                 "request": result.request,
                 "raw_content": result.raw_content,
             }
+            model_called = True
+            reason = "Risposta generata"
+        else:
+            actual = _resolve_actual(fallback_to_task=True)
+            prev_text = previous.text if previous is not None else None
+            est_bytes = (
+                len((configured.prompt + question_text + (prev_text or "") + ctx["text"]).encode("utf-8"))
+                + configured.max_output_tokens
+                + 1500
+            )
+
+            def _call_direct():
+                if isinstance(actual, OpenRouterGenerator):
+                    res = actual.generate_direct(
+                        question_text,
+                        prompt=configured.prompt,
+                        previous=prev_text,
+                        context_text=ctx["text"],
+                        temperature=configured.temperature,
+                    )
+                    return res, res.diagnostics
+                if hasattr(actual, "complete_json"):
+                    base_prompt = (
+                        configured.prompt.strip()
+                        if configured.prompt and configured.prompt.strip()
+                        else "Answer clearly and accurately using the provided inputs."
+                    )
+                    sys_prompt = base_prompt + '\nReturn JSON {"answer": "..."}.'
+                    payload_data = {
+                        **({"question": question_text} if question_text else {}),
+                        **({"previous_output": prev_text} if prev_text is not None else {}),
+                        **({"context": ctx["text"]} if ctx["text"] else {}),
+                    }
+                    content, diag = actual.complete_json(sys_prompt, payload_data)
+                    parsed = json.loads(content)
+                    ans_text = (
+                        parsed.get("answer")
+                        if isinstance(parsed, dict)
+                        else None
+                    )
+                    if not isinstance(ans_text, str) or not ans_text.strip():
+                        raise GenerationError("Invalid JSON answer from model", diag)
+                    from raglab.generation import GenerationResult
+
+                    res = GenerationResult(
+                        answer=Answer(text=ans_text.strip(), abstained=False, citations=()),
+                        usage=diag.get("usage") or {},
+                        provider_id=diag.get("provider_id"),
+                        response_model=diag.get("response_model"),
+                        request=diag.get("request", {}),
+                        raw_content=content,
+                        diagnostics=diag,
+                    )
+                    return res, diag
+                res = actual.generate(question_text or configured.prompt, ctx["text"], ctx["citations"])
+                return res, res.diagnostics
+
+            result, _ = ledger.call("generation", est_bytes, _call_direct)
+            answer = result.answer
+            answer_details[id(answer)] = {
+                **result.diagnostics,
+                "usage": result.usage or None,
+                "provider_id": result.provider_id,
+                "response_model": result.response_model,
+                "request": result.request,
+                "raw_content": result.raw_content,
+            }
+            model_called = True
+            reason = "Risposta diretta generata"
+
         context.clear()
         context.update(ctx)
         return {
             "answer": answer,
             "diagnostics": {
-                "question": inputs["query"].effective,
+                "question": question_text or None,
                 "configuration": configured.model_dump(mode="json"),
-                "model_called": bool(ctx["citations"]),
-                "reason": "Risposta generata" if ctx["citations"] else "Astensione locale: nessuna evidenza",
+                "model_called": model_called,
+                "require_sources_effective": effective_require_sources,
+                "reason": reason,
             },
         }
 
@@ -1754,6 +1927,5 @@ def query(
         except ValueError as error:
             report["conversation_save_error"] = str(error)
     report = store.finish_run(run_id, status, report)
-    if snapshot is not None:
-        export_html(store, snapshot, report)
+    export_html(store, snapshot, report)
     return report

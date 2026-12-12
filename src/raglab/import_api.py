@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import File, HTTPException, UploadFile
@@ -17,8 +17,8 @@ from raglab.chunking import chunk_document
 from raglab.chunking_service import make_snapshot
 from raglab.contextual_chunking import contextualize_chunks
 from raglab.document_parsing import parse_document, parsing_plan
-from raglab.embeddings import OpenRouterEmbedder
-from raglab.generation import GenerationError
+from raglab.embeddings import OpenRouterEmbedder, prepare_vectors, resolve_embedding_config
+from raglab.generation import ConfigurationError, GenerationError
 from raglab.graphs import default_graphs
 from raglab.jobs import JobError, JobManager, respond
 from raglab.models import ChunkConfig, Document, RetrievalConfig, digest
@@ -57,6 +57,14 @@ class ReparseRequest(BaseModel):
 class ImportUrlRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(min_length=1, max_length=2048)
+
+
+class QuickIndexRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    collection_mode: str = Field(default="replace", pattern="^(replace|append)$")
+    prepare_embeddings: bool = False
+    late_chunking_mode: Literal["off", "http", "local"] = "off"
+    chunking: ChunkConfig = Field(default_factory=ChunkConfig)
 
 
 def install(app, store, locks, counter, parser=None, *, jobs=None, generator=None):
@@ -261,89 +269,167 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
 
+    def _perform_parse(ctx, identifier: str, import_job: dict, body: ParseRequest) -> dict:
+        parse_files = [f for f in import_job["files"] if f["name"].lower().endswith(DOCUMENT_SUFFIXES)]
+        if "parsing_runs" not in import_job:
+            import_job["parsing_runs"] = (
+                [
+                    {
+                        "operation_id": identifier,
+                        "pipeline": import_job["pipeline"],
+                        "status": import_job["status"],
+                    }
+                ]
+                if import_job.get("pipeline")
+                else []
+            )
+        ledger = Ledger(store, uuid4().hex, body.max_calls, body.max_tokens)
+        try:
+            planned = plan(import_job, body)
+            if not planned["within_budget"]:
+                raise ValueError(
+                    "Piano oltre il limite di chiamate; aumentare il cap o ridurre l'uso dei modelli"
+                )
+            documents = []
+            attachments = {
+                f["name"].casefold(): f["raw_hash"]
+                for f in import_job["files"]
+                if f["name"].lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+            }
+            for idx, file in enumerate(parse_files, 1):
+                ctx.check_cancelled()
+                ctx.update_progress(
+                    phase="parsing", processed=idx - 1, total=len(parse_files), current_file=file["name"]
+                )
+                doc = parse_document(
+                    file["name"],
+                    store.read_bytes(file["raw_hash"]),
+                    body.config,
+                    store,
+                    ledger,
+                    parser,
+                    attachments=attachments,
+                    check_cancelled=ctx.check_cancelled,
+                    metadata=file.get("metadata"),
+                )
+                documents.append(doc)
+                ctx.update_progress(
+                    phase="parsing", processed=idx, total=len(parse_files), current_file=file["name"]
+                )
+            import_job.update(
+                status="parsed",
+                document_artifacts=[store.put_json(d.model_dump()) for d in documents],
+                parsing_config=body.config.model_dump(),
+                parsing_budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
+                parsing_hash=digest(body.model_dump()),
+                error=None,
+            )
+            return {**import_job, "documents": [d.model_dump() for d in documents]}
+        except ExecutionCancelledError as error:
+            import_job.update(status="cancelled", error=str(error))
+            raise
+        except (ValueError, GenerationError) as error:
+            import_job.update(status="failed", error=str(error))
+            raise JobError(str(error), 422) from None
+        finally:
+            import_job["pipeline"] = ledger.summary()
+            import_job["parsing_runs"].append(
+                {
+                    "operation_id": ledger.run_id,
+                    "pipeline": import_job["pipeline"],
+                    "status": import_job["status"],
+                    "config": body.config.model_dump(),
+                    "created_at": time.time(),
+                }
+            )
+            write_json(path(identifier), import_job)
+
+    def _perform_index(ctx, identifier: str, import_job: dict, body: IndexRequest):
+        ctx.check_cancelled()
+        documents = [
+            Document.model_validate(store.get_json(h)) for h in import_job["document_artifacts"]
+        ]
+        actual_counter = counter()
+        if body.collection_mode == "append":
+            try:
+                previous = store.load_index()
+            except ValueError:
+                previous = None
+            if previous:
+                names = {d.name for d in documents}
+                documents = [d for d in previous.documents if d.name not in names] + documents
+        actual_embedder = (
+            OpenRouterEmbedder(store=store) if body.chunking.strategy == "semantic" else None
+        )
+        budget = {"max_calls": body.max_embedding_calls, "max_tokens": body.max_embedding_tokens}
+        audit = {"calls": [], "evidence": [], "import_id": identifier}
+        if actual_embedder:
+            ctx.update_progress(phase="semantic_chunking", processed=0, total=len(documents))
+            prepare_semantics(
+                documents,
+                body.chunking,
+                actual_counter,
+                store,
+                actual_embedder,
+                audit=audit,
+                budget=budget,
+                check_cancelled=ctx.check_cancelled,
+            )
+        chunks = []
+        for idx, doc in enumerate(documents, 1):
+            ctx.check_cancelled()
+            ctx.update_progress(phase="chunking", processed=idx - 1, total=len(documents))
+            chunks.extend(
+                chunk_document(
+                    doc,
+                    body.chunking,
+                    actual_counter,
+                    store=store,
+                    embedder=actual_embedder,
+                    audit=audit,
+                    budget=budget,
+                )
+            )
+            ctx.update_progress(phase="chunking", processed=idx, total=len(documents))
+        ctx.check_cancelled()
+        if body.chunking.contextual_mode != "none":
+            chunks = contextualize_chunks(
+                documents,
+                chunks,
+                body.chunking,
+                store,
+                audit=audit,
+                budget=budget,
+                generator=generator,
+                check_cancelled=ctx.check_cancelled,
+                on_progress=lambda done, total: ctx.update_progress(
+                    phase="contextual_chunking", processed=done, total=total
+                ),
+            )
+        ctx.check_cancelled()
+        graph = default_graphs(body.chunking, RetrievalConfig())[0]
+        index = make_snapshot(
+            documents, chunks, body.chunking, actual_counter, store, graph, audit, actual_embedder
+        )
+        store.activate_index(index.id)
+        import_job.update(
+            status="indexed",
+            index_id=index.id,
+            chunking_config=body.chunking.model_dump(),
+            indexing_audit=audit,
+        )
+        write_json(path(identifier), import_job)
+        return index, {"index_id": index.id, "documents": len(documents), "chunks": len(chunks)}
+
     @app.post("/api/imports/{identifier}/parse")
     def execute_parse(identifier: Identifier, body: ParseRequest, background: bool = False):
         import_job = load(identifier)
         body = resolve(import_job, body)
         parse_files = [f for f in import_job["files"] if f["name"].lower().endswith(DOCUMENT_SUFFIXES)]
 
-        def work(ctx):
-            if "parsing_runs" not in import_job:
-                import_job["parsing_runs"] = (
-                    [
-                        {
-                            "operation_id": identifier,
-                            "pipeline": import_job["pipeline"],
-                            "status": import_job["status"],
-                        }
-                    ]
-                    if import_job.get("pipeline")
-                    else []
-                )
-            ledger = Ledger(store, uuid4().hex, body.max_calls, body.max_tokens)
-            try:
-                planned = plan(import_job, body)
-                if not planned["within_budget"]:
-                    raise ValueError(
-                        "Piano oltre il limite di chiamate; aumentare il cap o ridurre l'uso dei modelli"
-                    )
-                documents = []
-                attachments = {
-                    f["name"].casefold(): f["raw_hash"]
-                    for f in import_job["files"]
-                    if f["name"].lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
-                }
-                for idx, file in enumerate(parse_files, 1):
-                    ctx.check_cancelled()
-                    ctx.update_progress(
-                        phase="parsing", processed=idx - 1, total=len(parse_files), current_file=file["name"]
-                    )
-                    doc = parse_document(
-                        file["name"],
-                        store.read_bytes(file["raw_hash"]),
-                        body.config,
-                        store,
-                        ledger,
-                        parser,
-                        attachments=attachments,
-                        check_cancelled=ctx.check_cancelled,
-                        metadata=file.get("metadata"),
-                    )
-                    documents.append(doc)
-                    ctx.update_progress(
-                        phase="parsing", processed=idx, total=len(parse_files), current_file=file["name"]
-                    )
-                import_job.update(
-                    status="parsed",
-                    document_artifacts=[store.put_json(d.model_dump()) for d in documents],
-                    parsing_config=body.config.model_dump(),
-                    parsing_budget={"max_calls": body.max_calls, "max_tokens": body.max_tokens},
-                    parsing_hash=digest(body.model_dump()),
-                    error=None,
-                )
-                return {**import_job, "documents": [d.model_dump() for d in documents]}
-            except ExecutionCancelledError as error:
-                import_job.update(status="cancelled", error=str(error))
-                raise
-            except (ValueError, GenerationError) as error:
-                import_job.update(status="failed", error=str(error))
-                raise JobError(str(error), 422) from None
-            finally:
-                import_job["pipeline"] = ledger.summary()
-                import_job["parsing_runs"].append(
-                    {
-                        "operation_id": ledger.run_id,
-                        "pipeline": import_job["pipeline"],
-                        "status": import_job["status"],
-                        "config": body.config.model_dump(),
-                        "created_at": time.time(),
-                    }
-                )
-                write_json(path(identifier), import_job)
-
         handle = jobs.submit(
             "parse",
-            work,
+            lambda ctx: _perform_parse(ctx, identifier, import_job, body),
             locks=locks,
             lock_keys=(f"import:{identifier}",),
             busy_message="Un'operazione su questa importazione è già in corso",
@@ -359,81 +445,8 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
 
         def work(ctx):
             try:
-                ctx.check_cancelled()
-                documents = [
-                    Document.model_validate(store.get_json(h)) for h in import_job["document_artifacts"]
-                ]
-                actual_counter = counter()
-                if body.collection_mode == "append":
-                    try:
-                        previous = store.load_index()
-                    except ValueError:
-                        previous = None
-                    if previous:
-                        names = {d.name for d in documents}
-                        documents = [d for d in previous.documents if d.name not in names] + documents
-                actual_embedder = (
-                    OpenRouterEmbedder(store=store) if body.chunking.strategy == "semantic" else None
-                )
-                budget = {"max_calls": body.max_embedding_calls, "max_tokens": body.max_embedding_tokens}
-                audit = {"calls": [], "evidence": [], "import_id": identifier}
-                if actual_embedder:
-                    ctx.update_progress(phase="semantic_chunking", processed=0, total=len(documents))
-                    prepare_semantics(
-                        documents,
-                        body.chunking,
-                        actual_counter,
-                        store,
-                        actual_embedder,
-                        audit=audit,
-                        budget=budget,
-                        check_cancelled=ctx.check_cancelled,
-                    )
-                chunks = []
-                for idx, doc in enumerate(documents, 1):
-                    ctx.check_cancelled()
-                    ctx.update_progress(phase="chunking", processed=idx - 1, total=len(documents))
-                    chunks.extend(
-                        chunk_document(
-                            doc,
-                            body.chunking,
-                            actual_counter,
-                            store=store,
-                            embedder=actual_embedder,
-                            audit=audit,
-                            budget=budget,
-                        )
-                    )
-                    ctx.update_progress(phase="chunking", processed=idx, total=len(documents))
-                ctx.check_cancelled()
-                if body.chunking.contextual_mode != "none":
-                    chunks = contextualize_chunks(
-                        documents,
-                        chunks,
-                        body.chunking,
-                        store,
-                        audit=audit,
-                        budget=budget,
-                        generator=generator,
-                        check_cancelled=ctx.check_cancelled,
-                        on_progress=lambda done, total: ctx.update_progress(
-                            phase="contextual_chunking", processed=done, total=total
-                        ),
-                    )
-                ctx.check_cancelled()
-                graph = default_graphs(body.chunking, RetrievalConfig())[0]
-                index = make_snapshot(
-                    documents, chunks, body.chunking, actual_counter, store, graph, audit, actual_embedder
-                )
-                store.activate_index(index.id)
-                import_job.update(
-                    status="indexed",
-                    index_id=index.id,
-                    chunking_config=body.chunking.model_dump(),
-                    indexing_audit=audit,
-                )
-                write_json(path(identifier), import_job)
-                return {"index_id": index.id, "documents": len(documents), "chunks": len(chunks)}
+                _, summary = _perform_index(ctx, identifier, import_job, body)
+                return summary
             except ValueError as error:
                 raise JobError(str(error), 422) from None
 
@@ -444,6 +457,74 @@ def install(app, store, locks, counter, parser=None, *, jobs=None, generator=Non
             lock_keys=(f"import:{identifier}", "index_build"),
             busy_message="Un'operazione di indicizzazione è già in corso",
             initial_progress={"phase": "queued"},
+        )
+        return respond(handle, background=background, default_error_status=422)
+
+    @app.post("/api/imports/{identifier}/quick-index")
+    def quick_index(identifier: Identifier, body: QuickIndexRequest | None = None, background: bool = False):
+        req = body or QuickIndexRequest()
+        import_job = load(identifier)
+        resolved_parse = resolve(import_job, ParseRequest())
+        parse_files = [f for f in import_job["files"] if f["name"].lower().endswith(DOCUMENT_SUFFIXES)]
+
+        def work(ctx):
+            try:
+                _perform_parse(ctx, identifier, import_job, resolved_parse)
+                index, summary = _perform_index(
+                    ctx,
+                    identifier,
+                    import_job,
+                    IndexRequest(chunking=req.chunking, collection_mode=req.collection_mode),
+                )
+            except JobError:
+                raise
+            except ValueError as error:
+                raise JobError(str(error), 422) from None
+
+            embeddings_prepared = False
+            vector_index_id = None
+            embedding_warning = None
+            if req.prepare_embeddings:
+                try:
+                    resolved_cfg = resolve_embedding_config(
+                        store, late_chunking_mode=req.late_chunking_mode
+                    )
+                    actual_embedder = OpenRouterEmbedder(resolved_cfg, store=store)
+                    vec_result = prepare_vectors(
+                        index,
+                        store,
+                        actual_embedder,
+                        cancel_check=ctx.check_cancelled,
+                        on_progress=lambda done, total: ctx.update_progress(
+                            phase="embedding", completed=done, total=total
+                        ),
+                    )
+                    embeddings_prepared = True
+                    vector_index_id = vec_result["id"]
+                except ExecutionCancelledError:
+                    raise
+                except (ConfigurationError, GenerationError, ValueError) as warn:
+                    embedding_warning = str(warn)
+
+            return {
+                **summary,
+                "import_id": identifier,
+                "active": True,
+                "embeddings_prepared": embeddings_prepared,
+                "vector_index_id": vector_index_id,
+                "embedding_warning": embedding_warning,
+            }
+
+        lock_keys = [f"import:{identifier}", "index_build"]
+        if req.prepare_embeddings:
+            lock_keys.append("semantic_index")
+        handle = jobs.submit(
+            "quick_index",
+            work,
+            locks=locks,
+            lock_keys=tuple(lock_keys),
+            busy_message="Un'operazione su questa importazione è già in corso",
+            initial_progress={"phase": "parsing", "processed": 0, "total": len(parse_files)},
         )
         return respond(handle, background=background, default_error_status=422)
 

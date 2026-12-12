@@ -94,7 +94,7 @@ class GraphAgentConfig(Contract):
     max_catalog_bytes: int = Field(default=5000, ge=1500, le=20000)
     max_output_tokens: int = Field(default=1024, ge=256, le=2048)
     on_error: Literal["stop", "manual"] = "stop"
-    instructions: str = Field(default="", max_length=1500)
+    instructions: str = Field(default="", max_length=6000)
 
     @model_validator(mode="after")
     def nonempty_choices(self):

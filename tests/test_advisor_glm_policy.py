@@ -125,4 +125,5 @@ def test_generation_behavior_reaches_specialists_designer_critic_and_tool(lab):
         app.state.advisor.context(identifier), "critic", "describe_node", {"type": "generate"}, {}
     )
     assert result["runtime_behaviour"] == fixed and fixed["semantic_support_guaranteed"] is False
-    assert "require_sources" not in result["schema"]["properties"]
+    assert "unsupported_param" not in result["schema"]["properties"]
+    assert {"prompt", "require_sources"}.issubset(result["schema"]["properties"])

@@ -178,7 +178,7 @@ def test_context_contract_migrates_saved_graph_without_changing_execution(lab):
         "evidence_top_k": None,
     }
     plan = execution_plan(legacy, index, store, EmbeddingConfig(), generate=False)
-    assert plan["can_run"] and any("senza effetto" in warning for warning in plan["warnings"])
+    assert plan["can_run"] and any("no-op" in warning for warning in plan["warnings"])
     results = [
         query("FastAPI", index, store, counter, RetrievalConfig(), graph=g, generate=False)
         for g in (clean, legacy)

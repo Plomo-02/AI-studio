@@ -773,7 +773,27 @@ def _infer_model_capabilities(raw: dict[str, Any], model_id: str) -> dict[str, b
         or "embedding" in raw_caps
         or "embeddings" in raw_caps
         or any(
-            tok in lower for tok in ("embed", "bge-m3", "bge-large", "bge-small", "nomic", "e5-", "minilm")
+            tok in lower
+            for tok in (
+                "embed",
+                "bge-",
+                "bge_",
+                "bge-m3",
+                "bge-large",
+                "bge-small",
+                "nomic",
+                "e5-",
+                "e5_",
+                "minilm",
+                "mxbai",
+                "snowflake-arctic",
+                "arctic-embed",
+                "gte-",
+                "paraphrase-",
+                "granite-embedding",
+                "embeddinggemma",
+                "stella",
+            )
         )
     )
     is_rerank = raw.get("kind") == "rerank" or "rerank" in raw_caps or "rerank" in lower
@@ -907,6 +927,50 @@ def discover_models(
                     source_used = "/api/tags"
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as err:
                 last_error = err
+
+        if discovered_items and profile.kind == "ollama":
+            show_base = profile.base_url.rstrip("/")
+            if show_base.endswith("/v1"):
+                show_base = show_base[:-3]
+            show_url = f"{show_base}/api/show"
+            enriched_items: list[dict[str, Any]] = []
+            for idx, item in enumerate(discovered_items):
+                if not isinstance(item, dict):
+                    continue
+                mid = str(item.get("id") or item.get("model") or item.get("name") or "").strip()
+                if idx < 25 and mid:
+                    try:
+                        show_resp = client.post(
+                            show_url,
+                            json={"name": mid},
+                            headers=headers,
+                            timeout=min(float(profile.timeout_seconds), 5.0),
+                        )
+                        if show_resp.status_code == 200:
+                            show_data = show_resp.json()
+                            if isinstance(show_data, dict):
+                                existing_caps = (
+                                    list(item.get("capabilities", []))
+                                    if isinstance(item.get("capabilities"), list)
+                                    else []
+                                )
+                                extra_caps = (
+                                    list(show_data.get("capabilities", []))
+                                    if isinstance(show_data.get("capabilities"), list)
+                                    else []
+                                )
+                                merged_caps = list(dict.fromkeys([*existing_caps, *extra_caps]))
+                                merged_item = dict(item)
+                                if merged_caps:
+                                    merged_item["capabilities"] = merged_caps
+                                if isinstance(show_data.get("details"), dict):
+                                    merged_item["details"] = show_data["details"]
+                                enriched_items.append(merged_item)
+                                continue
+                    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                        pass
+                enriched_items.append(item)
+            discovered_items = enriched_items
 
     if discovered_items is None:
         detail = f" ({type(last_error).__name__})" if last_error is not None else ""
@@ -1162,7 +1226,7 @@ def resolve_vision_identity(store, config=None) -> dict[str, str]:
 class DetectOllamaRequest(Contract):
     """Optional request payload for one-click local Ollama detection."""
 
-    locale: Literal["it", "en"] = "it"
+    locale: Literal["it", "en"] = "en"
 
 
 def install(app, store) -> None:
@@ -1287,7 +1351,7 @@ def install(app, store) -> None:
 
     @app.post("/api/providers/detect-ollama")
     def detect_ollama(body: Annotated[DetectOllamaRequest | None, Body()] = None):
-        locale = body.locale if body is not None else "it"
+        locale = body.locale if body is not None else "en"
         transport = getattr(app.state, "provider_transport", None)
         probe = AIProviderProfile(
             name="Ollama Locale",
@@ -1340,6 +1404,10 @@ def install(app, store) -> None:
         def _first_model(capability: str) -> str | None:
             return next((m["id"] for m in models if m["capabilities"].get(capability)), None)
 
+        openrouter_profile = builtin_openrouter_profile(store, private=True)
+        openrouter_configured = bool(
+            openrouter_profile.api_key.get_secret_value().strip() or runtime_api_key()
+        )
         role_candidates = (
             ("generation", _first_model("chat")),
             ("embedding", _first_model("embeddings")),
@@ -1348,7 +1416,11 @@ def install(app, store) -> None:
         )
         role_updates: dict[str, Any] = {}
         for role_name, candidate_model in role_candidates:
-            if candidate_model and not getattr(roles, f"{role_name}_provider_id"):
+            current_pid = getattr(roles, f"{role_name}_provider_id")
+            should_assign = not current_pid or (
+                current_pid == BUILTIN_OPENROUTER_ID and not openrouter_configured
+            )
+            if candidate_model and should_assign:
                 role_updates[f"{role_name}_provider_id"] = saved.id
                 role_updates[f"{role_name}_model"] = candidate_model
         if role_updates:

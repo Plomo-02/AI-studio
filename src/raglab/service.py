@@ -308,7 +308,7 @@ def ingest(
 )
 def query(
     question: str,
-    index: IndexSnapshot,
+    index: IndexSnapshot | None,
     store: Store,
     counter: TokenCounter,
     config: RetrievalConfig,
@@ -324,24 +324,33 @@ def query(
     conversation_id=None,
     conversation_revision=None,
 ) -> dict:
-    if graph is None:
+    from raglab.graphs import graph_requires_index, graph_requires_question
+
+    if graph is not None:
+        graph = graph.normalized()
+        if graph.kind != "query":
+            raise ValueError("Serve un grafo query")
+        graph.validate_graph()
+        requires_index = graph_requires_index(graph)
+        requires_question = graph_requires_question(graph)
+        if requires_question and not question.strip():
+            raise ValueError("Domanda vuota")
+        if requires_index and index is None:
+            raise ValueError("Nessun indice attivo nel workspace")
+        if index is not None and counter.file_hash != index.tokenizer_hash:
+            raise ValueError("Tokenizer diverso da quello usato per l'indice")
+    else:
         if not question.strip():
             raise ValueError("Domanda vuota")
         if index is None:
-            raise ValueError("Indice non selezionato")
-        graph = default_graphs(index.chunk_config, config)[1]
-    graph = graph.normalized()
-    if graph.kind != "query":
-        raise ValueError("Serve un grafo query")
-    graph.validate_graph()
+            raise ValueError("Nessun indice attivo nel workspace")
+        if counter.file_hash != index.tokenizer_hash:
+            raise ValueError("Tokenizer diverso da quello usato per l'indice")
+        graph = default_graphs(index.chunk_config, config)[1].normalized()
+        if graph.kind != "query":
+            raise ValueError("Serve un grafo query")
+        graph.validate_graph()
     from raglab.agent_models import is_composable
-
-    if not question.strip() and not is_composable(graph):
-        raise ValueError("Domanda vuota")
-    if index is None and not is_composable(graph):
-        raise ValueError("Indice non selezionato")
-    if index is not None and counter.file_hash != index.tokenizer_hash:
-        raise ValueError("Tokenizer diverso da quello usato per l'indice")
 
     if is_composable(graph):
         from raglab.composable import query as composable_query

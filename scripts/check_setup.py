@@ -64,18 +64,19 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(base_url, wait_until="networkidle")
             try:
-                page.get_by_role("button", name="Apri impostazioni", exact=True).click()
-                expect(page.get_by_label("Nome profilo AI", exact=True)).to_be_visible()
-                expect(page.get_by_role("button", name="Salva ruoli predefiniti", exact=True)).to_be_visible()
+                page.get_by_role("button", name="Open settings", exact=True).click()
+                expect(page.get_by_label("AI profile name", exact=True)).to_be_visible()
+                expect(page.get_by_role("button", name="Save default roles", exact=True)).to_be_visible()
                 with page.expect_response(
                     lambda r: r.url.endswith("/api/providers/roles") and r.request.method == "PUT"
                 ) as pending:
-                    page.get_by_role("button", name="Salva ruoli predefiniti", exact=True).click()
+                    page.get_by_role("button", name="Save default roles", exact=True).click()
                 assert pending.value.status == 200, pending.value.text()
 
-                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
-                page.get_by_role("button", name="Mostra tutte le fasi", exact=True).click()
-                page.get_by_label("Carica documenti", exact=True).set_input_files(
+                page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
+                page.get_by_role("button", name="Show all steps", exact=True).click()
+                page.get_by_label("Fast auto-indexing", exact=True).uncheck()
+                page.get_by_label("Upload documents", exact=True).set_input_files(
                     [
                         {
                             "name": "tabella-figure-scansione.pdf",
@@ -90,62 +91,64 @@ def main():
                     ]
                 )
                 expect(
-                    page.get_by_role("button", name="Calcola piano · nessuna inferenza", exact=True)
+                    page.get_by_role("button", name="Compute plan · no inference", exact=True)
                 ).to_be_visible(timeout=15000)
                 parse_card = page.locator(
-                    "section.setup-card", has_text="Estrazione e struttura dei documenti"
+                    "section.setup-card", has_text="Document extraction & structure"
                 )
                 parse_card.get_by_text(
-                    "Tabelle: rilevamento, intestazioni e rappresentazione", exact=True
+                    "Tables: detection, headers & format", exact=True
                 ).click()
-                parse_card.get_by_text("Immagini, grafici e diagrammi", exact=True).click()
-                page.get_by_label("OCR delle pagine", exact=True).select_option("off")
-                page.get_by_label("Strategia immagini", exact=True).select_option("skip")
-                page.get_by_label("Rilevamento tabelle", exact=True).select_option("lines")
+                parse_card.get_by_text("Images, charts & diagrams", exact=True).click()
+                page.get_by_label("Page OCR", exact=True).select_option("off")
+                page.get_by_label("Image strategy", exact=True).select_option("skip")
+                page.get_by_label("Table detection", exact=True).select_option("lines")
                 for mode in ["markdown", "key_value", "json", "html", "dual", "plain", "header_rows"]:
-                    page.get_by_label("Strategia tabelle", exact=True).select_option(mode)
+                    page.get_by_label("Table strategy", exact=True).select_option(mode)
 
                 def plan_and_parse():
                     with page.expect_response(lambda r: r.url.endswith("/plan"), timeout=60000) as pending:
                         page.get_by_role(
-                            "button", name="Calcola piano · nessuna inferenza", exact=True
+                            "button", name="Compute plan · no inference", exact=True
                         ).click()
                     assert pending.value.status == 200, pending.value.text()
                     planned = pending.value.json()
                     with page.expect_response(
                         lambda r: "/parse" in r.url and r.request.method == "POST", timeout=240000
                     ) as result:
-                        page.get_by_role("button", name=re.compile("^Esegui parsing")).click()
+                        page.get_by_role("button", name=re.compile("^Run parsing")).click()
                     assert result.value.status in (200, 202), result.value.text()
-                    expect(page.get_by_label("Documento in anteprima", exact=True)).to_be_visible(
+                    expect(page.get_by_label("Preview document", exact=True)).to_be_visible(
                         timeout=30000
                     )
                     return planned
 
                 free_plan = plan_and_parse()
                 assert free_plan["max_api_calls"] == 0 and free_plan["files"][0]["tables"] == 1
-                page.get_by_label("Elemento estratto", exact=True).select_option(index=1)
+                page.get_by_label("Extracted element", exact=True).select_option(index=1)
                 expect(page.locator(".setup-preview > pre")).to_contain_text("Prodotto: Alpha")
                 expect(page.locator(".setup-preview")).to_contain_text("nessun elemento indicizzabile")
-                page.get_by_label("Chunking dei documenti caricati", exact=True).select_option("recursive")
+                page.get_by_label("Uploaded document chunking", exact=True).select_option("recursive")
                 with page.expect_response(
                     lambda r: "/index" in r.url and r.request.method == "POST", timeout=120000
                 ) as pending:
-                    page.get_by_role("button", name=re.compile("^Crea e attiva indice")).click()
+                    page.get_by_role("button", name=re.compile("^Build & activate index")).click()
                 assert pending.value.status in (200, 202), pending.value.text()
-                expect(page.get_by_text(re.compile("^Indice attivo:"))).to_be_visible(timeout=30000)
+                expect(page.get_by_text(re.compile("^(?:Active index:|Indice attivo:)"))).to_be_visible(
+                    timeout=30000
+                )
                 audit["local_index"] = context.request.get(f"{base_url}/api/status").json()["index"]
-                page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
+                page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
                 expect(page.locator(".document-grid")).to_contain_text("PDF")
-                page.get_by_role("button", name="Apri risultati e test", exact=True).click()
-                page.get_by_role("button", name="Solo retrieval", exact=True).click()
+                page.get_by_role("button", name="Open results and playground", exact=True).click()
+                page.get_by_role("button", name="Retrieval only", exact=True).click()
                 page.locator("#question").fill("ORIONE2048")
                 with page.expect_response(lambda r: r.url.endswith("/api/query")) as pending:
-                    page.get_by_role("button", name=re.compile("^Esegui domanda")).click()
+                    page.get_by_role("button", name=re.compile("^Run query")).click()
                 assert pending.value.status == 200, pending.value.text()
                 assert "ORIONE2048" in pending.value.json()["retrieved"][0]["chunk"]["text"]
-                page.get_by_role("button", name="Apri impostazioni", exact=True).click()
-                expect(page.get_by_label("Nome profilo AI", exact=True)).to_be_visible()
+                page.get_by_role("button", name="Open settings", exact=True).click()
+                expect(page.get_by_label("AI profile name", exact=True)).to_be_visible()
                 if args.remote:
                     openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
                     assert openrouter_key, "OPENROUTER_API_KEY richiesta con --remote"
@@ -173,17 +176,17 @@ def main():
                         },
                     )
                     assert settings_res.status == 200, settings_res.text()
-                    page.get_by_role("button", name="Apri documenti e ingestion", exact=True).click()
-                    page.get_by_label("Importazioni documenti", exact=True).select_option(index=1)
-                    expect(page.get_by_label("Parser PDF", exact=True)).to_be_visible()
-                    page.get_by_label("OCR delle pagine", exact=True).select_option("auto")
-                    page.get_by_label("Strategia immagini", exact=True).select_option("description")
-                    page.get_by_label("Modello parsing e immagini", exact=True).fill(
+                    page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
+                    page.get_by_label("Document imports", exact=True).select_option(index=1)
+                    expect(page.get_by_label("PDF Parser", exact=True)).to_be_visible()
+                    page.get_by_label("Page OCR", exact=True).select_option("auto")
+                    page.get_by_label("Image strategy", exact=True).select_option("description")
+                    page.get_by_label("Parsing & vision model", exact=True).fill(
                         "google/gemini-2.5-flash-lite"
                     )
                     paid_plan = plan_and_parse()
                     assert paid_plan["max_api_calls"] == 2
-                    job_id = page.get_by_label("Importazioni documenti", exact=True).input_value()
+                    job_id = page.get_by_label("Document imports", exact=True).input_value()
                     job = context.request.get(f"{base_url}/api/imports/{job_id}").json()
                     assert any(
                         u["metadata"].get("evidence_type") == "model_description"
@@ -223,24 +226,24 @@ def main():
                         "retrieved": len(result["retrieved"]),
                     }
                     page.reload(wait_until="networkidle")
-                    page.get_by_role("button", name="Apri impostazioni", exact=True).click()
-                    expect(page.get_by_label("Modello predefinito Embedding", exact=True)).to_have_value(
+                    page.get_by_role("button", name="Open settings", exact=True).click()
+                    expect(page.get_by_label("Default model Embedding", exact=True)).to_have_value(
                         "google/gemini-embedding-2"
                     )
-                page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
-                page.get_by_label("Template Flowgraph", exact=True).select_option("conversational")
+                page.get_by_role("button", name="Open Flowgraph", exact=True).click()
+                page.get_by_label("Flowgraph templates", exact=True).select_option("conversational")
                 expect(page.locator('[data-node-kind="rewrite"]')).to_be_visible()
-                page.get_by_label("Domanda del Flowgraph", exact=True).fill("Bozza locale del workspace")
+                page.get_by_label("Flowgraph question", exact=True).fill("Bozza locale del workspace")
                 page.wait_for_function(
                     "Object.keys(localStorage).some(k => k.startsWith('ragstudio.query-graph.v1') "
                     "&& localStorage.getItem(k).includes('Bozza locale del workspace'))"
                 )
                 page.reload(wait_until="networkidle")
-                page.get_by_role("button", name="Apri Flowgraph", exact=True).click()
-                expect(page.get_by_label("Domanda del Flowgraph", exact=True)).to_have_value(
+                page.get_by_role("button", name="Open Flowgraph", exact=True).click()
+                expect(page.get_by_label("Flowgraph question", exact=True)).to_have_value(
                     "Bozza locale del workspace"
                 )
-                page.get_by_role("button", name="Apri impostazioni", exact=True).click()
+                page.get_by_role("button", name="Open settings", exact=True).click()
                 page.screenshot(path=str(output / "setup-desktop.png"), full_page=True)
                 page.set_viewport_size({"width": 390, "height": 844})
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

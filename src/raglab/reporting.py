@@ -18,14 +18,16 @@ def page(title: str, body: str) -> str:
     )
 
 
-def export_html(store: Store, index: IndexSnapshot, report: dict) -> Path:
+def export_html(store: Store, index: IndexSnapshot | None, report: dict) -> Path:
     run_id = report["run_id"]
     root = store.root / "runs" / run_id
     root.mkdir(parents=True, exist_ok=True)
-    documents = {document.id: document for document in index.documents}
+    documents = {document.id: document for document in index.documents} if index is not None else {}
     links = []
     for citation in report.get("context_citations", []):
         source = citation["source"]
+        if source["document_id"] not in documents:
+            continue
         document = documents[source["document_id"]]
         label = citation["label"]
         # Dati e risposte non vengono mai interpolati come HTML attivo.
