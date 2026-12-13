@@ -24,6 +24,31 @@ La review prende come riferimento `d0662e7`, il commit precedente ai dieci ticke
 - I piloti mirati verificati nella fase di implementazione coprono anche revisione immutabile, annullamento nel canvas interno, timeout HTTP, cancellazione e trace della seconda iterazione.
 - Le caselle seguenti sono il piano di accettazione. Registrare SHA, browser, sistema operativo, esito ed eventuale run ID per ogni prova. Usare fixture sintetiche e provider simulati per la matrice offline.
 
+### Sessione di verifica del 13 dicembre 2026
+
+Candidato `1ccd22142f09611496c8a498e9ff80ebd01348a8`. Prove con workspace temporanei, documenti sintetici e provider simulati su macOS 26.6 (25G72) arm64, Python 3.12.16 e Chrome headless 158.0.8127.108.
+
+| Prova | Esito ed evidenza |
+| --- | --- |
+| Quick Start da clone pulito | Su macOS, `uv sync --locked`, `npm ci`, build frontend, preparazione dei 30 documenti e del modello E5 e avvio su localhost riusciti con Python 3.12.16, Node 24.11.0 e npm 11.6.1. `GET /` e `GET /api/status` hanno restituito HTTP 200 con OpenRouter non configurato. L'installazione Python ha richiesto un secondo tentativo con accesso a PyPI dopo un errore DNS. In Chrome headless, la pagina «AI Studio — Workspace Flowgraph» ha mostrato «Pipeline Technical Sheet», «Choose a step» e «Select a node» senza errori di pagina. Arresto del server riuscito. |
+| CI su Ubuntu | Il job `verify` sul candidato ha superato checkout, installazione dipendenze Python e Node, Ruff, preparazione cache e modello E5, pytest, verifiche helper del grafo, Vitest, typecheck e build. L'avvio del server e l'apertura dell'app in un browser Linux restano da verificare. [CI #49167189319](https://github.com/Plomo-02/AI-studio/actions/runs/49167189319) |
+| Workbench in Chrome | Tre scenari superati. Workspace vuoto senza chiavi, workspace indicizzato su desktop e mobile, persistenza dopo riavvio. Nessun errore di pagina o console e nessuna chiamata OpenRouter. |
+| Pilota FlowGraph in Chrome | Superato a 1440 px e a 390 px con Python, POST HTTP verso endpoint locale, ReAct, strategia interna, revisioni v1/v2 e aggiunta del Router. Run `43c5ddf6ecfc42df885b7d829d8d8aa1` e `9226f2225ffc4233be10cea0ef02302f`. Dopo una modifica alla bozza, Invio sul pulsante nel trace ha aperto il passaggio della seconda iterazione nello storico. A 390 px il confronto A/B mostra le revisioni, la citazione si apre e la scheda tecnica di A conserva v1 senza esporre il token sintetico. Il probe temporaneo attende il caricamento del canvas prima dell'import. |
+| Pilota FlowGraph in Firefox | Stesso pilota superato in Firefox 157.0 headless su macOS a 1440 px e con viewport da 390 px, compresa l'apertura del passaggio nello storico con Invio. Run `77c3b57ef6814a878d35d8cbe9e7fc76` e `9a427a635b424e50b20464c0ab1e9d80`. Il viewport stretto in Firefox non ha usato emulazione touch. |
+| Documenti in Chrome | Preferenze di parsing, persistenza, snapshot e override verificati con zero chiamate AI. Upload, parsing, attivazione dell'indice e anteprima parent-child riusciti per Markdown (14 parent, 36 chunk) e PDF (6 parent, 20 chunk), con zero chiamate di inferenza e zero errori del browser. Per completare il probe di parità sono state aggiornate due etichette e limitata al pannello chunking la ricerca del selettore di anteprima in una copia temporanea, mantenendo le asserzioni. Restano da verificare il percorso rapido con citazione BM25 e la matrice browser degli altri formati. |
+| Regressioni Python offline | 77 test superati. Copertura mirata per concorrenza, annullamento e ripristino dello stato dei job, esiti al limite di Ripeti, rami vero/falso e incompatibilità di Condizione, output tipizzati, revisioni e binding, cache Auto-Tune, formati e provider locale simulato senza chiave OpenRouter. |
+| Conflitti e recupero della bozza | Il controllo API non ha superato la prova di conflitto. Un secondo `PUT` con `updated_at=150` ha sovrascritto la bozza con `updated_at=200`. Entrambe le richieste hanno restituito HTTP 200 e la bozza più vecchia è rimasta dopo il riavvio. La prova in due schede resta aperta. Con JSON della bozza corrotto, la lettura ha restituito `null` ed è stato possibile salvare una nuova bozza. Copia di un workspace precedente, backup/ripristino ed esaurimento disco da verificare. |
+| Accessibilità | Verifica parziale. Invio apre il passaggio nello storico in Chrome e Firefox. Restano la navigazione completa da tastiera, lo zoom al 200%, lo screen reader e il percorso completo in entrambe le lingue. |
+
+#### Tempi API in un workspace sintetico
+
+Valori p50/p95 in millisecondi su 30 misure dopo tre esecuzioni di riscaldamento per operazione. Prove in-process con provider simulato, un solo nodo terminale selezionato e gli altri scollegati. La latenza del browser, i grafi interamente collegati e le soglie di rilascio restano da verificare.
+
+| Nodi | Apertura grafo | Salvataggio bozza | Preflight | Dettaglio run | Artefatto trace | Run |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 30 | 3,66 / 7,28 | 4,10 / 5,08 | 3,84 / 4,87 | 5,24 / 6,22 | 2,94 / 3,66 | `da4d0eed46c045cf8f60a270d62c824f` |
+| 64 | 3,07 / 5,04 | 3,23 / 3,93 | 2,93 / 3,45 | 3,94 / 4,64 | 2,12 / 2,66 | `c8b0c695779044ff8931a2e66d606eee` |
+
 ## Test funzionali
 
 ### Installazione e workspace
@@ -53,9 +78,9 @@ La review prende come riferimento `d0662e7`, il commit precedente ai dieci ticke
 - [ ] Configurare HTTP POST con binding e risposta JSON. Provare successo, 4xx, 5xx, timeout, risultato non conforme e token assente. Verificare che Prova e run attribuiscano l'errore allo stesso nodo.
 - [ ] Aprire strategia interna nello stesso canvas. Modificare collegamenti, annullare, ripristinare ed eliminare. Tornare al grafo esterno e verificare zoom, selezione e bozza.
 - [ ] Collegare ingressi e uscite del nodo esterno. Verificare navigazione da errore di preflight al nodo interno con mouse e tastiera.
-- [ ] Eseguire una Condizione con vero, falso e tipo sbagliato. Controllare ramo registrato e assenza di effetti sul ramo inattivo.
+- [x] Eseguire una Condizione con vero, falso e tipo sbagliato. Controllare ramo registrato e assenza di effetti sul ramo inattivo.
 - [ ] Eseguire Ripeti con rifiuto al primo giro e approvazione al secondo. Verificare feedback, evidenze, citazione, consumo condiviso e trace per iterazione.
-- [ ] Raggiungere il limite di Ripeti con entrambi gli esiti configurabili. Annullare la run tra i giri. La prossima iterazione non deve iniziare.
+- [x] Raggiungere il limite di Ripeti con entrambi gli esiti configurabili. Annullare la run tra i giri. La prossima iterazione non deve iniziare.
 
 ### Libreria, adozione e ripetibilità
 
