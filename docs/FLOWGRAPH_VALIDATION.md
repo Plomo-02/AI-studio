@@ -2,25 +2,25 @@
 
 ## Ambito e giudizio
 
-La review prende come riferimento `d0662e7`, il commit precedente ai dieci ticket FlowGraph. La verifica copre anche le modifiche locali incluse nel candidato al push. Il percorso pilota comprende Python, HTTP, un agente ReAct, un agente con strategia interna, due revisioni, un Router opzionale e una citazione apribile.
+La review prende come riferimento `d0662e7`, il commit precedente ai dieci ticket FlowGraph. Questa pagina registra anche le verifiche delle correzioni successive. Il percorso pilota comprende Python, HTTP, un agente ReAct, un agente con strategia interna, due revisioni, un Router opzionale e una citazione apribile.
 
-**Giudizio.** Adatto a una beta privata per uso locale e con autori di grafi fidati. Il canvas copre l'intero ciclo dalla creazione all'analisi di una run. La qualità del percorso principale è buona. Aggiornamento delle risorse, compatibilità dei collegamenti annidati e ripetibilità delle dipendenze hanno ancora casi aperti. Il numero di test passati misura la copertura automatica eseguita, non la maturità di rilascio.
+**Giudizio.** Adatto a una beta privata per uso locale e con autori di grafi fidati. Il canvas copre l'intero ciclo dalla creazione all'analisi di una run. Le regressioni automatiche coprono i casi rilevati durante la review. Per il rilascio restano la matrice di installazione, i controlli di accessibilità e l'audit dei materiali da rendere pubblici.
 
 | Area | Valutazione |
 | --- | --- |
 | Composizione | Agenti, azioni, condizioni e ripetizioni funzionano nel percorso pilota. |
 | Usabilità | Editor unico, libreria e trace verificati su desktop e a 390 px nei piloti mirati. Resta la matrice browser e accessibilità. |
-| Ripetibilità | Revisioni, trace e scheda tecnica conservano il contesto della run. Alcune risorse modificabili richiedono snapshot o fingerprint. |
+| Ripetibilità | Le run conservano revisioni e percorso di configurazione. Endpoint e skill di FlowGraph sono risolti all'avvio e contribuiscono alla chiave di cache di Auto-Tune. |
 | Manutenibilità | Test su API, persistenza e funzioni UI. La concentrazione di responsabilità in `GraphStudio.tsx` aumenta il costo delle modifiche. |
 | Distribuzione | Licenza AGPL e guida presenti. GitHub è privato al momento della verifica. La CI attuale esegue lint, test e build su Ubuntu. |
 
 ### Evidenze del candidato
 
-- Suite Python offline — 707 passati, 3 saltati.
-- Frontend — 114 Vitest passati, typecheck e build Vite riusciti.
-- Ruff e verifiche helper del grafo riusciti.
+- Suite Python offline — 715 passati, 3 saltati.
+- Frontend — 121 Vitest passati, typecheck e build Vite riusciti.
+- Ruff su `src`, `tests` e `scripts` e verifiche helper del grafo riusciti.
 - Pilota desktop e a 390 px riuscito sulla build candidata, con due revisioni, trace storico, citazione ed export tecnico.
-- Suite Chrome del workbench non completata. I tre scenari si fermano sui selettori di Validazione, template FlowGraph e allowlist OpenRouter. Allineare il test al percorso reale e rieseguire l'intera suite prima del tag.
+- Suite Chrome del workbench — tre scenari riusciti. Workspace vuoto, workspace indicizzato su desktop e mobile, persistenza dopo riavvio.
 - I piloti mirati verificati nella fase di implementazione coprono anche revisione immutabile, annullamento nel canvas interno, timeout HTTP, cancellazione e trace della seconda iterazione.
 - Le caselle seguenti sono il piano di accettazione. Registrare SHA, browser, sistema operativo, esito ed eventuale run ID per ogni prova. Usare fixture sintetiche e provider simulati per la matrice offline.
 
@@ -81,14 +81,17 @@ La review prende come riferimento `d0662e7`, il commit precedente ai dieci ticke
 
 ## Prima della release open source
 
-1. **Chiudere le anomalie di review.** Credenziali negli URL della libreria, risorse di rami inattivi che bloccano l'esecuzione, adozione di revisioni con binding annidati, aggiornamento del manifest HTTP e versionamento delle dipendenze. Ripetere il relativo test di accettazione per ogni correzione.
-2. **Controllare ciò che diventerà pubblico.** Verificare tutta la cronologia e il materiale già versionato, inclusi report, valutazioni e dataset. Rimuovere informazioni private o materiale senza permesso documentato. Verificare licenze e attribuzioni di dati, modelli e dipendenze. Il controllo mirato sul delta del push non sostituisce questo passaggio.
-3. **Definire il perimetro supportato.** Documentare configurazione locale a utente singolo e autori fidati. Esplicitare limiti di isolamento di Python e MCP, opt-in, esposizione di rete e gestione credenziali.
-4. **Rendere l'installazione ripetibile.** Verificare il Quick Start da clone pulito su macOS e Linux. Stabilire quali piattaforme dichiarare supportate e fornire un esempio riproducibile con corpus sintetico.
-5. **Completare manutenzione e sicurezza.** Aggiungere `SECURITY.md` con canale privato e versioni supportate. Attivare controlli dipendenze e segreti e integrare il pilota browser nella CI. [Guida GitHub per la sicurezza del repository](https://docs.github.com/en/code-security/getting-started/quickstart-for-securing-your-repository).
-6. **Preparare versione e distribuzione.** Scrivere changelog e note di migrazione, definire il comando di verifica e provare backup/ripristino. Creare tag e release dopo il via libera sulle verifiche e sulla pubblicazione.
+1. **Controllare ciò che diventerà pubblico.** Verificare tutta la cronologia e il materiale già versionato, inclusi report, valutazioni e dataset. La redazione degli URL nei vecchi report avviene alla lettura. Esaminare i file storici prima di distribuirli. Rimuovere informazioni private o materiale senza permesso documentato. Verificare licenze e attribuzioni di dati, modelli e dipendenze.
+2. **Definire il perimetro supportato.** Documentare configurazione locale a utente singolo e autori fidati. Esplicitare limiti di isolamento di Python e MCP, opt-in, esposizione di rete e gestione credenziali.
+3. **Rendere l'installazione ripetibile.** Verificare il Quick Start da clone pulito su macOS e Linux. Stabilire quali piattaforme dichiarare supportate e fornire un esempio riproducibile con corpus sintetico.
+4. **Completare manutenzione e sicurezza.** Aggiungere `SECURITY.md` con canale privato e versioni supportate. Attivare controlli dipendenze e segreti e integrare il pilota browser nella CI. [Guida GitHub per la sicurezza del repository](https://docs.github.com/en/code-security/getting-started/quickstart-for-securing-your-repository).
+5. **Preparare versione e distribuzione.** Scrivere changelog e note di migrazione, definire il comando di verifica e provare backup/ripristino. Creare tag e release dopo il via libera sulle verifiche e sulla pubblicazione.
 
-## Standards
+## Rilievi della review iniziale
+
+I rilievi seguenti descrivono il codice prima delle correzioni. Le regressioni coprono credenziali HTTP, risorse dei rami condizionali, Domanda annidata, ingresso Previous, revisioni e binding, cache delle skill e identità dei nodi nel trace.
+
+### Standards
 
 - **P1. Credenziali nella libreria HTTP.** Il salvataggio della revisione copia l'URL integrale nel manifest restituito dall'API. Il controllo URL consente query string. Una credenziale inserita nella query può quindi finire nella risposta e nello storage della libreria, contro la regola di [CONTRIBUTING.md](../CONTRIBUTING.md). Conservare la parte privata nella risorsa del workspace. [API libreria](../src/raglab/api.py#L520)
 - **P1. Risorsa HTTP esclusa blocca la run.** Confermato offline. Con un endpoint mancante su un ramo escluso, il preflight consente la run e la query restituisce HTTP 500. Risolvere le risorse con lo stesso insieme di nodi del motore. [Risoluzione risorse](../src/raglab/graph_revisions.py#L85)
@@ -96,7 +99,7 @@ La review prende come riferimento `d0662e7`, il commit precedente ai dieci ticke
 - **P2. Previous perso in modalità con fonti.** Il nodo Risposta usa il ramo con fonti quando riceve Context o Evidence in modalità automatica. Quel ramo ignora l'Answer precedente collegato. [Generazione con fonti](../src/raglab/composable.py#L1538)
 - **Manutenibilità.** Due sanitizzatori URL applicano criteri diversi per le credenziali incorporate. Riutilizzare una sola funzione. [Snapshot](../src/raglab/graph_revisions.py#L24) · [Scheda tecnica](../src/raglab/technical_export.py#L49)
 
-## Spec
+### Spec
 
 - **P1 · 06/07. Revisione persa dopo modifica interna.** Il ticket richiede nuova revisione della stessa definizione. Modificare la strategia interna cancella i riferimenti senza conservare la revisione sorgente. Il nuovo salvataggio può creare una definizione separata. [Editor della strategia](../frontend/src/strategyNavigation.ts#L117)
 - **P1 · 06. Adozione incompleta nel sottografo.** Il ticket richiede il rifiuto delle revisioni con porte incompatibili. Il controllo considera gli archi del livello attivo e tralascia i binding del contenitore. [Adozione](../frontend/src/GraphStudio.tsx#L1698)

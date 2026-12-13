@@ -838,7 +838,7 @@ export function ProviderProfilesPanel({
             <label>
               {tr('Allowlist provider OpenRouter', 'OpenRouter provider allowlist')}
               <input
-                aria-label="Allowlist provider OpenRouter"
+                aria-label={tr('Allowlist provider OpenRouter', 'OpenRouter provider allowlist')}
                 disabled={effectiveDisabled}
                 value={aiSettings.openrouter_providers}
                 placeholder={tr('es. deepinfra,together (vuoto = auto)', 'e.g. deepinfra,together (empty = auto)')}

@@ -1,5 +1,5 @@
 import { compatiblePortTypes, effectiveNodeDefinition } from './graphTypes';
-import type { Graph, NodeDefinition } from './graphTypes';
+import type { Graph, GraphNode, NodeDefinition } from './graphTypes';
 
 export type StrategyEndpoint = { node_id: string; port: string };
 export type StrategyBindingOption = { nodeId: string; port: string; type: string };
@@ -7,6 +7,78 @@ export type StrategyBindingIssue = {
   kind: 'missing-input' | 'missing-output' | 'unknown-input' | 'unknown-output' | 'incompatible-input' | 'incompatible-output';
   name: string;
 };
+
+type StrategyInterfaceBinding = {
+  direction: 'input' | 'output';
+  name: string;
+  endpoint: StrategyEndpoint;
+  type?: string;
+};
+
+function parseStrategyEndpoint(value: unknown): StrategyEndpoint | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { node_id, port } = value as { node_id?: unknown; port?: unknown };
+  if (typeof node_id === 'string' && typeof port === 'string') return { node_id, port };
+  return undefined;
+}
+
+function strategyInterfaceBindings(owner: GraphNode): StrategyInterfaceBinding[] {
+  const repeat = owner.type === 'repeat';
+  const maps = {
+    input: repeat ? 'inputs' : 'strategy_inputs',
+    output: repeat ? 'outputs' : 'strategy_outputs',
+  } as const;
+  const bindings: StrategyInterfaceBinding[] = [];
+  for (const direction of ['input', 'output'] as const) {
+    const map = owner.parameters[maps[direction]];
+    if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+    for (const [name, value] of Object.entries(map)) {
+      const endpoint = parseStrategyEndpoint(value);
+      if (endpoint) bindings.push({ direction, name, endpoint });
+    }
+  }
+  if (repeat) {
+    for (const [name, direction, type] of [
+      ['state_input', 'input', 'Data'],
+      ['state_output', 'output', 'Data'],
+      ['continue_output', 'output', 'Boolean'],
+    ] as const) {
+      const endpoint = parseStrategyEndpoint(owner.parameters[name]);
+      if (endpoint) bindings.push({ direction, name, type, endpoint });
+    }
+  }
+  return bindings;
+}
+
+export function strategyOwnerInputPorts(owner: GraphNode | undefined): Set<string> {
+  const bindings = owner ? strategyInterfaceBindings(owner) : [];
+  return new Set(bindings.filter(binding => binding.direction === 'input')
+    .map(({ endpoint }) => `${endpoint.node_id}.${endpoint.port}`));
+}
+
+export function incompatibleRevisionBindings(
+  owner: GraphNode,
+  candidate: GraphNode,
+  definitions: NodeDefinition[],
+): string[] {
+  const ownerBase = definitions.find(definition => definition.type === owner.type);
+  const candidateBase = definitions.find(definition => definition.type === candidate.type);
+  const outer = ownerBase && effectiveNodeDefinition(ownerBase, owner.parameters);
+  const inner = candidateBase && effectiveNodeDefinition(candidateBase, candidate.parameters);
+  const problems: string[] = [];
+  for (const { direction, name, endpoint, type } of strategyInterfaceBindings(owner)) {
+    if (endpoint.node_id !== candidate.id) continue;
+    const ports = direction === 'input' ? 'inputs' : 'outputs';
+    const outerType = type ?? outer?.[ports][name];
+    const innerType = inner?.[ports][endpoint.port];
+    const outerLink = `${owner.id}.${name} (${outerType ?? 'missing port'})`;
+    const innerLink = `${candidate.id}.${endpoint.port} (${innerType ?? 'missing port'})`;
+    const [sourceType, targetType] = direction === 'input' ? [outerType, innerType] : [innerType, outerType];
+    if (sourceType && targetType && compatiblePortTypes(sourceType, targetType)) continue;
+    problems.push(direction === 'input' ? `${outerLink} → ${innerLink}` : `${innerLink} → ${outerLink}`);
+  }
+  return problems;
+}
 
 export function unboundRequiredInnerInputs(
   graph: Graph,

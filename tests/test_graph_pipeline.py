@@ -448,10 +448,11 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
     assert definition["inputs"]["query"] == "Query"
     assert definition["outputs"]["data"] == "Data"
 
+    query_secret = "http-query-secret"
     saved = client.post("/api/tools/endpoints", json={
         "name": "uppercase",
         "description": "Uppercase a value",
-        "url": "http://127.0.0.1:9999/uppercase",
+        "url": f"http://127.0.0.1:9999/uppercase?api_key={query_secret}",
         "input_schema": {
             "type": "object",
             "properties": {"question": {"type": "string"}},
@@ -460,6 +461,8 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
         },
         "token": "http-node-secret",
     }).json()
+    assert saved["url"].endswith("api_key=REPLACE_WITH_SECRET")
+    assert query_secret not in (store.root / ".endpoint-tools" / f"{saved['id']}.json").read_text()
     graph = {
         "kind": "query",
         "result_node": "answer",
@@ -492,10 +495,12 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
     from raglab import endpoint_tools
 
     original_pool = endpoint_tools.pooled_client
-    transport = httpx.MockTransport(lambda request: (
+    def respond(request):
+        assert request.url.params["api_key"] == query_secret
         requests.append((json.loads(request.content), request.headers.get("authorization")))
-        or httpx.Response(200, json={"answer": "HELLO HTTP"})
-    ))
+        return httpx.Response(200, json={"answer": "HELLO HTTP"})
+
+    transport = httpx.MockTransport(respond)
     monkeypatch.setattr(
         endpoint_tools,
         "pooled_client",
@@ -555,6 +560,7 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
     answer_run = client.get(f"/api/runs/{result['run_id']}/nodes/answer").json()
     assert answer_run["input"]["data"] == "HELLO HTTP"
     assert "http-node-secret" not in json.dumps(result)
+    assert query_secret not in json.dumps(result)
     assert "endpoint_tool" in {item["kind"] for item in result["pipeline"]["calls"]}
 
     skipped_graph = json.loads(json.dumps(graph))
@@ -570,6 +576,32 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
         "/api/query", json={"question": "take branch b", "generate": False, "graph": skipped_graph}
     ).json()
     assert next(event for event in skipped["trace"] if event["node_id"] == "http")["status"] == "skipped"
+    assert len(requests) == 2
+
+    missing_graph = json.loads(json.dumps(skipped_graph))
+    missing_http = next(node for node in missing_graph["nodes"] if node["type"] == "http")
+    missing_http["parameters"]["endpoint_id"] = "0" * 32
+    skipped_missing = client.post(
+        "/api/query", json={"question": "take branch b", "generate": False, "graph": missing_graph}
+    )
+    assert skipped_missing.status_code == 200
+    assert next(event for event in skipped_missing.json()["trace"] if event["node_id"] == "http")[
+        "status"
+    ] == "skipped"
+    selected_missing = client.post(
+        "/api/query", json={"question": "send", "generate": False, "graph": missing_graph}
+    )
+    assert selected_missing.status_code == 200
+    event = next(event for event in selected_missing.json()["trace"] if event["node_id"] == "http")
+    assert event["status"] == "failed" and "Tool personalizzato non presente" in event["error"]
+    missing_graph["edges"][-1] = {
+        "source": "query", "source_port": "query", "target": "answer", "target_port": "query",
+    }
+    excluded = client.post(
+        "/api/query", json={"question": "send", "generate": False, "graph": missing_graph}
+    )
+    assert excluded.status_code == 200 and excluded.json()["status"] == "retrieval_only"
+    assert excluded.json()["workspace_dependencies"] == []
     assert len(requests) == 2
 
     monkeypatch.setattr(
@@ -622,7 +654,7 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
     assert schema_event["status"] == "failed" and "schema" in schema_event["error"]
 
     echo_transport = httpx.MockTransport(
-        lambda _: httpx.Response(200, json={"answer": "prefix http-node-secret suffix"})
+        lambda _: httpx.Response(200, json={"answer": f"prefix {query_secret} suffix"})
     )
     monkeypatch.setattr(
         endpoint_tools,
@@ -637,7 +669,7 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
             "output_path": "answer",
         },
     )
-    assert echoed_preview.status_code == 422 and "http-node-secret" not in echoed_preview.text
+    assert echoed_preview.status_code == 422 and query_secret not in echoed_preview.text
     echoed_run = client.post(
         "/api/query", json={"question": "hello http", "generate": False, "graph": graph}
     ).json()

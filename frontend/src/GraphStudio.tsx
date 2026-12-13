@@ -115,10 +115,13 @@ import { NodeRevisionFields } from './NodeRevisionFields';
 import { SaveNodeToLibrary } from './SaveNodeToLibrary';
 import { StrategyBindingsPanel } from './StrategyBindingsPanel';
 import { RepeatNodeFields } from './RepeatNodeFields';
+import { incompatibleRevisionBindings, strategyOwnerInputPorts } from './strategyBindings';
 import {
   activeStrategyLevel,
+  activeStrategyOwner,
   commitActiveStrategyGraph,
   createStrategySession,
+  detachLibraryRevision,
   enterStrategy,
   leaveStrategy,
   rootStrategyGraph,
@@ -529,13 +532,7 @@ export function GraphStudio({
         return [[ownerId, definition?.label ?? ownerId]];
       })))
     : [];
-  const activeStrategyOwner = strategySession && strategySession.levels.length > 1
-    ? (() => {
-        const parent = strategySession.levels.at(-2)!;
-        const ownerId = strategySession.levels.at(-1)?.ownerNodeId;
-        return parent.graph.nodes.find(node => node.id === ownerId);
-      })()
-    : undefined;
+  const strategyOwner = activeStrategyOwner(strategySession);
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   useEffect(() => {
@@ -618,26 +615,26 @@ export function GraphStudio({
     setPanelState(openStudioInspector);
   }, []);
 
-  const inspectNodeArtifacts = useCallback((id: string, nodePath?: string[]) => {
+  const inspectNodeArtifacts = useCallback((id: string, nodePath?: string[], configurationPath?: string[]) => {
     if (!id) return;
     const run = displayedRunRef.current;
-    if (nodePath?.length && !run) {
-      navigateToNodePath(nodePath);
+    const eventPath = nodePath?.length ? nodePath : configurationPath;
+    if (eventPath?.length && !run) {
+      navigateToNodePath(eventPath, configurationPath);
       return;
     }
-    const tracePath = nodePath?.length ? nodePath : run?.trace.some(event => event.node_id === id) ? [id] : null;
+    const tracePath = eventPath?.length ? eventPath : run?.trace.some(event => event.node_id === id) ? [id] : null;
     if (tracePath?.length && run) {
-      const split = run.graph ? splitStrategyTracePath(run.graph, tracePath) : null;
-      if (!run) return;
+      const split = run.graph ? splitStrategyTracePath(run.graph, tracePath, configurationPath) : null;
       setHistoricalNode({
         run,
         path: tracePath,
-        revisionPath: [...(split?.ownerIds ?? []), id],
-        node: run.graph ? resolveRunGraphNode(run.graph, tracePath) : null,
+        revisionPath: configurationPath ?? [...(split?.ownerIds ?? []), id],
+        node: resolveRunGraphNode(run.graph, tracePath, configurationPath),
       });
       setSelectedId(id);
       setSelectedEdge(null);
-      setArtifactScope(split?.artifactScopes ?? []);
+      setArtifactScope(tracePath.slice(0, -1));
       setTraceIteration(split?.iteration ?? null);
       setPanelState(openStudioInspector);
       setArtifactExpanded(true);
@@ -1447,7 +1444,7 @@ export function GraphStudio({
     });
   }
 
-  async function navigateToNodePath(path: string[]) {
+  async function navigateToNodePath(path: string[], configurationPath?: string[]) {
     const nodeId = path.at(-1);
     if (!nodeId) return;
     const active = strategySessionRef.current;
@@ -1458,7 +1455,7 @@ export function GraphStudio({
     const rootLevel = committed?.levels[0];
     const viewport = rootLevel?.viewport ?? currentCanvasViewport();
     const cached = committed?.cachedLevels ?? strategyCacheRef.current;
-    const tracePath = splitStrategyTracePath(rootGraph, path);
+    const tracePath = splitStrategyTracePath(rootGraph, path, configurationPath);
     const ancestors = tracePath.ownerIds;
     try {
       const catalog = ancestors.length
@@ -1508,28 +1505,20 @@ export function GraphStudio({
   }
 
   function focusPlanError(error: { node_id: string | null } & { node_path?: string[] }) {
-    if (error.node_path?.length) navigateToNodePath(error.node_path);
+    if (error.node_path?.length) navigateToNodePath(error.node_path, error.node_path);
     else if (error.node_id) focusNodeOnCanvas(error.node_id);
   }
 
   function changeStrategyOwnerParam(key: string, value: unknown) {
     const current = strategySessionRef.current;
-    const ownerId = activeStrategyLevel(current ?? createStrategySession(
-      graphRef.current, '', { x: 0, y: 0, zoom: 1 },
-    )).ownerNodeId;
-    if (!current || !ownerId || current.levels.length < 2) return;
+    const owner = activeStrategyOwner(current);
+    if (!current || !owner || JSON.stringify(owner.parameters[key]) === JSON.stringify(value)) return;
     const levels = current.levels.map(level => ({ ...level, graph: { ...level.graph } }));
     const parent = levels.at(-2)!;
     parent.graph = {
       ...parent.graph,
-      nodes: parent.graph.nodes.map(node => node.id === ownerId
-        ? (() => {
-            if (JSON.stringify(node.parameters[key]) === JSON.stringify(value)) return node;
-            const updated = { ...node, parameters: { ...node.parameters, [key]: value } };
-            delete updated.library_definition_id;
-            delete updated.library_revision_id;
-            return updated;
-          })()
+      nodes: parent.graph.nodes.map(node => node.id === owner.id
+        ? detachLibraryRevision({ ...node, parameters: { ...node.parameters, [key]: value } })
         : node),
     };
     const next = commitActiveStrategyGraph(
@@ -1611,8 +1600,8 @@ export function GraphStudio({
   }
 
   async function adoptNodeRevision(nodeId: string, revisionId: string): Promise<string[]> {
-    const graph = graphRef.current;
-    const node = graph.nodes.find(item => item.id === nodeId);
+    const node = graphRef.current.nodes.find(item => item.id === nodeId);
+    const scope = strategyHistoryKey(strategySessionRef.current);
     if (!node || disabledRef.current) {
       return [tr('Nodo non disponibile.', 'Node is unavailable.')];
     }
@@ -1624,45 +1613,30 @@ export function GraphStudio({
     if (saved.definition_id !== definitionId || saved.node_type !== node.type) {
       return [tr('La revisione non appartiene a questo nodo.', 'Revision does not belong to this node.')];
     }
-    const base = definitionsRef.current.find(definition => definition.type === node.type);
+    const graph = graphRef.current;
+    const session = strategySessionRef.current;
+    const currentNode = graph.nodes.find(item => item.id === nodeId);
+    if (disabledRef.current || selectedIdRef.current !== nodeId || !currentNode ||
+        scope !== strategyHistoryKey(session) || currentNode.parameters !== node.parameters ||
+        currentNode.library_definition_id !== node.library_definition_id || currentNode.library_revision_id !== node.library_revision_id ||
+        currentNode.library_source_revision_id !== node.library_source_revision_id) {
+      return [tr('Il nodo è cambiato durante il caricamento.', 'The node changed while loading the revision.')];
+    }
+    const owner = activeStrategyOwner(session);
+    const catalog = definitionsRef.current;
+    const base = catalog.find(definition => definition.type === node.type);
     if (!base) return [tr('Tipo di nodo non disponibile.', 'Node type is unavailable.')];
     let preservedBindings: unknown;
     if (node.type === 'python' || node.type === 'http') {
       const currentBindings = node.parameters.bindings;
       const originalBindings = source?.parameters.bindings;
       if (JSON.stringify(currentBindings ?? {}) !== JSON.stringify(originalBindings ?? {})) {
-        const externalPorts = new Set<string>();
-        const session = strategySessionRef.current;
-        const currentLevel = session ? activeStrategyLevel(session) : undefined;
-        const parentLevel = session?.levels.at(-2);
-        const owner = currentLevel?.ownerNodeId
-          ? parentLevel?.graph.nodes.find(item => item.id === currentLevel.ownerNodeId)
-          : undefined;
-        const externalMaps = [owner?.parameters.strategy_inputs, owner?.parameters.inputs];
-        for (const map of externalMaps) {
-          if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
-          for (const target of Object.values(map as Record<string, unknown>)) {
-            if (target && typeof target === 'object') {
-              const endpoint = target as { node_id?: unknown; port?: unknown };
-              if (typeof endpoint.node_id === 'string' && typeof endpoint.port === 'string') {
-                externalPorts.add(`${endpoint.node_id}.${endpoint.port}`);
-              }
-            }
-          }
-        }
-        const stateInput = owner?.parameters.state_input;
-        if (stateInput && typeof stateInput === 'object') {
-          const endpoint = stateInput as { node_id?: unknown; port?: unknown };
-          if (typeof endpoint.node_id === 'string' && typeof endpoint.port === 'string') {
-            externalPorts.add(`${endpoint.node_id}.${endpoint.port}`);
-          }
-        }
         const bindingProblems = actionBindingProblems(
           graph,
           nodeId,
           currentBindings,
           base,
-          externalPorts,
+          strategyOwnerInputPorts(owner),
         );
         const bindingNames = Object.keys(
           currentBindings && typeof currentBindings === 'object' && !Array.isArray(currentBindings)
@@ -1695,31 +1669,25 @@ export function GraphStudio({
         preservedBindings = structuredClone(currentBindings ?? {});
       }
     }
-    const problems = incompatibleRevisionEdges(
-      graphRef.current,
-      nodeId,
-      base,
-      saved.parameters,
-      definitionsRef.current,
-    );
-    if (problems.length) return problems.map(problem => problem.message);
-
-    const next: Graph = {
-      ...graphRef.current,
-      nodes: graphRef.current.nodes.map(item => item.id === nodeId
-        ? {
-            ...item,
-            parameters: {
-              ...structuredClone(saved.parameters),
-              ...(preservedBindings === undefined ? {} : { bindings: preservedBindings }),
-            },
-            library_definition_id: saved.definition_id,
-            library_revision_id: saved.id,
-            library_source_revision_id: undefined,
-          }
-        : item),
+    const candidate: GraphNode = {
+      ...currentNode,
+      parameters: {
+        ...structuredClone(saved.parameters),
+        ...(preservedBindings === undefined ? {} : { bindings: preservedBindings }),
+      },
+      library_definition_id: saved.definition_id,
+      library_revision_id: saved.id,
+      library_source_revision_id: undefined,
     };
-    load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+    const problems = incompatibleRevisionEdges(graph, nodeId, base, candidate.parameters, catalog)
+      .map(problem => problem.message);
+    if (owner) problems.push(...incompatibleRevisionBindings(owner, candidate, catalog));
+    if (problems.length) return problems;
+    const next: Graph = {
+      ...graph,
+      nodes: graph.nodes.map(item => item.id === nodeId ? candidate : item),
+    };
+    load(next, catalog, { historyMode: 'push', fitView: false });
     setMessage(
       tr(
         `Revisione ${saved.id.slice(0, 8)} adottata per questo nodo.`,
@@ -1820,51 +1788,25 @@ export function GraphStudio({
   const changeParam = useCallback(
     (key: string, value: unknown, debounce = typeof value === 'string' || typeof value === 'number') => {
       if (!selectedId || disabled) return;
-        const selectedNode = graphRef.current.nodes.find(node => node.id === selectedId);
-        const keepBindingPin = key === 'bindings' && (selectedNode?.type === 'python' || selectedNode?.type === 'http') &&
-          Boolean(selectedNode.library_revision_id || selectedNode.library_source_revision_id);
-        if (key === 'bindings' && (selectedNode?.type === 'python' || selectedNode?.type === 'http')) {
-          const definition = definitionsRef.current.find(item => item.type === selectedNode.type);
-          if (!definition) return;
-          const externalPorts = new Set<string>();
-          const session = strategySessionRef.current;
-          const currentLevel = session ? activeStrategyLevel(session) : undefined;
-          const parentLevel = session?.levels.at(-2);
-          const owner = currentLevel?.ownerNodeId
-            ? parentLevel?.graph.nodes.find(item => item.id === currentLevel.ownerNodeId)
-            : undefined;
-          for (const map of [owner?.parameters.strategy_inputs, owner?.parameters.inputs]) {
-            if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
-            for (const target of Object.values(map as Record<string, unknown>)) {
-              if (target && typeof target === 'object') {
-                const endpoint = target as { node_id?: unknown; port?: unknown };
-                if (typeof endpoint.node_id === 'string' && typeof endpoint.port === 'string') externalPorts.add(`${endpoint.node_id}.${endpoint.port}`);
-              }
-            }
-          }
-          const stateInput = owner?.parameters.state_input;
-          if (stateInput && typeof stateInput === 'object') {
-            const endpoint = stateInput as { node_id?: unknown; port?: unknown };
-            if (typeof endpoint.node_id === 'string' && typeof endpoint.port === 'string') externalPorts.add(`${endpoint.node_id}.${endpoint.port}`);
-          }
-          const problems = actionBindingProblems(graphRef.current, selectedId, value, definition, externalPorts);
-          if (problems.length) {
-            setError(tr('Controlla i binding: ogni campo deve puntare a un ingresso attivo e collegato.', 'Check the bindings: each field must target an active, connected input.'));
-            return;
-          }
+      const selectedNode = graphRef.current.nodes.find(node => node.id === selectedId);
+      if (!selectedNode || JSON.stringify(selectedNode.parameters[key]) === JSON.stringify(value)) return;
+      const actionBindings = key === 'bindings' && (selectedNode.type === 'python' || selectedNode.type === 'http');
+      const keepBindingPin = actionBindings && Boolean(selectedNode.library_revision_id || selectedNode.library_source_revision_id);
+      if (actionBindings) {
+        const definition = definitionsRef.current.find(item => item.type === selectedNode.type);
+        if (!definition) return;
+        const owner = activeStrategyOwner(strategySessionRef.current);
+        const problems = actionBindingProblems(graphRef.current, selectedId, value, definition, strategyOwnerInputPorts(owner));
+        if (problems.length) {
+          setError(tr('Controlla i binding: ogni campo deve puntare a un ingresso attivo e collegato.', 'Check the bindings: each field must target an active, connected input.'));
+          return;
         }
+      }
+      const edited = { ...selectedNode, parameters: { ...selectedNode.parameters, [key]: value } };
+      const updatedNode = keepBindingPin ? edited : detachLibraryRevision(edited);
       const nextGraph: Graph = {
         ...graphRef.current,
-        nodes: graphRef.current.nodes.map(n => {
-          if (n.id !== selectedId) return n;
-          const edited = { ...n, parameters: { ...n.parameters, [key]: value } };
-          if (!keepBindingPin) {
-            if (edited.library_revision_id) edited.library_source_revision_id = edited.library_revision_id;
-            delete edited.library_definition_id;
-            delete edited.library_revision_id;
-          }
-          return edited;
-        }),
+        nodes: graphRef.current.nodes.map(node => node.id === selectedId ? updatedNode : node),
       };
       graphRef.current = nextGraph;
       const activeSession = strategySessionRef.current;
@@ -1872,6 +1814,7 @@ export function GraphStudio({
         const viewport = rf.current?.getViewport() ?? activeStrategyLevel(activeSession).viewport;
         setStrategyNavigation(commitActiveStrategyGraph(activeSession, nextGraph, selectedId, viewport));
       }
+      const base = definitionsRef.current.find(definition => definition.type === updatedNode.type);
       setNodes(previous =>
         previous.map(n =>
           n.id === selectedId
@@ -1879,11 +1822,11 @@ export function GraphStudio({
                 ...n,
                 data: {
                   ...n.data,
-                  parameters: { ...n.data.parameters, [key]: value },
-                  definition: effectiveNodeDefinition(n.data.definition, { ...n.data.parameters, [key]: value }),
-                  libraryDefinitionId: keepBindingPin ? n.data.libraryDefinitionId : undefined,
-                  libraryRevisionId: keepBindingPin ? n.data.libraryRevisionId : undefined,
-                  librarySourceRevisionId: keepBindingPin ? n.data.librarySourceRevisionId : n.data.libraryRevisionId ?? n.data.librarySourceRevisionId,
+                  parameters: updatedNode.parameters,
+                  definition: effectiveNodeDefinition(base ?? n.data.definition, updatedNode.parameters),
+                  libraryDefinitionId: updatedNode.library_definition_id,
+                  libraryRevisionId: updatedNode.library_revision_id,
+                  librarySourceRevisionId: updatedNode.library_source_revision_id,
                 },
               }
             : n,
@@ -3192,11 +3135,14 @@ export function GraphStudio({
                   historicalNode.revisionPath.every((segment, index) => dependency.node_path[index] === segment),
                 );
                 return dependencies.length ? <details className="studio-historical-dependencies" open>
-                  <summary>{dependencies.length} {tr('dipendenze HTTP effettive', 'effective HTTP dependencies')}</summary>
-                  {dependencies.map(dependency => <article key={`${dependency.node_path.join('/')}:${dependency.resource_id}`}>
-                    <strong>{dependency.name}</strong><small>{dependency.node_path.join(' / ')}</small>
+                  <summary>{dependencies.length} {tr('dipendenze effettive', 'effective dependencies')}</summary>
+                  {dependencies.map(dependency => <article key={`${dependency.kind}:${dependency.node_path.join('/')}:${dependency.resource_id}`}>
+                    <strong>{dependency.name}</strong>
+                    <small>{dependency.kind === 'http_endpoint' ? 'HTTP' : 'Skill'} · {dependency.node_path.join(' / ')}</small>
                     <small>{tr('Hash configurazione', 'Config hash')} {dependency.config_hash}</small>
-                    <pre>{JSON.stringify(redactRunConfig(dependency.endpoint), null, 2)}</pre>
+                    {dependency.kind === 'http_endpoint' && dependency.endpoint && (
+                      <pre>{JSON.stringify(redactRunConfig(dependency.endpoint), null, 2)}</pre>
+                    )}
                   </article>)}
                 </details> : null;
               })()}
@@ -3246,12 +3192,12 @@ export function GraphStudio({
             </div>
           ) : (
             <>
-              {activeStrategyOwner && (
+              {strategyOwner && (
                 <StrategyBindingsPanel
-                  owner={activeStrategyOwner}
+                  owner={strategyOwner}
                   graph={canvasGraph}
                   definitions={definitions}
-                  mode={activeStrategyOwner.type === 'repeat' ? 'repeat' : 'agent'}
+                  mode={strategyOwner.type === 'repeat' ? 'repeat' : 'agent'}
                   onChange={changeStrategyOwnerParam}
                   onAnswerNode={nodeId => load(
                     { ...graphRef.current, result_node: nodeId },
@@ -4123,7 +4069,8 @@ export function GraphStudio({
                           type="button"
                           onClick={() => inspectNodeArtifacts(
                             e.node_id ?? '',
-                            (e as typeof e & { node_path?: string[] }).node_path,
+                            e.node_path,
+                            e.configuration_node_path,
                           )}
                           className={e.status}
                           title={String(e.diagnostics?.reason ?? getStateLabel(e.status, locale))}

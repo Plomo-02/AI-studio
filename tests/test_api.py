@@ -49,6 +49,27 @@ def test_api_retrieval_history_source_export_and_secret_exclusion(web_lab):
     assert "test-only-api-secret" not in exported.text
 
 
+def test_legacy_report_json_link_redacts_endpoint_urls(web_lab):
+    client = make_client(web_lab)
+    run = client.post("/api/query", json={"question": "HTTPException", "generate": False}).json()
+    store = web_lab[1]
+    path = store.root / "runs" / f"{run['run_id']}.json"
+    report = store.load_run(run["run_id"])
+    report["trace"][0].update(
+        endpoint_url="https://example.test/mcp?api_key=synthetic-secret",
+        endpoint_definition={"url": "https://example.test/mcp?token=synthetic-token"},
+    )
+    store.finish_run(run["run_id"], report["status"], report)
+
+    response = client.get(f"/reports/{run['run_id']}.json")
+    assert response.status_code == 200
+    assert "synthetic-secret" not in response.text
+    assert "synthetic-token" not in response.text
+    assert response.json()["trace"][0]["endpoint_url"].endswith("api_key=REPLACE_WITH_SECRET")
+    assert client.head(f"/reports/{run['run_id']}.json").status_code == 200
+    assert path.is_file()
+
+
 def test_free_question_has_no_invented_reference_metrics(web_lab):
     result = (
         make_client(web_lab).post("/api/query", json={"question": "HTTPException", "generate": False}).json()

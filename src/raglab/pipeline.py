@@ -33,12 +33,11 @@ class Ledger:
         self.current_node = None
         self.current_graph = None
 
-    def begin(self, node_id, scope_path=(), node=None, graph=None):
+    def begin(self, node_id, scope_path=(), node=None, graph=None, configuration_scope=None):
         self.node_id = node_id
         self.node_path = (*scope_path, node_id)
-        self.configuration_node_path = tuple(
-            part for part in self.node_path if not part.startswith("iteration-")
-        )
+        config_parents = scope_path if configuration_scope is None else configuration_scope
+        self.configuration_node_path = (*config_parents, node_id)
         self.current_node = node
         self.current_graph = graph
 

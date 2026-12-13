@@ -19,6 +19,7 @@ from raglab.datasets import Item
 from raglab.datasets import load as load_dataset
 from raglab.embeddings import resolve_embedding_config
 from raglab.generation import ConfigurationError
+from raglab.graph_revisions import GraphDependencies, effective_revision_signature, resolve_graph_dependencies
 from raglab.graph_studio import execution_plan
 from raglab.graphs import Graph, node_requires_llm
 from raglab.judging import JUDGE_VERSION, judge_answer
@@ -194,8 +195,6 @@ def set_path(target, path, value):
 def _graph_variant_fingerprint(graph: Graph, chunks: dict, store) -> str:
     material = {"graph": graph.semantic_hash(), "chunks": chunks}
     if store is not None:
-        from raglab.graph_revisions import effective_revision_signature
-
         if signature := effective_revision_signature(graph, store):
             material["effective_dependencies"] = signature
     return digest(material)
@@ -726,6 +725,7 @@ def _trial_cache_key(
     provider_signature: dict,
     *,
     store=None,
+    dependencies: GraphDependencies | None = None,
 ) -> str:
     graph = Graph.model_validate(graph_raw)
     material = {
@@ -740,9 +740,7 @@ def _trial_cache_key(
         "provider_signature": provider_signature,
     }
     if store is not None:
-        from raglab.graph_revisions import effective_revision_signature
-
-        if revision_signature := effective_revision_signature(graph, store):
+        if revision_signature := effective_revision_signature(graph, store, dependencies):
             material["node_revisions"] = revision_signature
     return digest(material)
 
@@ -1220,6 +1218,8 @@ def search(
             embedder=embedder,
             reranker=reranker,
         )
+        graph = Graph.model_validate(candidate["graph"])
+        dependencies = resolve_graph_dependencies(graph, store)
         cache_key = _trial_cache_key(
             candidate["graph"],
             body.index_id,
@@ -1229,6 +1229,7 @@ def search(
             body.evaluation_k,
             sig,
             store=store,
+            dependencies=dependencies,
         )
         if not body.ignore_cache:
             cached = _read_cached_trial(store, cache_key)
@@ -1256,7 +1257,7 @@ def search(
             store,
             counter,
             RetrievalConfig(),
-            graph=Graph.model_validate(candidate["graph"]),
+            graph=graph,
             generate=effective_generate,
             generator=generator,
             task_generator=task_generator,
@@ -1264,6 +1265,7 @@ def search(
             reranker=reranker,
             max_api_calls=body.per_query_calls,
             max_estimated_tokens=min(body.max_estimated_tokens, 500000),
+            dependencies=dependencies,
         )
         snapshot = store.load_index(result["index_id"])
         metrics = run_metrics(result, snapshot, question.reference())

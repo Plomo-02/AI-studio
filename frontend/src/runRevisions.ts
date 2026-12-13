@@ -11,6 +11,7 @@ export type NodeRevisionDiff = {
 
 export type WorkspaceDependencyDiff = {
   key: string;
+  nodePath: string;
   status: 'added' | 'removed' | 'changed';
   before: string | null;
   after: string | null;
@@ -21,18 +22,25 @@ export function diffWorkspaceDependencies(
   dependenciesA: WorkspaceDependency[] = [],
   dependenciesB: WorkspaceDependency[] = [],
 ): WorkspaceDependencyDiff[] {
-  const keyOf = (item: WorkspaceDependency) => item.node_path.join('/');
+  const keyOf = (item: WorkspaceDependency) => {
+    const path = item.node_path.join('/');
+    return item.kind === 'http_endpoint' ? path : `${path}:${item.kind}:${item.resource_id}`;
+  };
   const a = new Map(dependenciesA.map(item => [keyOf(item), item]));
   const b = new Map(dependenciesB.map(item => [keyOf(item), item]));
   return [...new Set([...a.keys(), ...b.keys()])].sort().flatMap<WorkspaceDependencyDiff>(key => {
     const before = a.get(key);
     const after = b.get(key);
-    if (!before && after) return [{ key, status: 'added', before: null, after: after.config_hash, name: after.name }];
-    if (before && !after) return [{ key, status: 'removed', before: before.config_hash, after: null, name: before.name }];
-    if (before && after && (before.config_hash !== after.config_hash || before.resource_id !== after.resource_id)) {
-      return [{ key, status: 'changed', before: before.config_hash, after: after.config_hash, name: after.name }];
-    }
-    return [];
+    const dependency = after ?? before;
+    if (!dependency || (before?.config_hash === after?.config_hash && before?.resource_id === after?.resource_id)) return [];
+    return [{
+      key,
+      nodePath: dependency.node_path.join('/'),
+      status: !before ? 'added' : !after ? 'removed' : 'changed',
+      before: before?.config_hash ?? null,
+      after: after?.config_hash ?? null,
+      name: dependency.name,
+    }];
   });
 }
 
@@ -86,11 +94,11 @@ export function diffNodeRevisions(
   });
 }
 
-export function resolveRunGraphNode(graph: Graph | undefined, nodePath: string[]): GraphNode | null {
+export function resolveRunGraphNode(graph: Graph | undefined, nodePath: string[], configurationPath?: string[]): GraphNode | null {
   if (!graph || !nodePath.length) return null;
-  const split = splitStrategyTracePath(graph, nodePath);
+  const ownerIds = configurationPath?.slice(0, -1) ?? splitStrategyTracePath(graph, nodePath).ownerIds;
   let current = graph;
-  for (const ownerId of split.ownerIds) {
+  for (const ownerId of ownerIds) {
     const owner = current.nodes.find(node => node.id === ownerId);
     if (!owner) return null;
     const field = owner.type === 'repeat' ? 'body_graph' : 'strategy_graph';
@@ -98,7 +106,7 @@ export function resolveRunGraphNode(graph: Graph | undefined, nodePath: string[]
     if (!nested || typeof nested !== 'object') return null;
     current = nested as Graph;
   }
-  const leafId = nodePath.at(-1);
+  const leafId = (configurationPath ?? nodePath).at(-1);
   return current.nodes.find(node => node.id === leafId) ?? null;
 }
 

@@ -15,6 +15,7 @@ from raglab.generation import (
     Generator,
     OpenRouterGenerator,
 )
+from raglab.graph_revisions import GraphDependencies
 from raglab.graphs import Graph, default_graphs
 from raglab.models import (
     Answer,
@@ -323,6 +324,7 @@ def query(
     max_estimated_tokens=100000,
     conversation_id=None,
     conversation_revision=None,
+    dependencies: GraphDependencies | None = None,
 ) -> dict:
     from raglab.graphs import graph_requires_index, graph_requires_question
 
@@ -371,6 +373,7 @@ def query(
             max_estimated_tokens=max_estimated_tokens,
             conversation_id=conversation_id,
             conversation_revision=conversation_revision,
+            dependencies=dependencies,
         )
     from raglab.memory import (
         ClarificationNeeded,

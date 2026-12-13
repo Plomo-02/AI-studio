@@ -35,12 +35,15 @@ def execute_graph(
     on_node: Callable | None = None,
     *,
     scope_path: tuple[str, ...] = (),
+    configuration_scope: tuple[str, ...] | None = None,
     external_inputs: dict[str, dict[str, Any]] | None = None,
     external_input_types: dict[str, dict[str, str]] | None = None,
     external_input_ports: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, dict]:
     """Esegue gli archi validati; lo stesso contratto potrà essere fornito dal canvas."""
     graph = graph.normalized()
+    if configuration_scope is None:
+        configuration_scope = scope_path
     order = graph.validate_graph(
         external_inputs=external_input_types, _allow_control=bool(scope_path)
     )
@@ -52,7 +55,11 @@ def execute_graph(
         checkpoint()
         node = nodes[node_id]
         node_path = [*scope_path, node_id]
-        emit("node_started", node_id=node_id, node_type=node.type, node_path=node_path)
+        configuration_node_path = [*configuration_scope, node_id]
+        emit(
+            "node_started", node_id=node_id, node_type=node.type, node_path=node_path,
+            configuration_node_path=configuration_node_path,
+        )
         inputs = {
             edge.target_port: outputs[edge.source][edge.source_port]
             for edge in graph.edges
@@ -63,7 +70,8 @@ def execute_graph(
                 raise ValueError(f"Input {node_id}.{port} is both connected and externally bound")
             inputs[port] = value
         event = {
-            "node_path": [*scope_path, node_id],
+            "node_path": node_path,
+            "configuration_node_path": configuration_node_path,
             "node_id": node_id,
             "node_type": node.type,
             "input_artifact": store.put_json(serializable(inputs)),
@@ -90,7 +98,7 @@ def execute_graph(
         started = time.perf_counter()
         try:
             if on_node:
-                on_node(node.id, scope_path, node, graph)
+                on_node(node.id, scope_path, node, graph, configuration_scope)
             inactive = [key for key, value in inputs.items() if value is None]
             merge = node.type in {"evidence_merge", "answer_merge", "tools_merge"}
             ports = node_ports(node, graph.kind, allow_control=bool(scope_path))[1]
@@ -113,7 +121,7 @@ def execute_graph(
                     node.type,
                     inputs,
                     node.parameters,
-                    trace_params=None if node.type == "python" else node.parameters,
+                    trace_params=_trace_parameters(node),
                 )
             if not isinstance(outputs[node_id], dict) or any(p not in outputs[node_id] for p in ports):
                 raise ValueError(f"Il nodo {node_id} non ha prodotto tutte le uscite dichiarate")
@@ -144,11 +152,22 @@ def execute_graph(
                 node_id=node_id,
                 node_type=node.type,
                 node_path=node_path,
+                configuration_node_path=configuration_node_path,
                 status=event["status"],
                 duration_ms=event["duration_ms"],
                 error=event.get("error"),
             )
     return outputs
+
+
+def _trace_parameters(node):
+    if node.type == "python":
+        return None
+    if node.type == "http" or any(key in node.parameters for key in ("strategy_graph", "body_graph")):
+        from raglab.graph_revisions import safe_node_parameters
+
+        return safe_node_parameters(node.parameters)
+    return node.parameters
 
 
 def flow_summary(graph: Graph, trace: list[dict]) -> dict:

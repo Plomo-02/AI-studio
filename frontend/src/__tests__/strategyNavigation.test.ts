@@ -85,6 +85,26 @@ describe('strategy editor levels', () => {
     expect(splitStrategyTracePath(rootWithNormalId, ['planner', 'iteration-2', 'step']).ownerIds)
       .toEqual(['planner', 'iteration-2']);
   });
+
+  it('retains a real iteration-shaped owner inside a Repeat', () => {
+    const strategy = { ...emptyGraph(), nodes: [{ id: 'step', type: 'generate', parameters: {} }] };
+    const body = { ...emptyGraph(), nodes: [{ id: 'iteration-2', type: 'agent', parameters: { strategy_graph: strategy } }] };
+    const root = { ...emptyGraph(), nodes: [{ id: 'loop', type: 'repeat', parameters: { body_graph: body } }] };
+    const configuration = ['loop', 'iteration-2', 'step'];
+    const trace = ['loop', 'iteration-2', 'iteration-2', 'step'];
+    const expected = {
+      ownerIds: ['loop', 'iteration-2'],
+      artifactScopes: ['loop', 'iteration-2', 'iteration-2'],
+      iteration: 'iteration-2',
+    };
+    expect(splitStrategyTracePath(root, trace, configuration)).toEqual(expected);
+    expect(splitStrategyTracePath(root, trace)).toEqual(expected);
+    const direct = {
+      ownerIds: ['loop', 'iteration-2'], artifactScopes: ['loop', 'iteration-2'], iteration: null,
+    };
+    expect(splitStrategyTracePath(root, configuration, configuration)).toEqual(direct);
+    expect(splitStrategyTracePath(root, configuration)).toEqual(direct);
+  });
   it('enters an existing agent strategy while preserving parent selection and viewport', () => {
     const outer = parentGraph();
     const session = createStrategySession(outer, 'planner', { x: 18, y: 44, zoom: 1.15 });
@@ -146,6 +166,7 @@ describe('strategy editor levels', () => {
     const edited = commitActiveStrategyGraph(entered, inner, 'step', { x: 0, y: 0, zoom: 1 });
     expect(edited.levels[0].graph.nodes[0].library_definition_id).toBeUndefined();
     expect(edited.levels[0].graph.nodes[0].library_revision_id).toBeUndefined();
+    expect(edited.levels[0].graph.nodes[0].library_source_revision_id).toBe('rev-1');
 
     const returned = leaveStrategy(unchanged)!;
     const reopened = enterStrategy(createStrategySession(
@@ -155,5 +176,26 @@ describe('strategy editor levels', () => {
       returned.cachedLevels,
     ), 'planner', returned.levels[0].viewport);
     expect(activeStrategyLevel(reopened).viewport).toEqual({ x: 20, y: 5, zoom: 1.2 });
+  });
+
+  it('preserves the source hint when a nested revision pin changes with the same public parameters', () => {
+    const viewport = { x: 0, y: 0, zoom: 1 };
+    const child = { id: 'action', type: 'http', parameters: { endpoint_id: 'endpoint' }, library_revision_id: 'action-1' };
+    const strategy = { ...emptyGraph(), nodes: [child] };
+    const pinned: Graph = {
+      ...emptyGraph(),
+      nodes: [{
+        id: 'planner', type: 'react_agent', parameters: { strategy_graph: strategy },
+        library_definition_id: 'def-1', library_revision_id: 'rev-2', library_source_revision_id: 'rev-1',
+      }],
+    };
+    const session = enterStrategy(createStrategySession(pinned, 'planner', viewport), 'planner', viewport);
+    const edited = commitActiveStrategyGraph(session, {
+      ...strategy, nodes: [{ ...child, library_revision_id: 'action-2' }],
+    }, 'action', viewport);
+    const planner = rootStrategyGraph(edited).nodes[0];
+    expect(planner.library_revision_id).toBeUndefined();
+    expect(planner.library_source_revision_id).toBe('rev-1');
+    expect(pinned.nodes[0].library_revision_id).toBe('rev-2');
   });
 });

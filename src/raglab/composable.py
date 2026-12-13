@@ -16,9 +16,10 @@ from raglab.agent_models import (
 )
 from raglab.agent_tools import connection
 from raglab.embeddings import read_vectors
-from raglab.endpoint_tools import call_endpoint, endpoint, same_endpoint_origin
+from raglab.endpoint_tools import call_endpoint, endpoint, resolve_endpoint_revision
 from raglab.engine import execute_graph
 from raglab.generation import ConfigurationError, GenerationError, OpenRouterGenerator
+from raglab.graph_revisions import GraphDependencies, resolve_graph_dependencies, safe_node_parameters
 from raglab.graphs import Graph, node_ports
 from raglab.models import Answer, IndexSnapshot, RetrievalConfig, digest
 from raglab.pipeline import (
@@ -135,6 +136,9 @@ def execution_plan(
     locale: str = "en",
     external_input_types: dict[str, dict[str, str]] | None = None,
     strategy_scope: bool = False,
+    dependencies: GraphDependencies | None = None,
+    dependency_scope: tuple[str, ...] = (),
+    conditional_scope: bool = False,
 ):
     from pydantic import ValidationError
 
@@ -177,6 +181,24 @@ def execution_plan(
         for n in graph.nodes
         if n.id and (n.id in order_set or (allow_invalid and not order_set and n.id not in error_nodes))
     ]
+    conditional_nodes = set()
+    incoming_edges = {}
+    for edge in graph.edges:
+        incoming_edges.setdefault(edge.target, []).append(edge)
+    for identifier in order:
+        branches = [
+            edge.source in conditional_nodes
+            or (
+                by_id[edge.source].type in {"router", "complexity_router"}
+                and edge.source_port in {"route_a", "route_b"}
+            )
+            or (by_id[edge.source].type == "condition" and edge.source_port in {"true", "false"})
+            for edge in incoming_edges.get(identifier, ())
+            if edge.source in order_set
+        ]
+        merge = by_id[identifier].type in {"answer_merge", "evidence_merge", "tools_merge"}
+        if branches and (all(branches) if merge else any(branches)):
+            conditional_nodes.add(identifier)
     references = {}
     for n in graph.nodes:
         if (
@@ -264,8 +286,8 @@ def execution_plan(
                 if not node.library_definition_id or not node.library_revision_id:
                     raise ValueError("Metadati della revisione libreria incompleti")
                 saved_revision = store.load_node_definition(node.library_revision_id)
-                saved_parameters = saved_revision.get("parameters", {})
-                effective_parameters = node.parameters
+                saved_parameters = safe_node_parameters(saved_revision.get("parameters", {}))
+                effective_parameters = safe_node_parameters(node.parameters)
                 if node.type in {"python", "http"}:
                     saved_parameters = {
                         key: value for key, value in saved_parameters.items() if key != "bindings"
@@ -326,22 +348,16 @@ def execution_plan(
         if node.type == "http":
             calls += 1
             try:
-                tool = endpoint(store, node.parameters.get("endpoint_id"))
                 configured = NEW_PARAMETERS["http"].model_validate(node.parameters)
-                schema = (
-                    configured.endpoint_manifest.input_schema
-                    if configured.endpoint_manifest and node.library_revision_id
-                    else tool["input_schema"]
-                )
-                if (
-                    configured.endpoint_manifest
-                    and node.library_revision_id
-                    and not same_endpoint_origin(tool["url"], configured.endpoint_manifest.url)
-                ):
-                    raise ValueError(
-                        "Origine endpoint cambiata dalla revisione; aggiorna la revisione prima di "
-                        "inviare la credenziale"
-                    )
+                if dependencies is None:
+                    tool = resolve_endpoint_revision(store, configured.endpoint_id, node.library_revision_id)
+                else:
+                    tool = dependencies.endpoints.get((*dependency_scope, node.id))
+                    if not isinstance(tool, dict):
+                        raise ValueError(
+                            tool or "Configurazione endpoint HTTP non disponibile all'avvio della run"
+                        )
+                schema = tool["input_schema"]
                 properties = schema.get("properties", {})
                 missing = set(schema.get("required", ())) - configured.bindings.keys()
                 unknown = set(configured.bindings) - properties.keys()
@@ -350,8 +366,9 @@ def execution_plan(
                         "Binding argomenti non compatibili con endpoint: "
                         + ", ".join(sorted(missing | unknown))
                     )
-            except ValueError as error:
-                ready = False
+            except (ValueError, OSError) as error:
+                if not conditional_scope and node.id not in conditional_nodes:
+                    ready = False
                 warnings.append(f"{node.id}: {error}")
         if node.type == "graph_agent":
             targets = [
@@ -408,9 +425,13 @@ def execution_plan(
 
             for ref in config.skills:
                 try:
-                    get_skill(store, ref.skill_id)
+                    if dependencies is None:
+                        get_skill(store, ref.skill_id)
+                    elif dependencies.skills.get(ref.skill_id) is None:
+                        raise ValueError(f"Skill non trovata: {ref.skill_id}")
                 except ValueError as error:
-                    ready = False
+                    if not conditional_scope and node.id not in conditional_nodes:
+                        ready = False
                     warnings.append(f"{node.id}: {error}")
 
             for src in sources:
@@ -750,6 +771,9 @@ def execution_plan(
                 locale=locale,
                 external_input_types=body_external,
                 strategy_scope=True,
+                dependencies=dependencies,
+                dependency_scope=(*dependency_scope, node.id),
+                conditional_scope=conditional_scope or node.id in conditional_nodes,
             )
             nested_plans.append((node, nested_plan))
             index_ids.update(
@@ -816,6 +840,9 @@ def execution_plan(
             locale=locale,
             external_input_types=strategy_external,
             strategy_scope=True,
+            dependencies=dependencies,
+            dependency_scope=(*dependency_scope, node.id),
+            conditional_scope=conditional_scope or node.id in conditional_nodes,
         )
         nested_plans.append((node, nested_plan))
         index_ids.update(
@@ -957,6 +984,7 @@ def query(
     max_estimated_tokens=100000,
     conversation_id=None,
     conversation_revision=None,
+    dependencies: GraphDependencies | None = None,
 ):
     from raglab.agent_runtime import run_agent, run_router, unique_hits
     from raglab.decisions import decide
@@ -980,10 +1008,10 @@ def query(
     )
     references = selected_indexes(graph, base, store)
     snapshot = combined_index(references, base, store)
-    run_id, trace, retrieved, context, retrieval = store.start_run(), [], [], {}, {"nodes": {}}
-    ledger = Ledger(store, run_id, max_api_calls, max_estimated_tokens)
     from raglab.embeddings import OpenRouterEmbedder, resolve_embedding_config
 
+    if dependencies is None:
+        dependencies = resolve_graph_dependencies(graph, store)
     plan = execution_plan(
         graph,
         base,
@@ -994,17 +1022,14 @@ def query(
         conversation_id=conversation_id,
         task_generator=task_generator,
         generator=generator,
+        dependencies=dependencies,
     )
-    from raglab.graph_revisions import (
-        graph_dependency_snapshot,
-        node_revision_snapshot,
-        resolve_http_tools,
-        safe_graph_snapshot,
-    )
+    run_id, trace, retrieved, context, retrieval = store.start_run(), [], [], {}, {"nodes": {}}
+    ledger = Ledger(store, run_id, max_api_calls, max_estimated_tokens)
+    from raglab.graph_revisions import node_revision_snapshot, safe_graph_snapshot
 
     node_revisions = node_revision_snapshot(graph, store)
-    resolved_http_tools = resolve_http_tools(graph, store)
-    graph_dependencies = graph_dependency_snapshot(graph, store, resolved_http_tools)
+    resolved_http_tools, resolved_skills, graph_dependencies = dependencies
     graph_hash = graph.semantic_hash()
     effective_graph_hash = (
         digest(
@@ -1153,6 +1178,7 @@ def query(
             inner_types.setdefault(binding.node_id, {})[binding.port] = outer_types[outer_port]
             inner_ports.setdefault(binding.node_id, {})[binding.port] = outer_port
         parent_path = ledger.node_path[:-1]
+        parent_configuration = ledger.configuration_node_path[:-1]
         parent_node, parent_graph = ledger.current_node, ledger.current_graph
         trace_start = len(trace)
         try:
@@ -1163,12 +1189,13 @@ def query(
                 trace,
                 on_node=ledger.begin,
                 scope_path=ledger.node_path,
+                configuration_scope=ledger.configuration_node_path,
                 external_inputs=inner_inputs,
                 external_input_types=inner_types,
                 external_input_ports=inner_ports,
             )
         finally:
-            ledger.begin(node_id, parent_path, parent_node, parent_graph)
+            ledger.begin(node_id, parent_path, parent_node, parent_graph, parent_configuration)
         values = {
             name: inner_outputs[endpoint.node_id][endpoint.port]
             for name, endpoint in configured.strategy_outputs.items()
@@ -1206,6 +1233,7 @@ def query(
         if state is None:
             state = configured.initial_state
         parent_path = ledger.node_path[:-1]
+        parent_configuration = ledger.configuration_node_path[:-1]
         parent_node, parent_graph = ledger.current_node, ledger.current_graph
         latest_outputs = None
         iteration_inputs = dict(inputs)
@@ -1228,6 +1256,7 @@ def query(
                     trace,
                     on_node=ledger.begin,
                     scope_path=(*ledger.node_path, f"iteration-{iteration}"),
+                    configuration_scope=ledger.configuration_node_path,
                     external_inputs=external_inputs,
                     external_input_types=body_types,
                     external_input_ports={
@@ -1240,7 +1269,7 @@ def query(
                     },
                 )
             finally:
-                ledger.begin(node_id, parent_path, parent_node, parent_graph)
+                ledger.begin(node_id, parent_path, parent_node, parent_graph, parent_configuration)
             state = inner_outputs[configured.state_output.node_id][configured.state_output.port]
             should_continue = inner_outputs[configured.continue_output.node_id][
                 configured.continue_output.port
@@ -1324,6 +1353,7 @@ def query(
             task_generator,
             context_index=snapshot,
             audit=audit,
+            resolved_skills=resolved_skills,
             memory=memory,
             embedder=actual_embedder,
         )
@@ -1534,23 +1564,30 @@ def query(
             reason = "Astensione locale: nessuna evidenza"
         elif effective_require_sources:
             actual = _resolve_actual(fallback_to_task=False)
+            grounded_context = ctx["text"]
+            if previous is not None and not isinstance(actual, OpenRouterGenerator):
+                grounded_context += (
+                    "\n\nPrevious answer (background only; cite the supplied source passages):\n"
+                    + previous.text
+                )
 
             def _call_grounded():
                 if isinstance(actual, OpenRouterGenerator):
                     res = actual.generate(
                         question_text,
-                        ctx["text"],
+                        grounded_context,
                         ctx["citations"],
                         prompt=configured.prompt or None,
                         temperature=configured.temperature,
+                        previous=previous.text if previous is not None else None,
                     )
                 else:
-                    res = actual.generate(question_text, ctx["text"], ctx["citations"])
+                    res = actual.generate(question_text, grounded_context, ctx["citations"])
                 return res, res.diagnostics
 
             result, _ = ledger.call(
                 "generation",
-                len(ctx["text"].encode()) + configured.max_output_tokens + 1500,
+                len(grounded_context.encode()) + configured.max_output_tokens + 1500,
                 _call_grounded,
             )
             answer = result.answer
@@ -1776,15 +1813,14 @@ def query(
         from raglab.graph_values import bound_arguments, validate_json_output
 
         tool = resolved_http_tools.get(tuple(ledger.configuration_node_path))
-        if tool is None:
-            raise ValueError("Configurazione endpoint HTTP non disponibile all'avvio della run")
+        if not isinstance(tool, dict):
+            raise ValueError(tool or "Configurazione endpoint HTTP non disponibile all'avvio della run")
         arguments = bound_arguments(params["bindings"], inputs)
         result = call_endpoint(tool, arguments, ledger=ledger)
         data = validate_json_output(
             params.get("output_schema", {"type": "object"}),
             params.get("output_path", ""),
             result,
-            secret=tool.get("token") or None,
         )
         return {"data": data, "diagnostics": {"endpoint_id": params["endpoint_id"]}}
 
@@ -1887,14 +1923,7 @@ def query(
         status, report["error"] = "failed", str(error)
     revisions_by_path = {tuple(item["node_path"]): item for item in node_revisions}
     for event in trace:
-        config_path = tuple(
-            part for part in event.get("node_path", ())
-            if not (
-                isinstance(part, str)
-                and part.startswith("iteration-")
-                and part.removeprefix("iteration-").isdigit()
-            )
-        )
+        config_path = tuple(event["configuration_node_path"])
         revision = revisions_by_path.get(config_path)
         if revision is not None:
             event["node_revision"] = {

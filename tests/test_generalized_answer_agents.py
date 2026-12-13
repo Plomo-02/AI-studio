@@ -127,6 +127,41 @@ def test_agent_previous_feeds_generalized_answer_node(tmp_path, counter):
     assert "prev=ToolSummary: no-q" in answer_text
 
 
+def test_grounded_answer_receives_previous_as_background(web_lab):
+    from raglab.generation import GenerationResult
+    from raglab.models import Answer
+
+    _, store, counter, questions, _ = web_lab
+
+    class GroundedGenerator:
+        def generate(self, question, context, citations):
+            assert "HTTPException" in context
+            assert "Previous answer (background only" in context
+            assert "ToolSummary: no-q" in context
+            assert citations
+            return GenerationResult(
+                answer=Answer(text="Grounded", abstained=False, citations=(citations[0],)),
+                diagnostics={"llm_requests_attempted": 1, "cost": 0.0},
+            )
+
+    client = TestClient(create_app(
+        store.root, questions_path=questions, counter=counter,
+        generator=GroundedGenerator(), task_generator=_GeneralMockLLM(),
+    ))
+    graph = client.get("/api/graphs/template/baseline").json()
+    graph["result_node"] = "generate"
+    graph["nodes"].append({"id": "previous", "type": "react_agent"})
+    graph["edges"].append({
+        "source": "previous", "source_port": "answer", "target": "generate", "target_port": "previous",
+    })
+    response = client.post("/api/query", json={"question": "How do I raise HTTPException?", "graph": graph})
+    assert response.status_code == 200, response.text
+    run = response.json()
+    assert run["status"] == "completed", run.get("error")
+    assert run["answer"]["text"] == "Grounded"
+    assert run["answer"]["citations"]
+
+
 def test_critique_prompt_configurable_on_reflection_agent(tmp_path, counter):
     mock_llm = _GeneralMockLLM()
     app = create_app(tmp_path / "ws", counter=counter, task_generator=mock_llm)
@@ -154,3 +189,31 @@ def test_critique_prompt_configurable_on_reflection_agent(tmp_path, counter):
     prompts_seen = [sys_p for sys_p, _ in mock_llm.calls]
     assert any("CUSTOM_ACTOR_PROMPT" in p for p in prompts_seen)
     assert any("CUSTOM_CRITIQUE_PROMPT" in p for p in prompts_seen)
+
+
+def test_builtin_grounded_generator_separates_previous_from_citable_sources(monkeypatch):
+    from pydantic import SecretStr
+
+    from raglab.generation import LLMConfig, OpenRouterGenerator
+    from raglab.models import Citation, SourceRange
+
+    captured = {}
+    generator = OpenRouterGenerator(LLMConfig(model="test/model", api_key=SecretStr("test")))
+
+    def complete(system, payload, **kwargs):
+        captured.update(system=system, payload=payload)
+        return json.dumps({"answer": "Grounded", "abstained": False, "citations": ["S1"]}), {
+            "usage": {}, "request": {},
+        }
+
+    monkeypatch.setattr(generator, "complete_json", complete)
+    citation = Citation(
+        label="S1", chunk_id="c1", name="source.md",
+        source=SourceRange(document_id="d1", start=0, end=10),
+    )
+    generator.generate("Question", "[S1] Source fact", [citation], previous="Unsupported prior claim")
+    assert captured["payload"] == {
+        "domanda": "Question", "FONTI": "[S1] Source fact", "previous_output": "Unsupported prior claim",
+    }
+    assert "sfondo" in captured["system"]
+    assert "esclusivamente sulle FONTI" in captured["system"]

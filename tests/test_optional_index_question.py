@@ -99,3 +99,37 @@ def test_rag_graph_still_requires_index_when_workspace_empty(tmp_path, counter):
 
     res = client.post("/api/query", json={"question": "Find docs", "generate": False, "graph": baseline})
     assert res.status_code == 503
+
+
+def test_query_in_agent_strategy_requires_question_before_starting_run(tmp_path, counter):
+    client = TestClient(create_app(tmp_path / "ws", counter=counter, task_generator=_EchoAgentGenerator()))
+    graph = {
+        "kind": "query",
+        "result_node": "outer",
+        "edges": [],
+        "nodes": [{
+            "id": "outer",
+            "type": "agent",
+            "parameters": {
+                "strategy_graph": {
+                    "kind": "query",
+                    "result_node": "worker",
+                    "nodes": [{"id": "question", "type": "query"}, {"id": "worker", "type": "agent"}],
+                    "edges": [
+                        {
+                            "source": "question", "source_port": "query",
+                            "target": "worker", "target_port": "query",
+                        }
+                    ],
+                },
+                "strategy_outputs": {"answer": {"node_id": "worker", "port": "answer"}},
+            },
+        }],
+    }
+    plan = client.post("/api/graphs/validate", json={"graph": graph}).json()
+    assert plan["can_run"] and plan["requires_question"], plan
+    response = client.post("/api/query", json={"question": "   ", "graph": graph})
+    assert response.status_code == 422 and response.json()["detail"] == "Inserisci una domanda"
+    assert client.get("/api/runs").json() == []
+    populated = client.post("/api/query", json={"question": "Hello!", "graph": graph}).json()
+    assert "question=Hello!" in populated["answer"]["text"]

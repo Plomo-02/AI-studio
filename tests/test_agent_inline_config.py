@@ -881,6 +881,138 @@ def test_always_on_skill_and_inline_tools_work_inside_agent_loop_and_self_rag(la
     assert any(c["tool"] == "load_skill" for c in sr_res["agents"]["ag"]["tool_calls"])
 
 
+def test_graph_freezes_attached_skills_before_the_first_node_runs(lab):
+    from raglab.graph_revisions import effective_revision_signature
+    from raglab.service import query
+    from raglab.skills_store import delete_skill, save_skill
+
+    base, store, counter, retrieval = lab
+    always_on = save_skill(
+        store,
+        {
+            "name": "review-policy",
+            "description": "Policy for the review",
+            "instructions": "ORIGINAL_POLICY_CONTENT",
+        },
+    )
+    on_demand = save_skill(
+        store,
+        {
+            "name": "review-checklist",
+            "description": "Checklist for the review",
+            "instructions": "REMOVED_CHECKLIST_CONTENT",
+        },
+    )
+    worker = Node(
+        id="worker",
+        type="react_agent",
+        parameters={"skills": [
+            {"skill_id": always_on["id"], "mode": "always_on"},
+            {"skill_id": on_demand["id"], "mode": "on_demand"},
+        ]},
+    )
+    strategy = Graph(kind="query", result_node="worker", nodes=(worker,), edges=())
+    graph = Graph(
+        kind="query",
+        result_node="strategy",
+        nodes=(
+            Node(id="q", type="query"),
+            Node(id="expand", type="multi_query"),
+            Node(
+                id="strategy",
+                type="agent",
+                parameters={
+                    "strategy_graph": strategy.model_dump(mode="json"),
+                    "strategy_inputs": {"query": {"node_id": "worker", "port": "query"}},
+                    "strategy_outputs": {"answer": {"node_id": "worker", "port": "answer"}},
+                },
+            ),
+            Node(
+                id="excluded",
+                type="react_agent",
+                parameters={"skills": [{"skill_id": "f" * 32}]},
+            ),
+        ),
+        edges=(_edge("q", "query", "expand", "query"), _edge("expand", "query", "strategy", "query")),
+    )
+
+    class EditingModel(_SeqModel):
+        def complete_json(self, system, payload):
+            if not self.calls:
+                save_skill(
+                    store,
+                    {
+                        "name": "review-policy",
+                        "description": "Updated policy description",
+                        "instructions": "UPDATED_POLICY_CONTENT",
+                    },
+                    always_on["id"],
+                )
+                delete_skill(store, on_demand["id"])
+            return super().complete_json(system, payload)
+
+    model = EditingModel(
+        {"queries": ["Review"]},
+        {"action": "tool", "tool": "load_skill", "arguments": {"name": on_demand["name"]}},
+        {"action": "final", "answer": "Review complete", "citations": [], "abstained": False},
+    )
+    expected = effective_revision_signature(graph, store)["workspace_dependencies"]
+    report = query(
+        "Review", base, store, counter, retrieval, graph=graph, generate=True, task_generator=model
+    )
+
+    assert report["status"] == "completed", report.get("error")
+    assert "ORIGINAL_POLICY_CONTENT" in model.calls[1][0]
+    assert "UPDATED_POLICY_CONTENT" not in model.calls[1][0]
+    assert "Checklist for the review" in model.calls[1][0]
+    observation = json.loads(model.calls[2][1]["observations"][0]["observation"])
+    assert observation["instructions"] == "REMOVED_CHECKLIST_CONTENT"
+    dependencies = report["workspace_dependencies"]
+    assert dependencies == expected
+    assert {tuple(item["node_path"]) for item in dependencies} == {("strategy", "worker")}
+    assert {item["resource_id"] for item in dependencies} == {always_on["id"], on_demand["id"]}
+    fingerprint = json.dumps(dependencies)
+    for skill in (always_on, on_demand):
+        assert all(skill[key] not in fingerprint for key in ("name", "description", "instructions"))
+    current = effective_revision_signature(graph, store)["workspace_dependencies"]
+    current_hashes = {item["resource_id"]: item["config_hash"] for item in current}
+    assert all(current_hashes.get(item["resource_id"]) != item["config_hash"] for item in expected)
+
+
+def test_standalone_agent_loop_keeps_skills_between_iterations(lab):
+    from raglab.agent_runtime import run_agent
+    from raglab.pipeline import Ledger
+    from raglab.pipeline_models import QueryBundle, SearchInput
+    from raglab.skills_store import delete_skill, save_skill
+
+    base, store, counter, _ = lab
+    skill = save_skill(
+        store, {"name": "worker-policy", "description": "Policy", "instructions": "Initial rule"}
+    )
+    ledger = Ledger(store, store.start_run())
+    ledger.begin("loop")
+
+    class EditingModel(_SeqModel):
+        def complete_json(self, system, payload):
+            if len(self.calls) == 1:
+                delete_skill(store, skill["id"])
+            return super().complete_json(system, payload)
+
+    final = {"action": "final", "answer": "Reviewed", "citations": [], "abstained": False}
+    model = EditingModel(final, {"accepted": False, "feedback": "Retry"}, final, {"accepted": True})
+    result = run_agent(
+        "agent_loop",
+        {"query": QueryBundle(original="Review", searches=(SearchInput(query="Review"),))},
+        {"skills": [{"skill_id": skill["id"], "mode": "always_on"}]},
+        base,
+        store,
+        counter,
+        ledger,
+        model,
+    )
+    assert result["diagnostics"]["accepted"]
+    assert "Initial rule" in model.calls[0][0]
+    assert "Initial rule" in model.calls[2][0]
 
 
 

@@ -30,16 +30,7 @@ def bound_arguments(bindings: dict[str, dict[str, str]], inputs: dict[str, Any])
     return arguments
 
 
-def validate_json_output(
-    schema: dict[str, Any], output_path: str, result: Any, *, secret: str | None = None
-) -> Any:
-    if secret:
-        try:
-            encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
-        except (TypeError, ValueError, RecursionError):
-            raise ValueError("La risposta dell'endpoint non è JSON compatibile") from None
-        if secret in encoded:
-            raise ValueError("La risposta dell'endpoint conteneva una credenziale ed è stata bloccata")
+def validate_json_output(schema: dict[str, Any], output_path: str, result: Any) -> Any:
     if not isinstance(schema, dict) or len(json.dumps(schema, allow_nan=False).encode()) > 16384:
         raise ValueError("Lo schema di uscita deve essere un oggetto JSON entro 16 KiB")
 

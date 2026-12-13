@@ -2,7 +2,6 @@
 
 import json
 from typing import Literal
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import HTTPException
 from pydantic import Field
@@ -12,6 +11,7 @@ from raglab.agent_tools import connection
 from raglab.embeddings import EmbeddingConfig, resolve_embedding_config
 from raglab.endpoint_tools import endpoint
 from raglab.generation import DEFAULT_MODEL, ConfigurationError
+from raglab.graph_revisions import public_workspace_dependencies, safe_graph_snapshot, safe_node_parameters
 from raglab.graph_studio import node_catalog, node_model
 from raglab.graphs import Graph, graph_requires_index, node_requires_llm
 from raglab.knowledge.models import GraphRetrievalConfig
@@ -27,6 +27,7 @@ from raglab.providers import (
 from raglab.python_tools import get_python_tool
 from raglab.runtime import option, settings
 from raglab.skills_store import get_skill
+from raglab.url_credentials import public_url
 
 
 class ExportRequest(Contract):
@@ -44,26 +45,6 @@ class ExportRequest(Contract):
 
 def _tr(locale: str, it_text: str, en_text: str) -> str:
     return en_text if locale == "en" else it_text
-
-
-def public_url(url):
-    parts = urlsplit(url)
-    sensitive = {
-        "token",
-        "api_key",
-        "apikey",
-        "key",
-        "access_token",
-        "auth",
-        "authorization",
-        "secret",
-        "client_secret",
-    }
-    query = [
-        (key, "REPLACE_WITH_SECRET" if key.lower() in sensitive else value)
-        for key, value in parse_qsl(parts.query, keep_blank_values=True)
-    ]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
 
 
 def block(value):
@@ -515,7 +496,9 @@ def _last_run_rows(store, run_id: str | None, locale: str = "it"):
                     {
                         "effective_graph_hash": report.get("effective_graph_hash"),
                         "node_revisions": report.get("node_revisions", []),
-                        "workspace_dependencies": report.get("workspace_dependencies", []),
+                        "workspace_dependencies": public_workspace_dependencies(
+                            report.get("workspace_dependencies") or []
+                        ),
                     }
                 ),
             ]
@@ -526,7 +509,7 @@ def _last_run_rows(store, run_id: str | None, locale: str = "it"):
                 "",
                 _tr(locale, "### Snapshot grafo della run", "### Run graph snapshot"),
                 "",
-                block(report["graph"]),
+                block(safe_graph_snapshot(report["graph"])),
             ]
         )
     return rows
@@ -640,7 +623,6 @@ def _used_roles_and_providers(
 
 
 def technical_document(body, store):
-    from raglab.graph_revisions import safe_graph_snapshot
 
     locale = getattr(body, "locale", "en")
     graph = body.graph.normalized()
@@ -942,9 +924,7 @@ def technical_document(body, store):
                     values["provider_id"] = node_provider_id
             else:
                 values = model.model_validate(values).model_dump(mode="json")
-        values = safe_graph_snapshot({"nodes": [{"id": node.id, "parameters": values}]})["nodes"][0][
-            "parameters"
-        ]
+        values = safe_node_parameters(values)
         rows += [
             f"### {node.id} — {definition['label']}",
             definition["description"],

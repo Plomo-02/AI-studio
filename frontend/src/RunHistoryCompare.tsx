@@ -340,7 +340,11 @@ export function RunHistoryCompare({
             ))}</ul>
           </details>
         ) : null}
-        {!!item.workspace_dependencies?.length && <small className="run-workspace-dependencies">HTTP: {item.workspace_dependencies.map(dependency => `${dependency.name} ${dependency.config_hash.slice(0, 8)}`).join(' · ')}</small>}
+        {!!item.workspace_dependencies?.length && (
+          <small className="run-workspace-dependencies">
+            {tr('Dipendenze', 'Dependencies')} · {item.workspace_dependencies.map(dependency => `${dependency.name} ${dependency.config_hash.slice(0, 8)}`).join(' · ')}
+          </small>
+        )}
         <div className="ab-answer-text">
           {item.answer?.text ??
             (item.status === 'retrieval_only'
@@ -588,14 +592,14 @@ export function RunHistoryCompare({
           </div>
 
           <div className="ab-section">
-            <h4>{tr('Dipendenze HTTP effettive', 'Effective HTTP dependencies')}</h4>
+            <h4>{tr('Dipendenze effettive', 'Effective dependencies')}</h4>
             {workspaceDependencyDiff.length ? <div className="ab-revision-diff">
               {workspaceDependencyDiff.map(change => <article key={change.key}>
-                <strong>{change.name}</strong><small>{change.key}</small>
+                <strong>{change.name}</strong><small>{change.nodePath}</small>
                 <span>{change.before ? `A: ${change.before.slice(0, 12)}` : tr('A: assente', 'A: absent')}</span>
                 <span>{change.after ? `B: ${change.after.slice(0, 12)}` : tr('B: assente', 'B: absent')}</span>
               </article>)}
-            </div> : <p className="ab-empty-note">{tr('Nessuna differenza nelle dipendenze HTTP.', 'No differences in HTTP dependencies.')}</p>}
+            </div> : <p className="ab-empty-note">{tr('Nessuna differenza nelle dipendenze.', 'No differences in dependencies.')}</p>}
           </div>
 
           <div className="ab-section">

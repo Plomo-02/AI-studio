@@ -24,6 +24,7 @@ from raglab.embeddings import (
 )
 from raglab.evaluation import load_questions
 from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError
+from raglab.graph_revisions import public_workspace_dependencies, safe_graph_snapshot, safe_node_parameters
 from raglab.graphs import Graph
 from raglab.http_client import close_http_clients
 from raglab.jobs import JobError, JobManager, respond
@@ -39,6 +40,7 @@ from raglab.runtime import local_execution
 from raglab.runtime import settings as runtime_settings
 from raglab.service import load_counter, query
 from raglab.storage import ResourceConflictError, ResourceNotFoundError, Store
+from raglab.url_credentials import public_url
 
 RunId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 IndexId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -253,9 +255,33 @@ def create_app(
 
     def saved_run(run_id):
         try:
-            return store.load_run(run_id)
+            report = store.load_run(run_id)
         except ValueError as error:
             raise HTTPException(404, str(error)) from None
+        if report.get("graph") is not None:
+            report["graph"] = safe_graph_snapshot(report["graph"])
+        for key in ("workspace_dependencies", "workspace_dependency_snapshots"):
+            if isinstance(report.get(key), list):
+                report[key] = public_workspace_dependencies(report[key])
+
+        def sanitize(value):
+            if isinstance(value, dict):
+                for key, child in list(value.items()):
+                    if key == "endpoint_url" and isinstance(child, str):
+                        value[key] = public_url(child)
+                    elif key == "endpoint_definition" and isinstance(child, dict):
+                        definition = dict(child)
+                        if isinstance(definition.get("url"), str):
+                            definition["url"] = public_url(definition["url"])
+                        value[key] = definition
+                    else:
+                        value[key] = sanitize(child)
+                return value
+            if isinstance(value, list):
+                return [sanitize(child) for child in value]
+            return value
+
+        return sanitize(report)
 
     def public_run(report):
         index = current_index(report["index_id"]) if report.get("index_id") else None
@@ -266,13 +292,15 @@ def create_app(
             "index_id": index.id if index else None,
             "chunk_config": index.chunk_config.model_dump(mode="json") if index else None,
             "question": report["question"],
-            "graph": report.get("graph"),
+            "graph": safe_graph_snapshot(report["graph"]) if report.get("graph") is not None else None,
             "source_index_ids": report.get("source_index_ids", [index.id] if index else []),
             "agents": report.get("agents", {}),
             "graph_hash": report.get("graph_hash"),
             "effective_graph_hash": report.get("effective_graph_hash"),
             "node_revisions": report.get("node_revisions", []),
-            "workspace_dependencies": report.get("workspace_dependencies", []),
+            "workspace_dependencies": public_workspace_dependencies(
+                report.get("workspace_dependencies") or []
+            ),
             "flow": report.get("flow"),
             "generation_enabled": report.get("generation_enabled"),
             "pipeline": report.get("pipeline"),
@@ -298,6 +326,7 @@ def create_app(
                     for k in (
                         "sequence",
                         "node_path",
+                        "configuration_node_path",
                         "node_id",
                         "node_type",
                         "status",
@@ -513,31 +542,18 @@ def create_app(
                 if not endpoint_id:
                     raise HTTPException(422, "Seleziona un endpoint HTTP prima di salvarlo")
                 current = endpoint(store, endpoint_id)
-                if body.source_revision_id:
-                    if (
-                        source["node_type"] != "http"
-                        or source["parameters"].get("endpoint_id") != endpoint_id
-                        or not source["parameters"].get("endpoint_manifest")
-                    ):
-                        raise HTTPException(
-                            422,
-                            "La revisione sorgente non corrisponde all'endpoint selezionato",
-                        )
-                    manifest = source["parameters"]["endpoint_manifest"]
-                else:
-                    manifest = {
-                        "endpoint_id": endpoint_id,
-                        "name": current["name"],
-                        "url": current["url"],
-                        "input_schema": current["input_schema"],
-                        "timeout_seconds": current["timeout_seconds"],
-                    }
-                parameters["endpoint_manifest"] = manifest
+                parameters["endpoint_manifest"] = {
+                    "endpoint_id": endpoint_id,
+                    "name": current["name"],
+                    "url": current["url"],
+                    "input_schema": current["input_schema"],
+                    "timeout_seconds": current["timeout_seconds"],
+                }
                 parameters = parameter_model.model_validate(parameters).model_dump(mode="json")
             return store.save_node_definition(
                 body.name,
                 body.node_type,
-                parameters,
+                safe_node_parameters(parameters),
                 definition_id=source["definition_id"] if source else body.definition_id,
             )
         except ValidationError as error:
@@ -548,7 +564,8 @@ def create_app(
     @app.get("/api/node-library/{definition_id}")
     def load_node_definition(definition_id: str):
         try:
-            return store.load_node_definition(definition_id)
+            saved = store.load_node_definition(definition_id)
+            return {**saved, "parameters": safe_node_parameters(saved["parameters"])}
         except ResourceNotFoundError as error:
             raise HTTPException(404, str(error)) from None
 
@@ -561,7 +578,10 @@ def create_app(
 
     @app.get("/api/graphs/draft")
     def get_graph_draft():
-        return {"workspace_id": store.workspace_id(), "draft": store.load_flowgraph_draft()}
+        draft = store.load_flowgraph_draft()
+        if draft and "graph" in draft:
+            draft = {**draft, "graph": safe_graph_snapshot(draft["graph"])}
+        return {"workspace_id": store.workspace_id(), "draft": draft}
 
     @app.put("/api/graphs/draft")
     def put_graph_draft(body: FlowgraphDraftRequest):
@@ -569,7 +589,7 @@ def create_app(
             raise HTTPException(422, "Questo editor gestisce grafi query")
         payload = {
             "name": body.name.strip() or "La mia pipeline",
-            "graph": body.graph.normalized().model_dump(mode="json"),
+            "graph": safe_graph_snapshot(body.graph.normalized()),
             "selected_version_id": body.selected_version_id or None,
             "generate": body.generate,
             "max_calls": body.max_calls,
@@ -596,7 +616,7 @@ def create_app(
             saved = store.load_graph(graph_id)
             return {
                 **saved,
-                "graph": Graph.model_validate(saved["graph"]).normalized().model_dump(mode="json"),
+                "graph": safe_graph_snapshot(Graph.model_validate(saved["graph"]).normalized()),
             }
         except ValueError as error:
             raise HTTPException(404, str(error)) from None
@@ -606,7 +626,7 @@ def create_app(
         if body.graph.kind != "query":
             raise HTTPException(422, "Questo editor gestisce grafi query")
         return store.save_graph(
-            body.name.strip() or "Pipeline", body.graph.normalized().model_dump(mode="json")
+            body.name.strip() or "Pipeline", safe_graph_snapshot(body.graph.normalized())
         )
 
     @app.patch("/api/graphs/{graph_id}")
@@ -994,6 +1014,8 @@ def create_app(
                         generator=generator,
                         check_credentials=True,
                     )
+                    if plan.get("requires_question") and not body.question.strip():
+                        raise ValueError("Inserisci una domanda")
                     if not plan["can_run"]:
                         raise ValueError("; ".join(plan["warnings"]))
                 except ValueError as error:
@@ -1131,6 +1153,12 @@ def create_app(
         app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
     reports = store.root / "runs"
     reports.mkdir(exist_ok=True)
+
+    @app.api_route("/reports/{run_id}.json", methods=["GET", "HEAD"])
+    def public_report(run_id: RunId):
+        report = saved_run(run_id)
+        return JSONResponse(report)
+
     app.mount("/reports", StaticFiles(directory=reports), name="reports")
     from raglab.knowledge.api import install as install_knowledge
 

@@ -147,6 +147,33 @@ def test_boolean_condition_runs_one_branch_and_skips_the_other(
     assert len(model.calls) == 2
 
 
+@pytest.mark.parametrize("take_else_branch", [False, True])
+def test_missing_skill_fails_only_the_branch_that_uses_it(tmp_path, counter, take_else_branch):
+    model = ConditionModel(not take_else_branch)
+    client = TestClient(
+        create_app(tmp_path / "ws", counter=counter, task_generator=model, allow_local_execution=True)
+    )
+    graph = _conditional_graph()
+    strategy = graph["nodes"][1]["parameters"]["strategy_graph"]
+    else_agent = next(node for node in strategy["nodes"] if node["id"] == "else_agent")
+    else_agent["parameters"]["skills"] = [{"skill_id": "f" * 32}]
+
+    response = client.post(
+        "/api/query", json={"question": "Choose a branch", "generate": True, "graph": graph}
+    )
+    assert response.status_code == 200, response.json()
+    result = response.json()
+    event = next(event for event in result["trace"] if event["node_id"] == "else_agent")
+    if take_else_branch:
+        assert result["status"] == "failed"
+        assert event["status"] == "failed"
+        assert "Skill non presente" in event["error"]
+    else:
+        assert result["status"] == "completed", result.get("error")
+        assert event["status"] == "skipped"
+        assert result["answer"]["text"] == "Reached then"
+
+
 def test_condition_preflight_rejects_non_boolean_source(tmp_path, counter):
     client = TestClient(create_app(tmp_path / "ws", counter=counter))
     graph = _conditional_graph()

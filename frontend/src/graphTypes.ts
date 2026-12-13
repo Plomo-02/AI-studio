@@ -15,7 +15,10 @@ export function effectiveNodeDefinition<T extends { type?: string; inputs: Recor
   if (!definition.type || !AGENT_KINDS.has(definition.type)) return definition;
   const fields = Array.isArray(parameters.output_fields) ? parameters.output_fields : [];
   const outputs = { ...definition.outputs };
-  if (fields.length) outputs.data = 'Data';
+  const strategyOutputs = parameters.strategy_outputs;
+  if (fields.length || (strategyOutputs && typeof strategyOutputs === 'object' && 'data' in strategyOutputs)) {
+    outputs.data = 'Data';
+  }
   for (const raw of fields) {
     if (!raw || typeof raw !== 'object') continue;
     const field = raw as { name?: unknown; type?: unknown };
@@ -218,7 +221,12 @@ export function graphSemanticSignature(graph: Graph): string {
   const normalized = normalizeGraph(graph);
   const nodes = [...normalized.nodes]
     .sort((a, b) => a.id.localeCompare(b.id))
-    .map(n => ({ id: n.id, type: n.type, parameters: canonicalizeValue(n.parameters ?? {}) }));
+    .map(n => ({
+      id: n.id,
+      type: n.type,
+      library_revision_id: n.library_revision_id ?? undefined,
+      parameters: canonicalizeValue(n.parameters ?? {}),
+    }));
   const edges = [...normalized.edges]
     .map(e => ({ source: e.source, source_port: e.source_port, target: e.target, target_port: e.target_port }))
     .sort((a, b) =>

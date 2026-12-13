@@ -118,6 +118,11 @@ def attach_error_listeners(page, *, allow_empty_workspace_404_503: bool = False)
     return page_errors, console_errors, http_errors
 
 
+def select_flowgraph_template(page, template):
+    page.get_by_role("button", name="Pipeline", exact=True).click()
+    page.get_by_label("Flowgraph templates", exact=True).select_option(template)
+
+
 def run_empty_workspace_checks(browser, output: Path):
     with tempfile.TemporaryDirectory(prefix="e2e-empty-") as directory:
         store = Store(Path(directory) / "workspace")
@@ -164,7 +169,8 @@ def run_empty_workspace_checks(browser, output: Path):
             ).click()
             expect(page.locator(".studio-node")).to_have_count(2)
 
-            page.get_by_role("tab", name="Validation").click()
+            validation = page.get_by_role("button", name="Flowgraph Validation", exact=True)
+            validation.click()
             validation_items = page.locator(".studio-validation-item.clickable")
             expect(validation_items.first).to_be_visible(timeout=15000)
             assert validation_items.count() >= 1
@@ -172,9 +178,9 @@ def run_empty_workspace_checks(browser, output: Path):
             expect(page.locator("aside.studio-inspector")).to_be_visible()
 
             # Templates load in draft mode even without any index in workspace
-            page.get_by_label("Flowgraph templates", exact=True).select_option("baseline")
+            select_flowgraph_template(page, "baseline")
             expect(page.locator(".studio-node")).to_have_count(5, timeout=15000)
-            expect(page.get_by_text("Valid draft", exact=True)).to_be_visible(timeout=15000)
+            expect(validation.get_by_text("Valid draft", exact=True)).to_be_visible(timeout=15000)
 
             # Import a wired 5-node draft pipeline (no index) for draft Technical Export
             draft_graph = {
@@ -210,9 +216,10 @@ def run_empty_workspace_checks(browser, output: Path):
             draft_path.write_text(json.dumps(draft_graph), encoding="utf-8")
             page.locator('.graph-studio input[type="file"]').set_input_files(draft_path)
             expect(page.locator(".studio-node")).to_have_count(5, timeout=15000)
-            expect(page.get_by_text("Valid draft", exact=True)).to_be_visible(timeout=15000)
+            expect(validation.get_by_text("Valid draft", exact=True)).to_be_visible(timeout=15000)
 
             # Draft Technical Export: no index required, Copy Markdown & blocked print safe
+            page.get_by_role("button", name="Pipeline", exact=True).click()
             page.get_by_role("button", name="Technical Sheet", exact=True).click()
             dialog = page.locator("dialog.technical-dialog")
             expect(dialog).to_be_visible(timeout=15000)
@@ -250,9 +257,12 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
         timeout=10000
     )
     page.get_by_role("button", name="Test connection & discover models", exact=True).click()
-    expect(page.get_by_role("radiogroup", name="Discovered models")).to_contain_text(
-        "llama3.2", timeout=10000
-    )
+    discovered_models = page.get_by_role("radiogroup", name="Discovered models")
+    expect(discovered_models).to_contain_text("llama3.2", timeout=10000)
+    # Technical Sheet reports the providers in use by the graph.
+    discovered_models.get_by_text("llama3.2", exact=True).click()
+    page.get_by_role("button", name="Save default roles", exact=True).click()
+    expect(page.get_by_text("Default workspace roles saved.", exact=True)).to_be_visible()
 
     page.get_by_role("tab", name="Tools & Skills", exact=True).click()
     page.get_by_role("button", name="New Skill", exact=True).click()
@@ -391,7 +401,7 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
         "aside.studio-inspector details.advanced-drawer summary",
         has_text="Advanced options",
     ).click()
-    page.get_by_label("Min score threshold (0–1)", exact=True).fill("0.4")
+    page.get_by_label("Minimum score threshold (0–1)", exact=True).fill("0.4")
     page.get_by_label("Custom instruction / criterion", exact=True).fill(
         "Prioritizza fonti tecniche verificabili"
     )
@@ -421,6 +431,7 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
     assert abs(width_after - width_before) <= 2, f"Card agente allargata: {width_before} -> {width_after}"
 
     # Open Technical Export v2 and verify all configured v2 metadata without leaking secrets
+    page.get_by_role("button", name="Pipeline", exact=True).click()
     page.get_by_role("button", name="Technical Sheet", exact=True).click()
     dialog = page.locator("dialog.technical-dialog")
     expect(dialog).to_be_visible(timeout=15000)
@@ -457,6 +468,7 @@ def run_extensible_features_e2e(page, context, port: int, root: Path, output: Pa
     assert page.evaluate("document.documentElement.lang") == "it"
     expect(page.get_by_role("button", name="Apri documenti e ingestion", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Apri impostazioni", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Pipeline", exact=True).click()
     page.get_by_role("button", name="Scheda tecnica", exact=True).click()
     it_dialog = page.locator("dialog.technical-dialog")
     expect(it_dialog).to_be_visible(timeout=15000)
@@ -494,13 +506,15 @@ def run_indexed_workbench_checks(browser, output: Path):
 
         providers_mod._DEFAULT_TRANSPORT = httpx.MockTransport(mock_provider_transport)
 
-        def slow_retrieve_on_marker(*args, **kwargs):
+        release_retrieval = threading.Event()
+
+        def pause_retrieval_on_marker(*args, **kwargs):
             query_text = kwargs.get("query") if "query" in kwargs else (args[2] if len(args) > 2 else "")
             if isinstance(query_text, str) and "SLOW_RECONNECT_TEST" in query_text:
-                time.sleep(2.5)
+                release_retrieval.wait(timeout=30)
             return original_retrieve(*args, **kwargs)
 
-        retrieval_mod.retrieve = slow_retrieve_on_marker
+        retrieval_mod.retrieve = pause_retrieval_on_marker
         try:
             context = browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
             page = context.new_page()
@@ -559,20 +573,21 @@ def run_indexed_workbench_checks(browser, output: Path):
             page.get_by_role("button", name="Remove node", exact=True).click()
             expect(page.locator(".studio-node")).to_have_count(5)
 
-            page.get_by_label("Flowgraph templates", exact=True).select_option("diverse")
+            select_flowgraph_template(page, "diverse")
             expect(page.locator('[data-node-kind="mmr"]')).to_be_visible()
             initial_count = page.locator(".studio-node").count()
             page.locator('[data-node-kind="mmr"]').click()
             page.get_by_role("button", name="Remove node", exact=True).click()
             expect(page.locator(".studio-node")).to_have_count(initial_count - 1)
             expect(page.locator('[data-node-kind="mmr"]')).to_have_count(0)
-            page.get_by_role("tab", name="Validation").click()
+            page.get_by_role("button", name="Flowgraph Validation", exact=True).click()
             expect(page.get_by_text("Valid connections", exact=True)).to_be_visible(timeout=15000)
 
             # 4. Live execution auto-reconnect across reload (anti-409) & cancel -> cancelled
-            page.get_by_label("Flowgraph templates", exact=True).select_option("baseline")
+            select_flowgraph_template(page, "baseline")
             expect(page.locator(".studio-node")).to_have_count(5)
-            page.get_by_role("tab", name="Run & Result").click()
+            run_drawer = page.get_by_role("button", name="Toggle Run & Result", exact=True)
+            run_drawer.click()
             page.get_by_label("Generate Flowgraph answer", exact=True).uncheck()
             page.get_by_label("Flowgraph question", exact=True).fill("SLOW_RECONNECT_TEST")
             page.get_by_role("button", name="Run Flowgraph", exact=True).click()
@@ -584,7 +599,11 @@ def run_indexed_workbench_checks(browser, output: Path):
                 timeout=10000
             )
             expect(cancel_btn).to_be_visible(timeout=5000)
-            cancel_btn.click()
+            with page.expect_response(
+                lambda r: r.url.endswith("/cancel") and r.request.method == "POST"
+            ):
+                cancel_btn.click()
+            release_retrieval.set()
             expect(page.get_by_text("cancelled", exact=False)).to_be_visible(timeout=15000)
             page.get_by_role("tab", name="Run & Result").click()
             expect(page.get_by_role("button", name="Run Flowgraph", exact=True)).to_be_enabled(
@@ -593,13 +612,14 @@ def run_indexed_workbench_checks(browser, output: Path):
             assert page.locator(".studio-alert.error").count() == 0
 
             # 5. Execute two real local BM25 runs with different top_k for Enriched History + Compare A/B
-            page.get_by_label("Flowgraph templates", exact=True).select_option("baseline")
+            select_flowgraph_template(page, "baseline")
             expect(page.locator(".studio-node")).to_have_count(5)
             page.get_by_label("Generate Flowgraph answer", exact=True).uncheck()
             page.get_by_label("Flowgraph question", exact=True).fill("How do BackgroundTasks work?")
 
             page.locator('[data-node-kind="retrieve"]').click()
             page.get_by_label("Retrieval top-k", exact=True).fill("3")
+            run_drawer.click()
             with page.expect_response(
                 lambda r: r.url.endswith("/api/executions") and r.request.method == "POST"
             ) as p1:
@@ -610,7 +630,9 @@ def run_indexed_workbench_checks(browser, output: Path):
                 timeout=15000
             )
 
+            page.locator('[data-node-kind="retrieve"]').click()
             page.get_by_label("Retrieval top-k", exact=True).fill("6")
+            run_drawer.click()
             expect(page.get_by_role("button", name="Run Flowgraph", exact=True)).to_be_enabled(
                 timeout=15000
             )
@@ -625,6 +647,7 @@ def run_indexed_workbench_checks(browser, output: Path):
             expect(page.get_by_text("Draft modified since run", exact=True)).to_have_count(0)
 
             # Check persistent run overlay badge when editing parameter after run
+            page.locator('[data-node-kind="retrieve"]').click()
             page.get_by_label("Retrieval top-k", exact=True).fill("8")
             expect(page.get_by_text("Draft modified since run", exact=True).first).to_be_visible(
                 timeout=10000
@@ -634,6 +657,8 @@ def run_indexed_workbench_checks(browser, output: Path):
             page.get_by_label("Pipeline name", exact=True).fill("Pipeline E2E v1")
             with page.expect_response(lambda r: r.url.endswith("/api/graphs") and r.request.method == "POST"):
                 page.get_by_role("button", name="Save version", exact=True).click()
+            pipeline_menu = page.get_by_role("button", name="Pipeline", exact=True)
+            pipeline_menu.click()
             page.get_by_role("button", name="Rename Flowgraph version", exact=True).click()
             page.get_by_label("New Flowgraph version name", exact=True).fill("Pipeline E2E Rinominata")
             page.get_by_role("button", name="Save name", exact=True).click()
@@ -645,6 +670,7 @@ def run_indexed_workbench_checks(browser, output: Path):
                 "button", name="Confirm", exact=True
             ).click()
             expect(page.get_by_label("Load Flowgraph version", exact=True)).to_have_value("")
+            pipeline_menu.click()
 
             # 7. Topbar Conversation create & delete
             page.get_by_role("button", name="New chat", exact=True).click()
@@ -770,7 +796,7 @@ def run_indexed_workbench_checks(browser, output: Path):
 
             page.get_by_role("button", name="Open Flowgraph", exact=True).click()
             expect(page).to_have_url(f"http://127.0.0.1:{port}/#/flowgraph")
-            page.get_by_label("Flowgraph templates", exact=True).select_option("baseline")
+            select_flowgraph_template(page, "baseline")
             expect(page.locator(".studio-node")).to_have_count(5, timeout=10000)
 
             page.get_by_role("button", name="Toggle Experiments & Auto-Tune", exact=True).click()
@@ -801,6 +827,7 @@ def run_indexed_workbench_checks(browser, output: Path):
 
             exp_panel.get_by_role("button", name="Apply variant", exact=True).first.click()
             expect(page.locator(".studio-node")).to_have_count(5, timeout=10000)
+            page.get_by_role("button", name="Close Flowgraph drawer", exact=True).click()
 
             # 11. Extensible AI providers, Skills/Python, Office/HTML, inline Agent & Technical Export v2
             run_extensible_features_e2e(page, context, port, root, output)
@@ -826,6 +853,7 @@ def run_indexed_workbench_checks(browser, output: Path):
             assert not http_errors, f"Unexpected HTTP errors (workbench): {http_errors}"
             context.close()
         finally:
+            release_retrieval.set()
             retrieval_mod.retrieve = original_retrieve
             providers_mod._DEFAULT_TRANSPORT = original_transport
             if prev_local_exec is None:
@@ -903,7 +931,7 @@ def run_restart_persistence_checks(browser, output: Path):
                 lambda r: r.url.endswith("/api/graphs/draft") and r.request.method == "PUT"
             ):
                 page1.get_by_label("Retrieval top-k", exact=True).fill("9")
-                page1.get_by_label("Flowgraph question", exact=True).fill(
+                page1.get_by_label("Quick Flowgraph question", exact=True).fill(
                     "Domanda salvata prima di chiudere"
                 )
             assert not errs1 and not console1 and not http1, (errs1, console1, http1)
@@ -926,8 +954,11 @@ def run_restart_persistence_checks(browser, output: Path):
                 page2.get_by_role("button", name="Open project advisor", exact=True)
             ).to_be_visible()
             expect(page2.get_by_label("Pipeline name", exact=True)).to_have_value("Pipeline Persistente")
+            pipeline_menu = page2.get_by_role("button", name="Pipeline", exact=True)
+            pipeline_menu.click()
             expect(page2.get_by_label("Load Flowgraph version", exact=True)).to_have_value(saved_id)
-            expect(page2.get_by_label("Flowgraph question", exact=True)).to_have_value(
+            pipeline_menu.click()
+            expect(page2.get_by_label("Quick Flowgraph question", exact=True)).to_have_value(
                 "Domanda salvata prima di chiudere"
             )
             page2.locator('.studio-node[data-node-kind="retrieve"]').click()
@@ -939,7 +970,9 @@ def run_restart_persistence_checks(browser, output: Path):
                 page2.get_by_label("Default model Generation & Agents", exact=True)
             ).to_have_value("qwen-restart:7b")
             page2.get_by_text("Advanced generation & embedding options", exact=True).click()
-            expect(page2.get_by_label("OpenRouter provider allowlist", exact=True)).to_have_value("deepinfra")
+            expect(page2.get_by_label("OpenRouter provider allowlist", exact=True)).to_have_value(
+                "deepinfra"
+            )
 
             page2.get_by_role("button", name="Open documents and ingestion", exact=True).click()
             page2.get_by_role("button", name="Show all steps", exact=True).click()

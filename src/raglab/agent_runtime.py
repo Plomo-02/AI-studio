@@ -14,7 +14,9 @@ from raglab.progress import ExecutionCancelledError, checkpoint, emit
 from raglab.python_tools import execute_python_tool_with_meta, get_python_tool
 from raglab.retrieval import retrieve
 from raglab.service import build_context
-from raglab.skills_store import get_skill
+from raglab.skills_store import resolve_skills
+from raglab.storage import ResourceNotFoundError
+from raglab.url_credentials import public_url
 
 LOCAL_TOOLS = {
     "search": {
@@ -221,9 +223,9 @@ class Toolset:
             tool = self.endpoints[name]
             record.update(
                 endpoint_id=tool["id"],
-                endpoint_url=tool["url"],
+                endpoint_url=public_url(tool["url"]),
                 endpoint_definition={
-                    key: tool[key]
+                    key: public_url(tool[key]) if key == "url" else tool[key]
                     for key in ("name", "description", "url", "input_schema", "timeout_seconds")
                 },
             )
@@ -271,8 +273,8 @@ def _agent_retrieval_config(config: AgentConfig) -> RetrievalConfig:
     )
 
 
-def _resolve_agent_skills(store, skill_refs):
-    """Load and deduplicate attached skills into always_on list and on_demand name map."""
+def _resolve_agent_skills(store, skill_refs, resolved_skills=None):
+    """Deduplicate attached skills into always_on list and on_demand name map."""
     deduped = {}
     for ref in skill_refs or ():
         existing = deduped.get(ref.skill_id)
@@ -280,8 +282,12 @@ def _resolve_agent_skills(store, skill_refs):
             deduped[ref.skill_id] = ref
     always_on = []
     on_demand = {}
+    if resolved_skills is None:
+        resolved_skills = resolve_skills(store, deduped)
     for ref in deduped.values():
-        skill = get_skill(store, ref.skill_id)
+        skill = resolved_skills.get(ref.skill_id)
+        if skill is None:
+            raise ResourceNotFoundError("Skill non presente in questo account")
         if ref.mode == "always_on":
             always_on.append(skill)
         else:
@@ -388,6 +394,7 @@ def run_agent(
     audit=None,
     memory=None,
     embedder=None,
+    resolved_skills=None,
 ):
     if kind == "agent_loop":
         return run_loop(
@@ -402,6 +409,7 @@ def run_agent(
             audit=audit,
             memory=memory,
             embedder=embedder,
+            resolved_skills=resolved_skills,
         )
     if inputs.get("model"):
         model_ref = inputs["model"]
@@ -418,7 +426,7 @@ def run_agent(
     retrieval_config = _agent_retrieval_config(config)
     query = inputs.get("query")
     hits = list(inputs.get("evidence") or [])
-    always_on_skills, on_demand_skills = _resolve_agent_skills(store, config.skills)
+    always_on_skills, on_demand_skills = _resolve_agent_skills(store, config.skills, resolved_skills)
     merged_bundle = merge_tool_bundles(config, [inputs.get("tools"), inputs.get("mcp")])
     tools = Toolset(
         [merged_bundle],
@@ -721,6 +729,7 @@ def run_loop(
     audit=None,
     memory=None,
     embedder=None,
+    resolved_skills=None,
 ):
     config = LoopConfig.model_validate(params)
     if inputs.get("model"):
@@ -737,6 +746,8 @@ def run_loop(
             }
         )
     worker = {k: v for k, v in config.model_dump().items() if k in AgentConfig.model_fields}
+    if resolved_skills is None:
+        resolved_skills = resolve_skills(store, (ref.skill_id for ref in config.skills))
     iterations, tool_calls = [], []
     if audit is not None:
         audit.update(architecture="agent_loop", iterations=iterations, tool_calls=tool_calls)
@@ -767,6 +778,7 @@ def run_loop(
                 audit=worker_audit,
                 memory=memory,
                 embedder=embedder,
+                resolved_skills=resolved_skills,
             )
         except ExecutionCancelledError as error:
             record.update(status="cancelled", error=str(error), error_type=type(error).__name__)

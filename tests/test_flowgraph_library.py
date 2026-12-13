@@ -221,6 +221,7 @@ def test_python_and_http_actions_are_immutable_library_revisions(web_lab, monkey
         "description": "Changed URL",
         "url": "http://127.0.0.1:9999/v2",
         "input_schema": http_parameters["output_schema"],
+        "timeout_seconds": 30,
     })
     assert updated.status_code == 200
     stored_http = client.get(f"/api/node-library/{http_v1['id']}").json()
@@ -319,7 +320,7 @@ def test_python_and_http_actions_are_immutable_library_revisions(web_lab, monkey
         nodes=(
             Node(id="query", type="query"),
             Node(
-                id="http_held",
+                id="iteration-1",
                 type="http",
                 parameters=original,
                 library_definition_id=http_v1["definition_id"],
@@ -328,8 +329,8 @@ def test_python_and_http_actions_are_immutable_library_revisions(web_lab, monkey
             Node(id="answer", type="generate"),
         ),
         edges=(
-            Edge(source="query", source_port="query", target="http_held", target_port="query"),
-            Edge(source="http_held", source_port="data", target="answer", target_port="data"),
+            Edge(source="query", source_port="query", target="iteration-1", target_port="query"),
+            Edge(source="iteration-1", source_port="data", target="answer", target_port="data"),
         ),
     )
     held_response = {}
@@ -350,14 +351,20 @@ def test_python_and_http_actions_are_immutable_library_revisions(web_lab, monkey
         "parameters": original,
     }).json()
     assert http_v2["definition_id"] == http_v1["definition_id"]
+    manifest_v2 = http_v2["parameters"]["endpoint_manifest"]
+    assert manifest_v2["url"] == "http://127.0.0.1:9999/v2"
+    assert manifest_v2["input_schema"] == http_parameters["output_schema"]
+    assert manifest_v2["timeout_seconds"] == 30
     release_http.set()
     worker.join(timeout=5)
     assert not worker.is_alive()
     hold_http.clear()
     held_run = held_response["response"].json()
     held_history = reopened_client.get(f"/api/runs/{held_run['run_id']}").json()
-    held_node = next(node for node in held_history["graph"]["nodes"] if node["id"] == "http_held")
+    held_node = next(node for node in held_history["graph"]["nodes"] if node["id"] == "iteration-1")
     assert held_node["library_revision_id"] == http_v1["id"]
+    held_event = next(event for event in held_history["trace"] if event.get("node_id") == "iteration-1")
+    assert held_event["configuration_node_path"] == ["iteration-1"]
     assert requests[-1] == ("http://127.0.0.1:9999/v1", {"question": "held"})
 
     for suffix in ("one", "two"):

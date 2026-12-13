@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 
 import httpx
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -16,6 +17,7 @@ from raglab.generation import GenerationError
 from raglab.http_client import pooled_client
 from raglab.secrets import SecretStore
 from raglab.storage import write_json
+from raglab.url_credentials import public_url, restore_url_credentials, url_secrets
 
 MAX_BODY = 64 * 1024
 MAX_RESPONSE = 256 * 1024
@@ -106,9 +108,18 @@ def endpoint(store, identifier, *, private=False):
         raise ValueError("Tool personalizzato non valido")
     value.setdefault("id", identifier)
     secret = value.pop("secret", "")
+    url_secret = value.pop("url_secret", "")
     value["has_token"] = bool(secret)
     if private:
-        value["token"] = SecretStore(directory(store) / "master.key").decrypt(secret) if secret else ""
+        try:
+            secrets = SecretStore(directory(store) / "master.key") if secret or url_secret else None
+            value["token"] = secrets.decrypt(secret) if secret else ""
+            if url_secret:
+                value["url"] = secrets.decrypt(url_secret)
+        except (InvalidToken, ValueError, UnicodeError):
+            raise ValueError("Credenziale del tool HTTP non leggibile in questo workspace") from None
+    else:
+        value["url"] = public_url(value["url"])
     return value
 
 
@@ -132,10 +143,19 @@ def save_endpoint(store, config, identifier=None):
     identifier = identifier or uuid4().hex
     path = directory(store)
     secret_store = SecretStore(path / "master.key")
-    token = config.token.get_secret_value() if config.token is not None else previous.get("token", "")
+    previous_url = previous.get("url", "")
+    same_origin = bool(previous_url and same_endpoint_origin(previous_url, config.url))
+    url = restore_url_credentials(config.url, previous_url if same_origin else "")
+    token = (
+        config.token.get_secret_value()
+        if config.token is not None
+        else previous.get("token", "") if same_origin else ""
+    )
     value = {
         "id": identifier,
         **config.model_dump(mode="json", exclude={"token"}),
+        "url": public_url(url),
+        "url_secret": secret_store.encrypt(url) if url_secrets(url) else "",
         "secret": secret_store.encrypt(token) if token else "",
     }
     write_json(path / f"{identifier}.json", value)
@@ -182,7 +202,15 @@ def call_endpoint(tool, arguments, *, ledger=None, transport=None):
                         else body.decode("utf-8")
                     )
                     # JSON strictly serializable, including plain-text responses.
-                    json.dumps(result, allow_nan=False)
+                    encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+                    credentials = (tool.get("token"), *url_secrets(tool["url"]))
+                    if any(
+                        secret and json.dumps(secret, ensure_ascii=False)[1:-1] in encoded
+                        for secret in credentials
+                    ):
+                        raise ValueError(
+                            "La risposta dell'endpoint conteneva una credenziale ed è stata bloccata"
+                        )
                     return result, {"requests_attempted": 1, "cost": 0.0, "usage": {"total_tokens": 0}}
         except (httpx.HTTPError, ValueError, UnicodeError) as error:
             message = (
@@ -206,6 +234,40 @@ def same_endpoint_origin(current_url: str, revision_url: str) -> bool:
     ) == (
         revision.scheme.casefold(), (revision.hostname or "").casefold(), revision_port
     )
+
+
+def resolve_endpoint_revision(store, identifier, revision_id):
+    from raglab.agent_models import HttpEndpointManifest
+
+    tool = endpoint(store, identifier, private=True)
+    if not revision_id:
+        return tool
+    revision = store.load_node_definition(revision_id)
+    parameters = revision["parameters"]
+    manifest = parameters.get("endpoint_manifest")
+    if (
+        revision["node_type"] != "http"
+        or parameters.get("endpoint_id") != identifier
+        or not isinstance(manifest, dict)
+        or manifest.get("endpoint_id") != identifier
+    ):
+        raise ValueError("La revisione HTTP non corrisponde all'endpoint selezionato")
+    try:
+        pinned = HttpEndpointManifest.model_validate(manifest)
+    except ValueError:
+        raise ValueError("Manifest della revisione HTTP non valido") from None
+    if not same_endpoint_origin(tool["url"], pinned.url):
+        raise ValueError(
+            "Origine endpoint cambiata dalla revisione; aggiorna la revisione prima di inviare la credenziale"
+        )
+    revision_url = restore_url_credentials(public_url(pinned.url), tool["url"])
+    return {
+        **tool,
+        "url": revision_url,
+        "name": pinned.name,
+        "input_schema": pinned.input_schema,
+        "timeout_seconds": pinned.timeout_seconds,
+    }
 
 
 class ToolTest(BaseModel):
@@ -281,30 +343,14 @@ def install(app, store):
         from raglab.graph_values import validate_json_output
 
         try:
-            tool = endpoint(store, identifier, private=True)
-            if body.library_revision_id:
-                from raglab.agent_models import NEW_PARAMETERS, HttpEndpointManifest
-
-                saved = store.load_node_definition(body.library_revision_id)
-                if saved["node_type"] != "http" or saved["parameters"].get("endpoint_id") != identifier:
-                    raise ValueError("La revisione HTTP non corrisponde all'endpoint selezionato")
-                config = NEW_PARAMETERS["http"].model_validate(saved["parameters"])
-                manifest = HttpEndpointManifest.model_validate(config.endpoint_manifest)
-                if not same_endpoint_origin(tool["url"], manifest.url):
-                    raise ValueError(
-                        "Origine endpoint cambiata: aggiorna la revisione prima di inviare la credenziale"
-                    )
-                tool.update(manifest.model_dump(exclude={"endpoint_id"}))
+            tool = resolve_endpoint_revision(store, identifier, body.library_revision_id)
             result = call_endpoint(tool, body.arguments)
             return {
                 "result": validate_json_output(
                     body.output_schema,
                     body.output_path,
                     result,
-                    secret=tool.get("token") or None,
                 )
             }
         except ValueError as error:
-            raise HTTPException(422, str(error)) from None
-        except GenerationError as error:
             raise HTTPException(422, str(error)) from None

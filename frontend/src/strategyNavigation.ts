@@ -36,12 +36,27 @@ export function activeStrategyLevel(session: StrategyEditorSession): StrategyEdi
   return active;
 }
 
+export function activeStrategyOwner(session: StrategyEditorSession | null): GraphNode | undefined {
+  const ownerId = session?.levels.at(-1)?.ownerNodeId;
+  return session?.levels.at(-2)?.graph.nodes.find(node => node.id === ownerId);
+}
+
+export function detachLibraryRevision(node: GraphNode): GraphNode {
+  const local = { ...node };
+  if (!local.library_source_revision_id && local.library_revision_id) {
+    local.library_source_revision_id = local.library_revision_id;
+  }
+  delete local.library_definition_id;
+  delete local.library_revision_id;
+  return local;
+}
+
 export function rootStrategyGraph(session: StrategyEditorSession): Graph {
   return session.levels[0]?.graph ?? emptyGraph();
 }
 
-export function strategyHistoryKey(session: StrategyEditorSession): string {
-  if (session.levels.length <= 1) return 'root';
+export function strategyHistoryKey(session: StrategyEditorSession | null): string {
+  if (!session || session.levels.length <= 1) return 'root';
   return `strategy:${session.levels.slice(1).map(level => level.ownerNodeId ?? '').join('/')}`;
 }
 
@@ -119,12 +134,8 @@ export function commitActiveStrategyGraph(
           : child.graph.nodes.length > 0 || child.graph.edges.length > 0;
         const parameters = { ...node.parameters };
         if (existing || child.graph.nodes.length || child.graph.edges.length) parameters[field] = child.graph;
-        const updated: GraphNode = { ...node, parameters };
-        if (changed) {
-          delete updated.library_definition_id;
-          delete updated.library_revision_id;
-        }
-        return updated;
+        const updated = { ...node, parameters };
+        return changed ? detachLibraryRevision(updated) : updated;
       }),
     };
   }
@@ -161,7 +172,7 @@ export function visibleNodeDefinitions(definitions: NodeDefinition[], insideStra
   return insideStrategy ? definitions : definitions.filter(definition => !['condition', 'repeat'].includes(definition.type));
 }
 
-export function splitStrategyTracePath(root: Graph, path: string[]): {
+export function splitStrategyTracePath(root: Graph, path: string[], configurationPath?: string[]): {
   ownerIds: string[];
   artifactScopes: string[];
   iteration: string | null;
@@ -169,19 +180,24 @@ export function splitStrategyTracePath(root: Graph, path: string[]): {
   const ownerIds: string[] = [];
   const artifactScopes: string[] = [];
   let graph = root;
-  let ownerType = '';
+  const hasIterationScopes = !configurationPath || path.length > configurationPath.length;
+  let expectsIteration = false;
   let iteration: string | null = null;
-  for (const segment of path.slice(0, -1)) {
-    if (ownerType === 'repeat' && /^iteration-[1-8]$/.test(segment)) {
+  for (const [index, segment] of path.slice(0, -1).entries()) {
+    const next = path[index + 1];
+    if (expectsIteration && hasIterationScopes && /^iteration-[1-8]$/.test(segment) &&
+        (configurationPath ? next === configurationPath[ownerIds.length] : graph.nodes.some(node => node.id === next))) {
       artifactScopes.push(segment);
       iteration = segment;
+      expectsIteration = false;
       continue;
     }
+    if (configurationPath && segment !== configurationPath[ownerIds.length]) break;
     const owner = graph.nodes.find(node => node.id === segment);
     if (!owner || !strategyOwnerKinds.has(owner.type)) break;
     ownerIds.push(segment);
     artifactScopes.push(segment);
-    ownerType = owner.type;
+    expectsIteration = owner.type === 'repeat';
     graph = nestedGraph(owner);
   }
   return { ownerIds, artifactScopes, iteration };

@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from collections.abc import Iterator, Mapping
+from typing import Any, NamedTuple
 
+from raglab.graphs import Graph, Node
 from raglab.models import digest
+from raglab.url_credentials import public_url
+
+
+class GraphDependencies(NamedTuple):
+    endpoints: dict[tuple[str, ...], dict | str]
+    skills: Mapping[str, Mapping[str, str] | None]
+    snapshots: list[dict]
 
 
 def _execution_config(value: Any) -> Any:
     """Remove editor/provenance metadata while preserving executable configuration."""
     if isinstance(value, dict):
         return {
-            key: _public_url(child) if key == "url" and isinstance(child, str) else _execution_config(child)
+            key: public_url(child) if key == "url" and isinstance(child, str) else _execution_config(child)
             for key, child in value.items()
             if key not in {"layout", "library_source_revision_id"}
         }
@@ -21,132 +29,115 @@ def _execution_config(value: Any) -> Any:
     return value
 
 
-def _public_url(url: str) -> str:
-    sensitive = {
-        "token", "api_key", "apikey", "key", "access_token", "auth",
-        "authorization", "secret", "client_secret",
-    }
-    parts = urlsplit(url)
-    query = [
-        (key, "REPLACE_WITH_SECRET" if key.lower() in sensitive else value)
-        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+def _configured_nodes(graph: Graph, scope: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Node]]:
+    graph = graph.normalized()
+    order, _ = graph.validate_detailed(_allow_control=bool(scope))
+    active = set(order)
+    for node in graph.nodes:
+        if node.id not in active:
+            continue
+        path = (*scope, node.id)
+        yield path, node
+        nested = node.parameters.get("body_graph" if node.type == "repeat" else "strategy_graph")
+        if isinstance(nested, dict):
+            yield from _configured_nodes(Graph.model_validate(nested), path)
+
+
+def resolve_graph_dependencies(graph: Graph, store) -> GraphDependencies:
+    """Freeze reachable workspace resources, including unavailable conditional endpoints."""
+    from raglab.endpoint_tools import resolve_endpoint_revision
+    from raglab.skills_store import resolve_skills, skill_config_hash
+
+    nodes = list(_configured_nodes(graph))
+    skill_refs = [
+        (path, item["skill_id"])
+        for path, node in nodes
+        if not node.parameters.get("strategy_graph")
+        for item in node.parameters.get("skills", ())
     ]
-    safe_authority = parts.netloc.rsplit("@", 1)[-1]
-    return urlunsplit((parts.scheme, safe_authority, parts.path, urlencode(query), ""))
+    skills = resolve_skills(store, (identifier for _, identifier in skill_refs))
+    endpoints: dict[tuple[str, ...], dict | str] = {}
+    snapshots: list[dict] = []
+    for path, node in nodes:
+        if node.type != "http" or not (identifier := node.parameters.get("endpoint_id")):
+            continue
+        try:
+            if node.library_revision_id:
+                revision = store.load_node_definition(node.library_revision_id)
+                if revision["definition_id"] != node.library_definition_id:
+                    raise ValueError("La revisione HTTP non corrisponde alla definizione selezionata")
+            tool = resolve_endpoint_revision(store, identifier, node.library_revision_id)
+        except (ValueError, OSError) as error:
+            endpoints[path] = str(error)
+            snapshots.append({
+                "node_path": list(path),
+                "kind": "http_endpoint",
+                "resource_id": identifier,
+                "name": identifier,
+                "config_hash": digest({"missing_http_endpoint": identifier}),
+            })
+            continue
+        endpoints[path] = tool
+        manifest = {key: tool.get(key) for key in ("id", "name", "url", "input_schema", "timeout_seconds")}
+        manifest["url"] = public_url(tool["url"])
+        snapshots.append({
+            "node_path": list(path),
+            "kind": "http_endpoint",
+            "resource_id": identifier,
+            "name": tool["name"],
+            "config_hash": digest(manifest),
+            "endpoint": manifest,
+        })
+    for path, identifier in set(skill_refs):
+        skill = skills[identifier]
+        snapshots.append({
+            "node_path": list(path),
+            "kind": "skill",
+            "resource_id": identifier,
+            "name": identifier,
+            "config_hash": skill_config_hash(skill),
+        })
+    snapshots.sort(key=lambda item: (item["node_path"], item["kind"], item["resource_id"]))
+    return GraphDependencies(endpoints, skills, snapshots)
 
 
-def graph_dependency_snapshot(graph: Any, store, resolved_http: dict | None = None) -> list[dict[str, Any]]:
-    """Capture mutable workspace resources that affect execution, without credentials."""
-    raw_graph = graph.model_dump(mode="json") if hasattr(graph, "model_dump") else graph
-    dependencies: list[dict[str, Any]] = []
-
-    def visit(current: dict[str, Any], parent_path: tuple[str, ...] = ()) -> None:
-        for node in current.get("nodes", ()):
-            if not isinstance(node, dict) or not isinstance(node.get("id"), str):
-                continue
-            node_id = node["id"]
-            path = (*parent_path, node_id)
-            params = node.get("parameters") if isinstance(node.get("parameters"), dict) else {}
-            if node.get("type") == "http" and params.get("endpoint_id"):
-                try:
-                    saved = (resolved_http or {}).get(path)
-                    if saved is None:
-                        from raglab.endpoint_tools import endpoint
-
-                        saved = endpoint(store, params["endpoint_id"])
-                    manifest = {
-                        key: saved.get(key)
-                        for key in ("id", "name", "url", "input_schema", "timeout_seconds")
-                    }
-                    manifest["url"] = _public_url(manifest["url"])
-                    full_hash = digest(manifest)
-                    dependencies.append(
-                        {
-                            "node_path": list(path),
-                            "kind": "http_endpoint",
-                            "resource_id": params["endpoint_id"],
-                            "name": saved.get("name"),
-                            "config_hash": full_hash,
-                            "endpoint": manifest,
-                        }
-                    )
-                except (ValueError, OSError):
-                    continue
-            for nested_key in ("strategy_graph", "body_graph"):
-                nested = params.get(nested_key)
-                if isinstance(nested, dict) and isinstance(nested.get("nodes"), list):
-                    visit(nested, path)
-
-    if isinstance(raw_graph, dict):
-        visit(raw_graph)
-    return sorted(dependencies, key=lambda item: tuple(item["node_path"]))
+def graph_dependency_snapshot(graph: Any, store) -> list[dict[str, Any]]:
+    return resolve_graph_dependencies(Graph.model_validate(graph), store).snapshots
 
 
-def resolve_http_tools(graph: Any, store) -> dict[tuple[str, ...], dict[str, Any]]:
-    """Freeze endpoint settings for this run; keep decrypted tokens only in memory."""
-    raw_graph = graph.model_dump(mode="json") if hasattr(graph, "model_dump") else graph
-    resolved: dict[tuple[str, ...], dict[str, Any]] = {}
-
-    def visit(current: dict[str, Any], parent_path: tuple[str, ...] = ()) -> None:
-        for node in current.get("nodes", ()):
-            if not isinstance(node, dict) or not isinstance(node.get("id"), str):
-                continue
-            node_id = node["id"]
-            path = (*parent_path, node_id)
-            params = node.get("parameters") if isinstance(node.get("parameters"), dict) else {}
-            if node.get("type") == "http" and params.get("endpoint_id"):
-                from raglab.endpoint_tools import endpoint, same_endpoint_origin
-
-                tool = endpoint(store, params["endpoint_id"], private=True)
-                revision_id = node.get("library_revision_id")
-                if revision_id:
-                    revision = store.load_node_definition(revision_id)
-                    revision_params = revision.get("parameters", {})
-                    manifest = revision_params.get("endpoint_manifest")
-                    if (
-                        revision.get("definition_id") != node.get("library_definition_id")
-                        or revision_params.get("endpoint_id") != params["endpoint_id"]
-                        or not isinstance(manifest, dict)
-                        or manifest.get("endpoint_id") != params["endpoint_id"]
-                    ):
-                        raise ValueError("La revisione HTTP non corrisponde all'endpoint selezionato")
-                    if not same_endpoint_origin(tool["url"], manifest["url"]):
-                        raise ValueError(
-                            "Origine endpoint cambiata dalla revisione; aggiorna la revisione prima di "
-                            "inviare la credenziale"
-                        )
-                    tool.update({key: value for key, value in manifest.items() if key != "endpoint_id"})
-                resolved[path] = tool
-            for nested_key in ("strategy_graph", "body_graph"):
-                nested = params.get(nested_key)
-                if isinstance(nested, dict) and isinstance(nested.get("nodes"), list):
-                    visit(nested, path)
-
-    if isinstance(raw_graph, dict):
-        visit(raw_graph)
-    return resolved
+def safe_node_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
+    sanitized = dict(parameters)
+    manifest = parameters.get("endpoint_manifest")
+    if isinstance(manifest, dict) and isinstance(manifest.get("url"), str):
+        sanitized["endpoint_manifest"] = {**manifest, "url": public_url(manifest["url"])}
+    for key in ("strategy_graph", "body_graph"):
+        if isinstance(parameters.get(key), dict):
+            sanitized[key] = safe_graph_snapshot(parameters[key])
+    return sanitized
 
 
 def safe_graph_snapshot(graph: Any) -> dict[str, Any]:
     raw_graph = graph.model_dump(mode="json") if hasattr(graph, "model_dump") else graph
+    if not isinstance(raw_graph, dict):
+        return {}
+    return {
+        **raw_graph,
+        "nodes": [
+            {**node, "parameters": safe_node_parameters(node.get("parameters") or {})}
+            if isinstance(node, dict) else node
+            for node in raw_graph.get("nodes", ())
+        ],
+    }
 
-    def visit(current: dict[str, Any]) -> None:
-        for node in current.get("nodes", ()):
-            if not isinstance(node, dict):
-                continue
-            params = node.get("parameters") if isinstance(node.get("parameters"), dict) else {}
-            manifest = params.get("endpoint_manifest")
-            if isinstance(manifest, dict) and isinstance(manifest.get("url"), str):
-                manifest["url"] = _public_url(manifest["url"])
-            for nested_key in ("strategy_graph", "body_graph"):
-                nested = params.get(nested_key)
-                if isinstance(nested, dict):
-                    visit(nested)
 
-    if isinstance(raw_graph, dict):
-        visit(raw_graph)
-        return raw_graph
-    return {}
+def public_workspace_dependencies(snapshots: list[dict]) -> list[dict]:
+    public = []
+    for snapshot in snapshots:
+        manifest = snapshot.get("endpoint")
+        if isinstance(manifest, dict) and isinstance(manifest.get("url"), str):
+            snapshot = {**snapshot, "endpoint": {**manifest, "url": public_url(manifest["url"])}}
+        public.append(snapshot)
+    return public
 
 
 def node_revision_snapshot(graph: Any, store) -> list[dict[str, Any]]:
@@ -213,10 +204,12 @@ def node_revision_snapshot(graph: Any, store) -> list[dict[str, Any]]:
     return entries
 
 
-def effective_revision_signature(graph: Any, store) -> dict[str, Any] | None:
-    """Return revision-aware cache material only for graphs with pinned actions."""
+def effective_revision_signature(graph: Any, store, dependencies: GraphDependencies | None = None):
+    """Return cache material for pinned nodes and resources captured for execution."""
     revisions = node_revision_snapshot(graph, store)
-    resolved_http = resolve_http_tools(graph, store)
-    dependencies = graph_dependency_snapshot(graph, store, resolved_http)
-    signature = {"node_revisions": revisions, "workspace_dependencies": dependencies}
-    return signature if revisions or dependencies else None
+    snapshots = (
+        dependencies.snapshots if dependencies is not None else graph_dependency_snapshot(graph, store)
+    )
+    if revisions or snapshots:
+        return {"node_revisions": revisions, "workspace_dependencies": snapshots}
+    return None

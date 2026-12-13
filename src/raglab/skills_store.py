@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
 
@@ -14,9 +15,11 @@ from fastapi import HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
+from raglab.models import digest
 from raglab.storage import ResourceNotFoundError, write_json
 
 MAX_SKILL_BYTES = 512 * 1024
+_SKILL_RUNTIME_FIELDS = ("name", "description", "instructions")
 _KEY_LINE_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:\s*(.*)$")
 
 
@@ -381,6 +384,24 @@ def get_skill(store, identifier: str) -> dict[str, Any]:
     value.setdefault("filename", f"{value['name']}.SKILL.md")
     value["raw_markdown"] = render_skill_markdown(value)
     return value
+
+
+def resolve_skills(store, skill_ids: Iterable[str]) -> Mapping[str, Mapping[str, str] | None]:
+    """Capture each attached skill once, including skills absent at run start."""
+    resolved: dict[str, Mapping[str, str] | None] = {}
+    for identifier in dict.fromkeys(skill_ids):
+        try:
+            skill = get_skill(store, identifier)
+        except (ResourceNotFoundError, FileNotFoundError):
+            resolved[identifier] = None
+        else:
+            resolved[identifier] = MappingProxyType({key: skill[key] for key in _SKILL_RUNTIME_FIELDS})
+    return MappingProxyType(resolved)
+
+
+def skill_config_hash(skill: Mapping[str, str] | None) -> str:
+    """Hash the captured content used by prompts and by load_skill."""
+    return digest({key: skill[key] for key in _SKILL_RUNTIME_FIELDS} if skill is not None else None)
 
 
 def list_skills(store) -> list[dict[str, Any]]:
