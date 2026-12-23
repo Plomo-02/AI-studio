@@ -6,6 +6,8 @@ AI Studio combines a visual **Flowgraph Studio** (25+ composable query/agent nod
 
 > **Documentation:** Jump to [Quick Start](#quick-start), read the [**User Guide (`docs/USER_GUIDE.md`)**](docs/USER_GUIDE.md) to use AI Studio end-to-end, or check the [**Technical & Contributor Guide (`docs/TECHNICAL_GUIDE.md`)**](docs/TECHNICAL_GUIDE.md) for architecture and extension playbooks.
 
+https://github.com/user-attachments/assets/6b53f129-cb7e-4882-a195-3a45ce7ceebd
+
 <p align="center">
   <img src="docs/assets/flowgraph-studio.png" alt="AI Studio FlowGraph Studio" width="100%" />
 </p>
