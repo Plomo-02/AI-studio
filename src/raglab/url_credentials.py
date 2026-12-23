@@ -53,7 +53,14 @@ def restore_url_credentials(url: str, workspace_url: str = "") -> str:
         if _is_credential(key) and value == REDACTED:
             candidates = values.get(_credential_key(key), [])
             if not candidates:
-                raise ValueError("Credenziale URL mancante nella risorsa HTTP del workspace")
+                from raglab.i18n import tr
+
+                raise ValueError(
+                    tr(
+                        "Credenziale URL mancante nella risorsa HTTP del workspace",
+                        "Missing URL credential in the workspace HTTP resource",
+                    )
+                )
             value = candidates.pop(0)
         query.append((key, value))
     return urlunsplit(parts._replace(query=urlencode(query)))

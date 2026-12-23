@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from raglab.i18n import tr
 from raglab.models import IndexSnapshot, digest
 
 
@@ -200,10 +201,10 @@ class Store:
 
     def read_bytes(self, hash_value: str) -> bytes:
         if len(hash_value) != 64 or any(c not in "0123456789abcdef" for c in hash_value):
-            raise ValueError("Hash artefatto non valido")
+            raise ValueError(tr("Hash artefatto non valido", "Invalid artifact hash"))
         raw = (self.artifacts / hash_value).read_bytes()
         if digest(raw) != hash_value:
-            raise ValueError("Artefatto corrotto")
+            raise ValueError(tr("Artefatto corrotto", "Corrupted artifact"))
         return raw
 
     def put_json(self, value: Any) -> str:
@@ -234,7 +235,7 @@ class Store:
                 "SELECT COUNT(*) FROM conversation_turns WHERE conversation_id=?", (identifier,)
             ).fetchone()[0]
         if not row:
-            raise ValueError("Conversazione non trovata")
+            raise ValueError(tr("Conversazione non trovata", "Conversation not found"))
         return {
             "id": identifier,
             "index_id": row[0],
@@ -263,7 +264,12 @@ class Store:
                 (title, artifact, datetime.now(UTC).isoformat(), identifier, revision),
             )
             if result.rowcount != 1:
-                raise ValueError("La conversazione è cambiata: ricarica prima di salvare")
+                raise ValueError(
+                    tr(
+                        "La conversazione è cambiata: ricarica prima di salvare",
+                        "Conversation has changed: reload before saving",
+                    )
+                )
         return self.load_conversation(identifier)
 
     def delete_conversation(self, identifier: str) -> None:
@@ -272,7 +278,7 @@ class Store:
             db.execute("DELETE FROM conversation_turns WHERE conversation_id=?", (identifier,))
             result = db.execute("DELETE FROM conversations WHERE id=?", (identifier,))
             if result.rowcount != 1:
-                raise ResourceNotFoundError("Conversazione non trovata")
+                raise ResourceNotFoundError(tr("Conversazione non trovata", "Conversation not found"))
 
     def conversation_turns(self, identifier, *, after=0, before=None, limit=200, newest=True):
         with self.connection() as db:
@@ -309,7 +315,12 @@ class Store:
                 (turn["created_at"], identifier, revision),
             )
             if changed.rowcount != 1:
-                raise ValueError("Conversazione modificata durante la run: turno non aggiunto")
+                raise ValueError(
+                    tr(
+                        "Conversazione modificata durante la run: turno non aggiunto",
+                        "Conversation changed during the run: turn not appended",
+                    )
+                )
             db.execute(
                 "INSERT INTO conversation_turns VALUES (?,?,?,?,?,?)",
                 (turn["id"], identifier, turn["sequence"], report["run_id"], artifact, turn["created_at"]),
@@ -347,7 +358,10 @@ class Store:
                 previous = IndexSnapshot.model_validate_json(self.read_bytes(existing[0]))
                 if previous != index:
                     raise ValueError(
-                        "Stesso ID indice con contenuto diverso: aggiornare la versione del componente"
+                        tr(
+                            "Stesso ID indice con contenuto diverso: aggiornare la versione del componente",
+                            "Same index ID with different content: bump the component version",
+                        )
                     )
             db.execute(
                 "INSERT OR IGNORE INTO indexes VALUES (?, ?, ?)",
@@ -373,7 +387,12 @@ class Store:
                             row = candidate
                             break
         if row is None:
-            raise ValueError("Indice non trovato: eseguire raglab ingest")
+            raise ValueError(
+                tr(
+                    "Indice non trovato: eseguire raglab ingest",
+                    "Index not found: upload and index documents first",
+                )
+            )
         return IndexSnapshot.model_validate_json(self.read_bytes(row[0]))
 
     def activate_index(self, index_id: str) -> None:
@@ -399,32 +418,47 @@ class Store:
         with self.connection() as db:
             row = db.execute("SELECT artifact_hash FROM indexes WHERE id=?", (index_id,)).fetchone()
             if row is None:
-                raise ResourceNotFoundError("Indice non trovato")
+                raise ResourceNotFoundError(tr("Indice non trovato", "Index not found"))
             if not force:
                 if self.active_index_id() == index_id:
                     raise ResourceConflictError(
-                        "Impossibile eliminare l'indice attivo: attiva un'altra versione prima di "
-                        "eliminarlo per preservare la provenienza."
+                        tr(
+                            "Impossibile eliminare l'indice attivo: attiva un'altra versione prima di "
+                            "eliminarlo per preservare la provenienza.",
+                            "Cannot delete the active index: activate another version first "
+                            "to preserve provenance.",
+                        )
                     )
                 if db.execute(
                     "SELECT 1 FROM knowledge_graphs WHERE index_id=? LIMIT 1", (index_id,)
                 ).fetchone():
                     raise ResourceConflictError(
-                        "Impossibile eliminare l'indice: è utilizzato da un grafo GraphRAG. "
-                        "Conservato per preservare la provenienza."
+                        tr(
+                            "Impossibile eliminare l'indice: è utilizzato da un grafo GraphRAG. "
+                            "Conservato per preservare la provenienza.",
+                            "Cannot delete index: it is used by a GraphRAG graph "
+                            "and kept to preserve provenance.",
+                        )
                     )
                 if db.execute(
                     "SELECT 1 FROM conversations WHERE index_id=? LIMIT 1", (index_id,)
                 ).fetchone():
                     raise ResourceConflictError(
-                        "Impossibile eliminare l'indice: è utilizzato da una o più conversazioni. "
-                        "Elimina prima le conversazioni collegate per preservare la provenienza."
+                        tr(
+                            "Impossibile eliminare l'indice: è utilizzato da una o più conversazioni. "
+                            "Elimina prima le conversazioni collegate per preservare la provenienza.",
+                            "Cannot delete index: it is used by one or more conversations. "
+                            "Delete linked conversations first to preserve provenance.",
+                        )
                     )
             run_rows = db.execute("SELECT status, artifact_hash FROM runs").fetchall()
         for status, artifact_hash in run_rows:
             if status == "running":
                 raise ResourceConflictError(
-                    "Impossibile eliminare l'indice mentre è presente una run in esecuzione."
+                    tr(
+                        "Impossibile eliminare l'indice mentre è presente una run in esecuzione.",
+                        "Cannot delete index while a run is in progress.",
+                    )
                 )
             if (
                 not force
@@ -432,8 +466,12 @@ class Store:
                 and _run_references_index(json.loads(self.read_bytes(artifact_hash)), index_id)
             ):
                 raise ResourceConflictError(
-                    "Impossibile eliminare l'indice: è referenziato da una o più run storiche "
-                    "e va conservato per la provenienza delle citazioni."
+                    tr(
+                        "Impossibile eliminare l'indice: è referenziato da una o più run storiche "
+                        "e va conservato per la provenienza delle citazioni.",
+                        "Cannot delete index: it is referenced by historical runs "
+                        "and kept for citation provenance.",
+                    )
                 )
         with self.connection() as db:
             db.execute(
@@ -448,7 +486,7 @@ class Store:
             db.execute("DELETE FROM vector_indexes WHERE index_id=?", (index_id,))
             result = db.execute("DELETE FROM indexes WHERE id=?", (index_id,))
             if result.rowcount != 1:
-                raise ResourceNotFoundError("Indice non trovato")
+                raise ResourceNotFoundError(tr("Indice non trovato", "Index not found"))
         names = self.load_index_names()
         if index_id in names:
             names.pop(index_id, None)
@@ -538,7 +576,12 @@ class Store:
         with self.connection() as db:
             old = db.execute("SELECT artifact_hash FROM knowledge_graphs WHERE id=?", (graph.id,)).fetchone()
             if old and old[0] != artifact:
-                raise ValueError("Versione GraphRAG immutabile: contenuto diverso con lo stesso ID")
+                raise ValueError(
+                    tr(
+                        "Versione GraphRAG immutabile: contenuto diverso con lo stesso ID",
+                        "Immutable GraphRAG version: different content with the same ID",
+                    )
+                )
             db.execute(
                 "INSERT OR IGNORE INTO knowledge_graphs VALUES (?,?,?,?)",
                 (graph.id, graph.index_id, artifact, datetime.now(UTC).isoformat()),
@@ -555,10 +598,20 @@ class Store:
                 graph_id = row[0] if row else None
             row = db.execute("SELECT artifact_hash FROM knowledge_graphs WHERE id=?", (graph_id,)).fetchone()
         if not row:
-            raise ValueError("Grafo GraphRAG non pronto: crealo nella scheda GraphRAG")
+            raise ValueError(
+                tr(
+                    "Grafo GraphRAG non pronto: crealo nella scheda GraphRAG",
+                    "GraphRAG graph not ready: build it in the Knowledge tab",
+                )
+            )
         graph = KnowledgeGraph.model_validate_json(self.read_bytes(row[0]))
         if index_id and graph.index_id != index_id:
-            raise ValueError("Il grafo GraphRAG appartiene a una diversa versione del chunking")
+            raise ValueError(
+                tr(
+                    "Il grafo GraphRAG appartiene a una diversa versione del chunking",
+                    "GraphRAG graph belongs to a different chunking version",
+                )
+            )
         return graph
 
     def activate_knowledge_graph(self, graph_id):
@@ -573,34 +626,45 @@ class Store:
         with self.connection() as db:
             row = db.execute("SELECT index_id FROM knowledge_graphs WHERE id=?", (graph_id,)).fetchone()
             if row is None:
-                raise ResourceNotFoundError("Grafo GraphRAG non trovato")
+                raise ResourceNotFoundError(tr("Grafo GraphRAG non trovato", "GraphRAG graph not found"))
             kg_index_id = row[0]
             active = db.execute(
                 "SELECT value FROM settings WHERE key=?", (f"knowledge:{kg_index_id}",)
             ).fetchone()
             if active and active[0] == graph_id:
                 raise ResourceConflictError(
-                    "Impossibile eliminare il grafo GraphRAG attivo: attiva un altro grafo prima "
-                    "di eliminarlo per preservare la provenienza."
+                    tr(
+                        "Impossibile eliminare il grafo GraphRAG attivo: attiva un altro grafo prima "
+                        "di eliminarlo per preservare la provenienza.",
+                        "Cannot delete the active GraphRAG graph: activate another graph first "
+                        "to preserve provenance.",
+                    )
                 )
             run_rows = db.execute("SELECT status, artifact_hash FROM runs").fetchall()
         for status, artifact_hash in run_rows:
             if status == "running":
                 raise ResourceConflictError(
-                    "Impossibile eliminare il grafo GraphRAG mentre è presente una run in esecuzione."
+                    tr(
+                        "Impossibile eliminare il grafo GraphRAG mentre è presente una run in esecuzione.",
+                        "Cannot delete GraphRAG graph while a run is in progress.",
+                    )
                 )
             if artifact_hash and _run_references_knowledge_graph(
                 json.loads(self.read_bytes(artifact_hash)), graph_id
             ):
                 raise ResourceConflictError(
-                    "Impossibile eliminare il grafo GraphRAG: è referenziato da una o più run storiche "
-                    "e va conservato per la provenienza delle citazioni."
+                    tr(
+                        "Impossibile eliminare il grafo GraphRAG: è referenziato da una o più run storiche "
+                        "e va conservato per la provenienza delle citazioni.",
+                        "Cannot delete GraphRAG graph: it is referenced by historical runs "
+                        "and kept for citation provenance.",
+                    )
                 )
         with self.connection() as db:
             db.execute("DELETE FROM vector_indexes WHERE index_id=?", (graph_id,))
             result = db.execute("DELETE FROM knowledge_graphs WHERE id=?", (graph_id,))
             if result.rowcount != 1:
-                raise ResourceNotFoundError("Grafo GraphRAG non trovato")
+                raise ResourceNotFoundError(tr("Grafo GraphRAG non trovato", "GraphRAG graph not found"))
 
     def list_knowledge_graphs(self, index_id=None):
         with self.connection() as db:
@@ -651,7 +715,7 @@ class Store:
         with self.connection() as db:
             row = db.execute("SELECT artifact_hash FROM knowledge_jobs WHERE id=?", (job_id,)).fetchone()
         if not row:
-            raise ValueError("Preparazione GraphRAG non trovata")
+            raise ValueError(tr("Preparazione GraphRAG non trovata", "GraphRAG build job not found"))
         return json.loads(self.read_bytes(row[0]))
 
     def cancel_knowledge_job(self, job_id):
@@ -692,7 +756,7 @@ class Store:
                 "SELECT name,artifact_hash,created_at FROM graph_versions WHERE id=?", (identifier,)
             ).fetchone()
         if not row:
-            raise ResourceNotFoundError("Versione del grafo non trovata")
+            raise ResourceNotFoundError(tr("Versione del grafo non trovata", "Graph version not found"))
         return {
             "id": identifier,
             "name": row[0],
@@ -703,11 +767,11 @@ class Store:
     def rename_graph(self, identifier: str, name: str) -> dict:
         clean = name.strip()
         if not clean:
-            raise ValueError("Inserisci un nome valido per la pipeline")
+            raise ValueError(tr("Inserisci un nome valido per la pipeline", "Enter a valid pipeline name"))
         with self.connection() as db:
             result = db.execute("UPDATE graph_versions SET name=? WHERE id=?", (clean, identifier))
             if result.rowcount != 1:
-                raise ResourceNotFoundError("Versione del grafo non trovata")
+                raise ResourceNotFoundError(tr("Versione del grafo non trovata", "Graph version not found"))
             row = db.execute("SELECT created_at FROM graph_versions WHERE id=?", (identifier,)).fetchone()
         return {"id": identifier, "name": clean, "created_at": row[0]}
 
@@ -715,7 +779,7 @@ class Store:
         with self.connection() as db:
             result = db.execute("DELETE FROM graph_versions WHERE id=?", (identifier,))
             if result.rowcount != 1:
-                raise ResourceNotFoundError("Versione del grafo non trovata")
+                raise ResourceNotFoundError(tr("Versione del grafo non trovata", "Graph version not found"))
 
     def save_node_definition(
         self, name: str, node_type: str, parameters: dict, *, definition_id: str | None = None
@@ -724,7 +788,12 @@ class Store:
         clean_name = name.strip()
         clean_type = node_type.strip()
         if not clean_name or not clean_type or not isinstance(parameters, dict):
-            raise ValueError("Nome, tipo e parametri del nodo sono obbligatori")
+            raise ValueError(
+                tr(
+                    "Nome, tipo e parametri del nodo sono obbligatori",
+                    "Node name, type, and parameters are required",
+                )
+            )
         existing_definition_id = definition_id
         definition_id = definition_id or uuid4().hex
         if existing_definition_id:
@@ -734,9 +803,14 @@ class Store:
                     (definition_id,),
                 ).fetchone()
             if not row:
-                raise ResourceNotFoundError("Definizione nodo non trovata")
+                raise ResourceNotFoundError(tr("Definizione nodo non trovata", "Node definition not found"))
             if row[0] != clean_type:
-                raise ValueError("Il tipo del nodo non può cambiare tra le revisioni")
+                raise ValueError(
+                    tr(
+                        "Il tipo del nodo non può cambiare tra le revisioni",
+                        "Node type cannot change across revisions",
+                    )
+                )
         definition = {"node_type": clean_type, "parameters": parameters}
         created = datetime.now(UTC).isoformat()
         identifier = digest(
@@ -790,7 +864,7 @@ class Store:
                 (definition_id,),
             ).fetchall()
         if not rows:
-            raise ResourceNotFoundError("Definizione nodo non trovata")
+            raise ResourceNotFoundError(tr("Definizione nodo non trovata", "Node definition not found"))
         return [
             {
                 "id": identifier,
@@ -811,7 +885,7 @@ class Store:
                 (identifier,),
             ).fetchone()
         if not row:
-            raise ResourceNotFoundError("Definizione nodo non trovata")
+            raise ResourceNotFoundError(tr("Definizione nodo non trovata", "Node definition not found"))
         definition = self.get_json(row[3])
         return {"id": identifier, "definition_id": row[0], "name": row[1], **definition, "created_at": row[4]}
 
@@ -839,16 +913,21 @@ class Store:
         with self.connection() as db:
             row = db.execute("SELECT artifact_hash FROM runs WHERE id=?", (run_id,)).fetchone()
         if row is None or row[0] is None:
-            raise ValueError("Run non trovata o non terminata")
+            raise ValueError(tr("Run non trovata o non terminata", "Run not found or not finished"))
         return json.loads(self.read_bytes(row[0]))
 
     def delete_run(self, run_id: str) -> None:
         with self.connection() as db:
             row = db.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()
             if row is None:
-                raise ResourceNotFoundError("Run non trovata")
+                raise ResourceNotFoundError(tr("Run non trovata", "Run not found"))
             if row[0] == "running":
-                raise ResourceConflictError("Impossibile eliminare una run attualmente in esecuzione")
+                raise ResourceConflictError(
+                    tr(
+                        "Impossibile eliminare una run attualmente in esecuzione",
+                        "Cannot delete a run that is currently running",
+                    )
+                )
             db.execute("DELETE FROM judgments WHERE run_id=?", (run_id,))
             db.execute("DELETE FROM web_run_metadata WHERE run_id=?", (run_id,))
             db.execute("DELETE FROM runs WHERE id=?", (run_id,))
@@ -927,7 +1006,7 @@ class Store:
             question = (
                 raw_question
                 if isinstance(raw_question, str) and raw_question.strip()
-                else "Esecuzione interrotta"
+                else tr("Esecuzione interrotta", "Interrupted run")
             )
 
             if "query_cost_usd" in metrics:

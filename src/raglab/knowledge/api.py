@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 import networkx as nx
@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from raglab.embeddings import OpenRouterEmbedder, resolve_embedding_config
+from raglab.i18n import tr
 from raglab.jobs import JobCancelledResult, JobError, JobManager, respond
 from raglab.knowledge.building import Cancelled, build_knowledge, build_plan
 from raglab.knowledge.models import BuildConfig, GraphRetrievalConfig
@@ -114,7 +115,7 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
             store.save_knowledge_job(report)
 
     @app.get("/api/knowledge/catalog")
-    def catalog():
+    def catalog(locale: Literal["en", "it"] | None = None):
         from raglab.knowledge.agent import GraphAgentConfig
 
         return {
@@ -124,26 +125,42 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
             "methods": [
                 {
                     "id": "structure",
-                    "label": "Struttura documento",
-                    "description": "Documenti, sezioni e chunk collegati da CONTAINS.",
+                    "label": tr("Struttura documento", "Document structure", locale),
+                    "description": tr(
+                        "Documenti, sezioni e chunk collegati da CONTAINS.",
+                        "Documents, sections, and chunks linked by CONTAINS.",
+                        locale,
+                    ),
                     "paid": False,
                 },
                 {
                     "id": "cooccurrence",
-                    "label": "Co-occorrenze",
-                    "description": "Termini nella stessa frase o chunk; collegamenti non semantici.",
+                    "label": tr("Co-occorrenze", "Co-occurrences", locale),
+                    "description": tr(
+                        "Termini nella stessa frase o chunk; collegamenti non semantici.",
+                        "Terms in the same sentence or chunk; non-semantic links.",
+                        locale,
+                    ),
                     "paid": False,
                 },
                 {
                     "id": "llm_open",
-                    "label": "Estrazione LLM libera",
-                    "description": "Entità e relazioni ancorate a citazioni letterali.",
+                    "label": tr("Estrazione LLM libera", "Open LLM extraction", locale),
+                    "description": tr(
+                        "Entità e relazioni ancorate a citazioni letterali.",
+                        "Entities and relationships anchored to verbatim quotes.",
+                        locale,
+                    ),
                     "paid": True,
                 },
                 {
                     "id": "llm_schema",
-                    "label": "Estrazione LLM con schema",
-                    "description": "Accetta solo i tipi di entità e relazione configurati.",
+                    "label": tr("Estrazione LLM con schema", "Schema-guided LLM extraction", locale),
+                    "description": tr(
+                        "Accetta solo i tipi di entità e relazione configurati.",
+                        "Accepts only configured entity and relationship types.",
+                        locale,
+                    ),
                     "paid": True,
                 },
             ],
@@ -202,7 +219,10 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
         store.cancel_knowledge_job(job_id)
         jobs.mark_cancelled(job_id)
         if report["status"] == "pending":
-            report.update(status="cancelled", error="Preparazione annullata prima dell'avvio")
+            report.update(
+                status="cancelled",
+                error=tr("Preparazione annullata prima dell'avvio", "Build cancelled before starting"),
+            )
             store.save_knowledge_job(report)
         return {"cancel_requested": True}
 
@@ -210,7 +230,10 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
     def run_job(job_id: JobId, background: bool = False):
         report = job(job_id)
         if report["status"] != "pending":
-            raise HTTPException(409, "Preparazione già avviata o conclusa")
+            raise HTTPException(
+                409,
+                tr("Preparazione già avviata o conclusa", "Build already started or finished"),
+            )
         body = BuildRequest.model_validate(report["request"])
 
         def work(ctx):
@@ -244,7 +267,7 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
             job_id=job_id,
             locks=locks,
             lock_keys=("knowledge_build",),
-            busy_message="Un build GraphRAG è già in corso",
+            busy_message=tr("Un build GraphRAG è già in corso", "A GraphRAG build is already running"),
             initial_progress={"phase": "queued", "processed_chunks": 0},
             on_cancel=lambda: store.cancel_knowledge_job(job_id),
         )
@@ -252,7 +275,10 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
 
     @app.post("/api/knowledge/{graph_id}/activate")
     def activate(graph_id: Identifier):
-        with locks.hold("knowledge_activate", "Un'operazione sul grafo GraphRAG è già in corso"):
+        with locks.hold(
+            "knowledge_activate",
+            tr("Un'operazione sul grafo GraphRAG è già in corso", "A GraphRAG operation is already running"),
+        ):
             store.activate_knowledge_graph(knowledge(graph_id).id)
             return {"active_id": graph_id}
 
@@ -260,7 +286,7 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
     def remove(graph_id: Identifier):
         with locks.hold(
             ["knowledge_activate", "knowledge_build", f"knowledge_vectors:{graph_id}"],
-            "Un'operazione sul grafo GraphRAG è già in corso",
+            tr("Un'operazione sul grafo GraphRAG è già in corso", "A GraphRAG operation is already running"),
         ):
             try:
                 store.delete_knowledge_graph(graph_id)
@@ -316,7 +342,7 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
         graph = knowledge(graph_id)
         result = next((n for n in graph.nodes if n.id == node_id), None)
         if result is None:
-            raise HTTPException(404, "Nodo non presente nel grafo")
+            raise HTTPException(404, tr("Nodo non presente nel grafo", "Node not found in graph"))
         return {
             "node": result.model_dump(mode="json"),
             "labels": {n.id: n.label for n in graph.nodes},
@@ -329,19 +355,31 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
     def source(graph_id: Identifier, chunk_id: Identifier, start: int | None = None, end: int | None = None):
         graph = knowledge(graph_id)
         if chunk_id not in graph.chunk_ids:
-            raise HTTPException(404, "Chunk non presente nel grafo")
+            raise HTTPException(404, tr("Chunk non presente nel grafo", "Chunk not found in graph"))
         index = current_index(graph.index_id)
         chunk = next((c for c in index.chunks if c.id == chunk_id), None)
         if chunk is None:
-            raise HTTPException(404, "Chunk non presente nell'indice del grafo")
+            raise HTTPException(
+                404,
+                tr("Chunk non presente nell'indice del grafo", "Chunk not found in graph index"),
+            )
         source = chunk.source
         if start is not None or end is not None:
             if start is None or end is None or not source.start <= start < end <= source.end:
-                raise HTTPException(422, "Intervallo fuori dal chunk fonte")
+                raise HTTPException(
+                    422,
+                    tr("Intervallo fuori dal chunk fonte", "Span outside the source chunk"),
+                )
             source = source.model_copy(update={"start": start, "end": end})
         doc = next((d for d in index.documents if d.id == chunk.source.document_id), None)
         if doc is None:
-            raise HTTPException(404, "Documento sorgente non presente nell'indice del grafo")
+            raise HTTPException(
+                404,
+                tr(
+                    "Documento sorgente non presente nell'indice del grafo",
+                    "Source document not found in graph index",
+                ),
+            )
         return {
             "text": doc.text,
             "name": doc.name,
@@ -404,7 +442,10 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
             work,
             locks=locks,
             lock_keys=(f"knowledge_vectors:{graph_id}",),
-            busy_message="Preparazione vettori GraphRAG già in corso",
+            busy_message=tr(
+                "Preparazione vettori GraphRAG già in corso",
+                "GraphRAG vector preparation is already running",
+            ),
             initial_progress={"phase": "embedding"},
         )
         return respond(handle, background=background, default_error_status=422)

@@ -370,7 +370,7 @@ def test_memory_budget_plan_and_stale_revision_block_before_inference(lab):
         embedder=vectors,
     )
     assert result["status"] == "blocked_configuration" and not model.calls and not vectors.calls
-    with pytest.raises(ValueError, match="cambiata"):
+    with pytest.raises(ValueError, match="has changed"):
         query(
             "And its parameters?",
             index,
@@ -392,7 +392,7 @@ def test_memory_assistant_policy_and_index_isolation(lab):
     assert "ASSISTANT_PRIVATE_TEXT" not in json.dumps(snapshot)
     other_index = index.model_copy(update={"id": "a" * 64})
     store.save_index(other_index)
-    with pytest.raises(ValueError, match="altro indice"):
+    with pytest.raises(ValueError, match="another index"):
         query("HTTPException", other_index, store, counter, config, conversation_id=session["id"])
 
 

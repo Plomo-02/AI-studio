@@ -105,7 +105,7 @@ def test_dense_ranking_cosine_filters_and_negative_scores(lab):
         RetrievalConfig(mode="dense", filters={"name": chunks[-1].metadata["name"]}),
     )
     assert len(filtered) == 1 and filtered[0].score == -1
-    with pytest.raises(ValueError, match="normalizzati"):
+    with pytest.raises(ValueError, match="normalized"):
         dense_search(chunks, matrix * 2, np.array([1.0, 0]), RetrievalConfig())
 
 
@@ -147,7 +147,7 @@ def test_embedding_index_and_query_cache_are_reused_across_search_modes(lab):
 def test_missing_or_changed_vector_index_never_falls_back_to_bm25(lab):
     index, store, _, _ = lab
     embedder = TestOnlyEmbedder()
-    with pytest.raises(ConfigurationError, match="non pronto"):
+    with pytest.raises(ConfigurationError, match="not ready"):
         retrieve(index, store, "HTTPException", RetrievalConfig(mode="dense"), embedder)
     assert not embedder.calls
     prepare_vectors(index, store, embedder)

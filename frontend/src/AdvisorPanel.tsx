@@ -139,7 +139,10 @@ export function AdvisorPanel({ index, graph, configured, model, locked, onUse, o
   const active = !!job && ['pending', 'running', 'building'].includes(job.status);
   const blocked = locked || !!busy || active;
   const label = (role?: string) => roles.find(r => r.id === role)?.label ?? role ?? '';
-  useEffect(() => { Promise.all([api<{ roles: Role[]; default_model_policy: { model: string; reasoning_enabled?: boolean; reasoning_effort?: string } }>('/api/advisor/catalog'), api<History[]>('/api/advisor/jobs'), api<typeof datasets>('/api/datasets')]).then(([catalog, rows, data]) => { setRoles(catalog.roles); setAdvisorModel(catalog.default_model_policy.model); setAdvisorReasoning(catalog.default_model_policy.reasoning_enabled === false ? '' : catalog.default_model_policy.reasoning_effort ?? ''); setHistory(rows); setDatasets(data); }).catch(e => setError(e.message)); }, [index?.id, refresh]);
+  useEffect(() => {
+    setName(prev => (prev === 'Il mio progetto' || prev === 'My project' ? tr('Il mio progetto', 'My project') : prev));
+  }, [locale]);
+  useEffect(() => { Promise.all([api<{ roles: Role[]; default_model_policy: { model: string; reasoning_enabled?: boolean; reasoning_effort?: string } }>(`/api/advisor/catalog?locale=${locale}`), api<History[]>('/api/advisor/jobs'), api<typeof datasets>('/api/datasets')]).then(([catalog, rows, data]) => { setRoles(catalog.roles); setAdvisorModel(catalog.default_model_policy.model); setAdvisorReasoning(catalog.default_model_policy.reasoning_enabled === false ? '' : catalog.default_model_policy.reasoning_effort ?? ''); setHistory(rows); setDatasets(data); }).catch(e => setError(e.message)); }, [index?.id, refresh, locale]);
   useEffect(() => {
     cursor.current = 0; setEvents([]); setJob(null); if (!jobId) return;
     userStorage.setItem(`ragstudio.advisor.${index?.id ?? ''}`, jobId);

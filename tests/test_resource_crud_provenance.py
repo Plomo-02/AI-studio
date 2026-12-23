@@ -185,7 +185,7 @@ def test_index_provenance_protection_and_unused_deletion(web_lab):
     active_del = client.delete(f"/api/indexes/{index.id}")
     assert active_del.status_code == 409
     detail = active_del.json()["detail"].lower()
-    assert "provenienza" in detail or "attivo" in detail
+    assert "provenance" in detail or "active" in detail
 
     # Create a second index with activate=False (unused draft)
     draft_resp = client.post(
@@ -212,7 +212,7 @@ def test_index_provenance_protection_and_unused_deletion(web_lab):
     # Deleting draft_id while referenced by run_id -> 409
     ref_del = client.delete(f"/api/indexes/{draft_id}")
     assert ref_del.status_code == 409
-    assert "provenienza" in ref_del.json()["detail"].lower()
+    assert "provenance" in ref_del.json()["detail"].lower()
 
     # Also test multi-index Flowgraph source_index_ids protection
     baseline = client.get("/api/graphs/template/baseline").json()
@@ -267,7 +267,7 @@ def test_knowledge_graph_provenance_and_index_dependency_protection(web_lab):
     # Active KG cannot be deleted -> 409
     active_kg_del = client.delete(f"/api/knowledge/{kg1_id}")
     assert active_kg_del.status_code == 409
-    assert "provenienza" in active_kg_del.json()["detail"].lower()
+    assert "provenance" in active_kg_del.json()["detail"].lower()
 
     # Index with dependent KG cannot be deleted even though index is inactive -> 409
     dep_idx_del = client.delete(f"/api/indexes/{sec_index_id}")
@@ -301,7 +301,7 @@ def test_knowledge_graph_provenance_and_index_dependency_protection(web_lab):
     # KG1 is inactive, yet still referenced by kg_run_id -> 409
     ref_kg_del = client.delete(f"/api/knowledge/{kg1_id}")
     assert ref_kg_del.status_code == 409
-    assert "provenienza" in ref_kg_del.json()["detail"].lower()
+    assert "provenance" in ref_kg_del.json()["detail"].lower()
 
     # Delete kg_run_id -> now KG1 can be deleted cleanly
     assert client.delete(f"/api/runs/{kg_run_id}").status_code == 200
@@ -387,7 +387,11 @@ def test_chunking_catalog_and_report_branding(web_lab):
     catalog = client.get("/api/chunking/catalog").json()
     semantic = next(item for item in catalog if item["id"] == "semantic")
     assert "Qwen" not in semantic["description"]
-    assert "embedding tramite OpenRouter" in semantic["description"]
+    assert "embeddings" in semantic["description"].lower()
+    catalog_it = client.get("/api/chunking/catalog?locale=it").json()
+    semantic_it = next(item for item in catalog_it if item["id"] == "semantic")
+    assert "Qwen" not in semantic_it["description"]
+    assert "embedding" in semantic_it["description"].lower()
 
     run_id = client.post("/api/query", json={"question": "HTTPException", "generate": False}).json()[
         "run_id"
@@ -415,7 +419,7 @@ def test_delete_index_conflicts_when_referenced_by_conversation(web_lab):
 
     blocked = client.delete(f"/api/indexes/{old_index}")
     assert blocked.status_code == 409, blocked.text
-    assert "conversazioni" in blocked.json()["detail"].lower()
+    assert "conversations" in blocked.json()["detail"].lower()
 
     assert client.delete(f"/api/conversations/{conv_id}").status_code == 200
     assert client.delete(f"/api/indexes/{old_index}").status_code == 200

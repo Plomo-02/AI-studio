@@ -8,6 +8,7 @@ import numpy as np
 
 from raglab.embeddings import cache_key, normalized, read_vectors, vector_bytes
 from raglab.generation import GenerationError
+from raglab.i18n import tr
 from raglab.splitters import semantic_units
 from raglab.storage import write_json
 
@@ -27,7 +28,10 @@ def semantic_plan(documents, config, counter, store, embedding_config, budget=No
         length = len(text.encode("utf-8")) + 8
         if length > min(embedding_config.max_input_bytes, embedding_config.max_batch_bytes):
             raise ValueError(
-                "Finestra semantica troppo grande per il budget embedding; ridurre buffer o token"
+                tr(
+                    "Finestra semantica troppo grande per il budget embedding; ridurre buffer o token",
+                    "Semantic window exceeds the embedding budget; reduce buffer or token limit",
+                )
             )
         if current and (
             len(current) >= embedding_config.batch_size or size + length > embedding_config.max_batch_bytes
@@ -63,7 +67,10 @@ def prepare_semantics(
     audit.setdefault("plan", {k: v for k, v in plan.items() if k != "batches"})
     if not plan["within_budget"]:
         raise ValueError(
-            "Chunking semantico oltre il limite di chiamate/token scelto; nessuna chiamata avviata"
+            tr(
+                "Chunking semantico oltre il limite di chiamate/token scelto; nessuna chiamata avviata",
+                "Semantic chunking exceeds the call/token limit; no calls started",
+            )
         )
     calls = audit.setdefault("calls", [])
     started = time.monotonic()
@@ -71,7 +78,12 @@ def prepare_semantics(
         if check_cancelled is not None:
             check_cancelled()
         if time.monotonic() - started > 300:
-            raise ValueError("Tempo massimo chunking raggiunto; embedding parziali conservati in cache")
+            raise ValueError(
+                tr(
+                    "Tempo massimo chunking raggiunto; embedding parziali conservati in cache",
+                    "Chunking timeout reached; partial embeddings preserved in cache",
+                )
+            )
         if audit.get("job_id"):
             write_json(store.root / "chunking-preparations" / f"{audit['job_id']}.json", audit)
         try:

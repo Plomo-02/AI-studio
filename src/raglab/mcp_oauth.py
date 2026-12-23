@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -17,8 +18,30 @@ from fastapi.responses import HTMLResponse
 
 from raglab.config import PlatformConfig
 from raglab.http_client import pooled_client
+from raglab.i18n import get_locale, tr
 from raglab.secrets import SecretStore
 from raglab.storage import write_json
+
+_MCP_DESCRIPTIONS_EN = {
+    "gmail": (
+        "Search emails, read threads, and manage drafts. Google Workspace preview: "
+        "enable Gmail MCP API in your Google project."
+    ),
+    "notion": "Pages, databases, and workspace search.",
+    "linear": "Issues, projects, and documents. Read-only starter endpoint.",
+    "github": "Repositories, issues, and pull requests. Uses a GitHub token with the required scopes.",
+}
+
+
+def mcp_catalog(locale: str | None = None) -> list[dict]:
+    """Return MCP preset catalog localized for the requested or current UI locale."""
+    resolved = locale if locale in {"en", "it"} else get_locale()
+    if resolved == "it":
+        return [dict(item) for item in CATALOG]
+    return [
+        {**item, "description": _MCP_DESCRIPTIONS_EN.get(item["id"], item["description"])}
+        for item in CATALOG
+    ]
 
 CATALOG = [
     {
@@ -79,7 +102,12 @@ def checked_url(value):
             and not (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"})
         )
     ):
-        raise ValueError("OAuth richiede URL HTTPS (HTTP è consentito per localhost)")
+        raise ValueError(
+            tr(
+                "OAuth richiede URL HTTPS (HTTP è consentito per localhost)",
+                "OAuth requires an HTTPS URL (HTTP is allowed for localhost)",
+            )
+        )
     return value
 
 
@@ -184,13 +212,23 @@ def store_tokens(store, identifier, oauth, tokens):
         err = str(tokens.get("error"))
         desc = str(tokens.get("error_description") or "").strip()
         detail = f"{err}: {desc}" if desc else err
-        raise ValueError(f"Il provider OAuth ha restituito un errore: {detail}")
+        raise ValueError(
+            tr(
+                f"Il provider OAuth ha restituito un errore: {detail}",
+                f"OAuth provider returned an error: {detail}",
+            )
+        )
     if (
         not isinstance(tokens.get("access_token"), str)
         or not tokens["access_token"]
         or (tokens.get("token_type") or "Bearer").lower() != "bearer"
     ):
-        raise ValueError("Il provider non ha restituito un token Bearer valido")
+        raise ValueError(
+            tr(
+                "Il provider non ha restituito un token Bearer valido",
+                "Provider did not return a valid Bearer token",
+            )
+        )
     value, path, cipher = raw_connection(store, identifier)
     ttl = _parse_expires_in(tokens.get("expires_in"), default=3600.0)
     oauth = {**oauth, **tokens, "expires_at": time.time() + ttl}
@@ -201,12 +239,22 @@ def store_tokens(store, identifier, oauth, tokens):
 
 def access_token(store, value):
     if not value.get("oauth_secret"):
-        raise ValueError("Autorizza questa connessione MCP con Accedi al servizio")
+        raise ValueError(
+            tr(
+                "Autorizza questa connessione MCP con Accedi al servizio",
+                "Authorize this MCP connection via Sign in",
+            )
+        )
     _, _, cipher = raw_connection(store, value["id"])
     oauth = json.loads(cipher.decrypt(value["oauth_secret"].encode()))
     if oauth["expires_at"] <= time.time() + 30:
         if not oauth.get("refresh_token"):
-            raise ValueError("Accesso MCP scaduto: accedi nuovamente al servizio")
+            raise ValueError(
+                tr(
+                    "Accesso MCP scaduto: accedi nuovamente al servizio",
+                    "MCP access expired: sign in again",
+                )
+            )
         try:
             with pooled_client(timeout=20, follow_redirects=False, client_cls=httpx.Client) as client:
                 tokens = token_request(
@@ -215,16 +263,26 @@ def access_token(store, value):
             oauth = store_tokens(store, value["id"], oauth, tokens)
         except ValueError as err:
             raise ValueError(
-                f"Non è stato possibile rinnovare l’accesso MCP ({err}): accedi nuovamente"
+                tr(
+                    f"Non è stato possibile rinnovare l’accesso MCP ({err}): accedi nuovamente",
+                    f"Could not refresh MCP access ({err}): sign in again",
+                )
             ) from None
         except KeyError as err:
             raise ValueError(
-                f"Non è stato possibile rinnovare l’accesso MCP (campo mancante {err}): accedi nuovamente"
+                tr(
+                    f"Non è stato possibile rinnovare l’accesso MCP (campo mancante {err}): "
+                    "accedi nuovamente",
+                    f"Could not refresh MCP access (missing field {err}): sign in again",
+                )
             ) from None
         except httpx.HTTPError as err:
             detail = _format_http_error(err)
             raise ValueError(
-                f"Non è stato possibile rinnovare l’accesso MCP ({detail}): accedi nuovamente"
+                tr(
+                    f"Non è stato possibile rinnovare l’accesso MCP ({detail}): accedi nuovamente",
+                    f"Could not refresh MCP access ({detail}): sign in again",
+                )
             ) from None
     return oauth["access_token"]
 
@@ -259,12 +317,18 @@ def discover(client, url):
     if not metadata or not metadata.get("authorization_servers"):
         detail = f" ({last_resource_error})" if last_resource_error else ""
         raise ValueError(
-            f"Il server non pubblica i metadati OAuth MCP{detail}. Usa un token Bearer o verifica l’URL."
+            tr(
+                f"Il server non pubblica i metadati OAuth MCP{detail}. Usa un token Bearer o verifica l’URL.",
+                f"Server does not publish MCP OAuth metadata{detail}. Use a Bearer token or check the URL.",
+            )
         )
     resource = metadata.get("resource") or url
     if resource.rstrip("/") != url.rstrip("/"):
         raise ValueError(
-            f"La risorsa nei metadati OAuth ({resource}) non corrisponde al server selezionato ({url})"
+            tr(
+                f"La risorsa nei metadati OAuth ({resource}) non corrisponde al server selezionato ({url})",
+                f"OAuth metadata resource ({resource}) does not match the selected server ({url})",
+            )
         )
     issuer = checked_url(metadata["authorization_servers"][0]).rstrip("/")
     issuer_parts = urlsplit(issuer)
@@ -279,14 +343,16 @@ def discover(client, url):
         try:
             auth = fetch_json(client, endpoint)
             if not isinstance(auth, dict):
-                last_auth_error = "metadati non JSON object"
+                last_auth_error = tr("metadati non JSON object", "metadata is not a JSON object")
                 continue
             found_issuer = (auth.get("issuer") or "").rstrip("/")
             if found_issuer != issuer:
                 last_auth_error = f"issuer mismatch ({found_issuer!r} != {issuer!r})"
                 continue
             if "S256" not in (auth.get("code_challenge_methods_supported") or []):
-                raise ValueError("Il server OAuth non dichiara PKCE S256")
+                raise ValueError(
+                    tr("Il server OAuth non dichiara PKCE S256", "OAuth server does not advertise PKCE S256")
+                )
             checked_url(auth["authorization_endpoint"])
             checked_url(auth["token_endpoint"])
             return auth, resource, scope[1] if scope else " ".join(metadata.get("scopes_supported") or [])
@@ -294,13 +360,18 @@ def discover(client, url):
             last_auth_error = _format_http_error(err)
             continue
         except KeyError as err:
-            last_auth_error = f"campo mancante {err}"
+            last_auth_error = tr(f"campo mancante {err}", f"missing field {err}")
             continue
         except json.JSONDecodeError as err:
-            last_auth_error = f"JSON non valido ({err.msg})"
+            last_auth_error = tr(f"JSON non valido ({err.msg})", f"invalid JSON ({err.msg})")
             continue
     detail = f" ({last_auth_error})" if last_auth_error else ""
-    raise ValueError(f"Metadati del servizio di autorizzazione non disponibili{detail}")
+    raise ValueError(
+        tr(
+            f"Metadati del servizio di autorizzazione non disponibili{detail}",
+            f"Authorization server metadata unavailable{detail}",
+        )
+    )
 
 
 def install(app, store, *, config: PlatformConfig | None = None):
@@ -308,15 +379,17 @@ def install(app, store, *, config: PlatformConfig | None = None):
     pending_lock = threading.RLock()
 
     @app.get("/api/mcp/catalog")
-    def catalog():
-        return CATALOG
+    def catalog(locale: Literal["en", "it"] | None = None):
+        return mcp_catalog(locale)
 
     @app.post("/api/mcp/connections/{identifier}/authorize")
     def authorize(identifier: str, request: Request):
         try:
             value, _, cipher = raw_connection(store, identifier)
             if value.get("auth") != "oauth":
-                raise ValueError("Questa connessione usa un token Bearer")
+                raise ValueError(
+                    tr("Questa connessione usa un token Bearer", "This connection uses a Bearer token")
+                )
             platform_config = (
                 getattr(request.app.state, "config", None) or config or PlatformConfig.from_env()
             )
@@ -333,7 +406,10 @@ def install(app, store, *, config: PlatformConfig | None = None):
                 if not client_id:
                     if not auth.get("registration_endpoint"):
                         raise ValueError(
-                            "Questo servizio richiede un Client ID OAuth: inseriscilo nella connessione"
+                            tr(
+                                "Questo servizio richiede un Client ID OAuth: inseriscilo nella connessione",
+                                "This service requires an OAuth Client ID: enter it in the connection",
+                            )
                         )
                     registered = fetch_json(
                         client,
@@ -394,29 +470,49 @@ def install(app, store, *, config: PlatformConfig | None = None):
         except ValueError as err:
             raise HTTPException(422, str(err)) from None
         except KeyError as err:
-            raise HTTPException(422, f"Metadati OAuth incompleti: campo mancante {err}") from None
+            raise HTTPException(
+                422,
+                tr(
+                    f"Metadati OAuth incompleti: campo mancante {err}",
+                    f"Incomplete OAuth metadata: missing field {err}",
+                ),
+            ) from None
         except httpx.HTTPError as err:
-            raise HTTPException(422, f"Accesso OAuth non avviato: {_format_http_error(err)}") from None
+            raise HTTPException(
+                422,
+                tr(
+                    f"Accesso OAuth non avviato: {_format_http_error(err)}",
+                    f"OAuth sign-in failed to start: {_format_http_error(err)}",
+                ),
+            ) from None
 
     @app.get("/api/mcp/oauth/callback")
     def callback(state: str = "", code: str = "", error: str = "", error_description: str = ""):
         with pending_lock:
             item = pending.pop(state, None)
         if not item or item["expires"] < time.time():
-            raise HTTPException(400, "Autorizzazione scaduta o non appartenente a questo account")
+            raise HTTPException(
+                400,
+                tr(
+                    "Autorizzazione scaduta o non appartenente a questo account",
+                    "Authorization expired or does not belong to this workspace",
+                ),
+            )
         if error or not code:
             detail_parts = [part for part in (error.strip(), error_description.strip()) if part]
             detail_html = (
-                f"<p>Dettaglio provider: {html.escape(' — '.join(detail_parts))}</p>"
+                f"<p>{tr('Dettaglio provider', 'Provider detail')}: "
+                f"{html.escape(' — '.join(detail_parts))}</p>"
                 if detail_parts
                 else ""
             )
+            denied_title = tr("Accesso non autorizzato", "Access denied")
+            denied_body = tr(
+                "Puoi chiudere questa finestra e riprovare dal nodo MCP.",
+                "You can close this window and retry from the MCP node.",
+            )
             return HTMLResponse(
-                (
-                    "<h1>Accesso non autorizzato</h1>"
-                    f"{detail_html}"
-                    "<p>Puoi chiudere questa finestra e riprovare dal nodo MCP.</p>"
-                ),
+                f"<h1>{denied_title}</h1>{detail_html}<p>{denied_body}</p>",
                 status_code=400,
             )
         try:
@@ -432,17 +528,30 @@ def install(app, store, *, config: PlatformConfig | None = None):
                     },
                 )
             store_tokens(store, item["id"], item["oauth"], tokens)
-            return HTMLResponse(
-                "<h1>Connessione autorizzata</h1><p>Torna ad AI Studio e premi Aggiorna "
-                'connessioni.</p><a href="/">Apri AI Studio</a>'
+            ok_title = tr("Connessione autorizzata", "Connection authorized")
+            ok_body = tr(
+                "Torna ad AI Studio e premi Aggiorna connessioni.",
+                "Return to AI Studio and click Refresh connections.",
             )
+            ok_link = tr("Apri AI Studio", "Open AI Studio")
+            return HTMLResponse(f'<h1>{ok_title}</h1><p>{ok_body}</p><a href="/">{ok_link}</a>')
         except ValueError as err:
             raise HTTPException(422, str(err)) from None
         except KeyError as err:
-            raise HTTPException(422, f"Risposta token OAuth incompleta: campo mancante {err}") from None
+            raise HTTPException(
+                422,
+                tr(
+                    f"Risposta token OAuth incompleta: campo mancante {err}",
+                    f"Incomplete OAuth token response: missing field {err}",
+                ),
+            ) from None
         except httpx.HTTPError as err:
             raise HTTPException(
                 422,
-                f"Il servizio non ha completato l’accesso ({_format_http_error(err)}). "
-                "Riprova dalla connessione MCP.",
+                tr(
+                    f"Il servizio non ha completato l’accesso ({_format_http_error(err)}). "
+                    "Riprova dalla connessione MCP.",
+                    f"Service did not complete sign-in ({_format_http_error(err)}). "
+                    "Retry from the MCP connection.",
+                ),
             ) from None

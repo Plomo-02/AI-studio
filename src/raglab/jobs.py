@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
+from raglab.i18n import tr
 from raglab.locks import ResourceLockRegistry
 from raglab.progress import ExecutionCancelledError
 from raglab.storage import Store, write_json
@@ -66,7 +67,9 @@ class JobContext:
 
     def check_cancelled(self) -> None:
         if self.cancel_event.is_set():
-            raise ExecutionCancelledError("Operazione annullata dall'utente")
+            raise ExecutionCancelledError(
+                tr("Operazione annullata dall'utente", "Operation cancelled by user")
+            )
 
     def update_progress(self, **fields: Any) -> None:
         with self._entry.lock:
@@ -105,10 +108,13 @@ def respond(handle: JobHandle, *, background: bool, default_error_status: int = 
     if status == "cancelled":
         if final.get("result") is not None:
             return final["result"]
-        raise HTTPException(409, final.get("error") or "Operazione annullata dall'utente")
+        raise HTTPException(
+            409,
+            final.get("error") or tr("Operazione annullata dall'utente", "Operation cancelled by user"),
+        )
     raise HTTPException(
         final.get("status_code") or default_error_status,
-        final.get("error") or "Operazione fallita",
+        final.get("error") or tr("Operazione fallita", "Operation failed"),
     )
 
 
@@ -144,7 +150,10 @@ class JobManager:
             if raw.get("status") == "running" and raw.get("owner_boot_id") != self.boot_id:
                 raw.update(
                     status="interrupted",
-                    error="Server riavviato durante l'esecuzione del job",
+                    error=tr(
+                        "Server riavviato durante l'esecuzione del job",
+                        "Server restarted while job was running",
+                    ),
                     updated_at=now,
                     finished_at=now,
                 )
@@ -161,10 +170,12 @@ class JobManager:
         job_id: str | None = None,
         locks: ResourceLockRegistry | None = None,
         lock_keys: Iterable[str] = (),
-        busy_message: str = "Un'operazione è già in corso",
+        busy_message: str | None = None,
         initial_progress: dict[str, Any] | None = None,
         on_cancel: Callable[[], None] | None = None,
     ) -> JobHandle:
+        if busy_message is None:
+            busy_message = tr("Un'operazione è già in corso", "An operation is already running")
         keys = list(lock_keys)
         acquired: list[str] = []
         if locks is not None and keys:
@@ -256,7 +267,7 @@ class JobManager:
 
     def get(self, job_id: str) -> dict[str, Any]:
         if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
-            raise HTTPException(404, "Job non trovato")
+            raise HTTPException(404, tr("Job non trovato", "Job not found"))
         with self._guard:
             entry = self._handles.get(job_id)
         if entry is not None:
@@ -264,13 +275,17 @@ class JobManager:
                 return copy.deepcopy(entry.record)
         path = self._path(job_id)
         if not path.is_file():
-            raise HTTPException(404, "Job non presente in questo workspace")
+            raise HTTPException(
+                404, tr("Job non presente in questo workspace", "Job not found in this workspace")
+            )
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeDecodeError):
-            raise HTTPException(404, "Job corrotto o illeggibile") from None
+            raise HTTPException(
+                404, tr("Job corrotto o illeggibile", "Job corrupted or unreadable")
+            ) from None
         if not isinstance(raw, dict):
-            raise HTTPException(404, "Job non valido")
+            raise HTTPException(404, tr("Job non valido", "Invalid job"))
         return raw
 
     def list(
@@ -299,16 +314,28 @@ class JobManager:
 
     def cancel(self, job_id: str) -> dict[str, Any]:
         if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
-            raise HTTPException(404, "Job non trovato")
+            raise HTTPException(404, tr("Job non trovato", "Job not found"))
         with self._guard:
             entry = self._handles.get(job_id)
         if entry is None:
             existing = self.get(job_id)
-            raise HTTPException(409, f"Job già terminato ({existing.get('status')})")
+            raise HTTPException(
+                409,
+                tr(
+                    f"Job già terminato ({existing.get('status')})",
+                    f"Job already finished ({existing.get('status')})",
+                ),
+            )
         with entry.lock:
             current_status = entry.record["status"]
             if current_status != "running":
-                raise HTTPException(409, f"Job già terminato ({current_status})")
+                raise HTTPException(
+                    409,
+                    tr(
+                        f"Job già terminato ({current_status})",
+                        f"Job already finished ({current_status})",
+                    ),
+                )
             entry.cancel_event.set()
             on_cancel = entry.on_cancel
         if on_cancel is not None:

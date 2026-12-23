@@ -1,4 +1,16 @@
 import { api, ApiError, waitAbortable } from './api';
+import type { Locale } from './uiPreferences';
+
+const JOB_PHASE_LABELS: Record<string, Record<Locale, string>> = {
+  chunking: { en: 'chunking', it: 'chunking' },
+  semantic_chunking: { en: 'semantic chunking', it: 'chunking semantico' },
+  embedding: { en: 'embedding', it: 'embedding' },
+  parsing: { en: 'parsing', it: 'parsing' },
+  planned: { en: 'planned', it: 'pianificato' },
+  queued: { en: 'queued', it: 'in coda' },
+  communities: { en: 'communities', it: 'comunità' },
+  working: { en: 'working', it: 'in elaborazione' },
+};
 
 export type AsyncJobStatus = 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
 
@@ -63,19 +75,22 @@ export async function cancelJob(
   );
 }
 
-export function assertJobCompleted<T>(job: AsyncJob<T>, fallback = 'Operazione non completata.'): T {
+export function assertJobCompleted<T>(
+  job: AsyncJob<T>,
+  fallback = 'Operation did not complete.',
+): T {
   if (job.status === 'completed') {
     return job.result as T;
   }
   throw new ApiError(job.error || fallback, job.status_code ?? 422);
 }
 
-export function formatJobProgress(job: AsyncJob | null): string {
+export function formatJobProgress(job: AsyncJob | null, locale: Locale = 'en'): string {
   if (!job) return '';
   const progress = job.progress ?? {};
   const parts: string[] = [];
   if (typeof progress.phase === 'string' && progress.phase) {
-    parts.push(progress.phase);
+    parts.push(JOB_PHASE_LABELS[progress.phase]?.[locale] ?? progress.phase);
   }
   const done =
     typeof progress.processed === 'number'

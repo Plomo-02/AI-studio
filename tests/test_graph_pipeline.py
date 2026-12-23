@@ -634,7 +634,7 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
     )
     assert selected_missing.status_code == 200
     event = next(event for event in selected_missing.json()["trace"] if event["node_id"] == "http")
-    assert event["status"] == "failed" and "Tool personalizzato non presente" in event["error"]
+    assert event["status"] == "failed" and "Custom HTTP tool not found" in event["error"]
     missing_graph["edges"][-1] = {
         "source": "query", "source_port": "query", "target": "answer", "target_port": "query",
     }
@@ -716,4 +716,4 @@ def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, 
     ).json()
     assert "http-node-secret" not in json.dumps(echoed_run)
     echoed_event = next(event for event in echoed_run["trace"] if event["node_id"] == "http")
-    assert echoed_event["status"] == "failed" and "credenziale" in echoed_event["error"]
+    assert echoed_event["status"] == "failed" and "credential" in echoed_event["error"]

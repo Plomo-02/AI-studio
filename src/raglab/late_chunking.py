@@ -12,13 +12,19 @@ import numpy as np
 
 from raglab.generation import ConfigurationError, GenerationError, response_diagnostics
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 
 
 def _missing_local_ml_error() -> ConfigurationError:
     return ConfigurationError(
-        "Dipendenze ML locali non installate (transformers / torch). "
-        "Installa l'extra opzionale .[local-ml] con `uv sync --extra local-ml` "
-        "oppure `pip install -e '.[local-ml]'`."
+        tr(
+            "Dipendenze ML locali non installate (transformers / torch). "
+            "Installa l'extra opzionale .[local-ml] con `uv sync --extra local-ml` "
+            "oppure `pip install -e '.[local-ml]'`.",
+            "Local ML dependencies are not installed (transformers / torch). "
+            "Install the optional extra with `uv sync --extra local-ml` "
+            "or `pip install -e '.[local-ml]'`.",
+        )
     )
 
 
@@ -62,8 +68,12 @@ def validate_late_chunking_support(store, config) -> None:
     if mode == "http":
         if store is None:
             raise ConfigurationError(
-                "La modalità Late Chunking HTTP richiede uno store/profilo AI compatibile "
-                "(late_chunking=True)."
+                tr(
+                    "La modalità Late Chunking HTTP richiede uno store/profilo AI compatibile "
+                    "(late_chunking=True).",
+                    "HTTP Late Chunking mode requires a compatible AI profile "
+                    "(late_chunking=True).",
+                )
             )
         from raglab.providers import resolve_provider_profile
 
@@ -72,15 +82,27 @@ def validate_late_chunking_support(store, config) -> None:
         )
         if not profile.capabilities.embeddings:
             raise ConfigurationError(
-                f"Il profilo AI '{profile.name}' non supporta gli embedding necessari per Late Chunking."
+                tr(
+                    f"Il profilo AI '{profile.name}' non supporta gli embedding necessari per Late Chunking.",
+                    f"AI profile '{profile.name}' does not support embeddings required for Late Chunking.",
+                )
             )
         if not profile.capabilities.late_chunking:
             raise ConfigurationError(
-                f"Il profilo AI '{profile.name}' non dichiara la capacità `late_chunking`. "
-                "Disattiva Late Chunking (off) oppure usa `local` con .[local-ml]."
+                tr(
+                    f"Il profilo AI '{profile.name}' non dichiara la capacità `late_chunking`. "
+                    "Disattiva Late Chunking (off) oppure usa `local` con .[local-ml].",
+                    f"AI profile '{profile.name}' does not advertise `late_chunking`. "
+                    "Set Late Chunking to off or use `local` with .[local-ml].",
+                )
             )
         return
-    raise ConfigurationError(f"Modalità Late Chunking non supportata: {mode}")
+    raise ConfigurationError(
+        tr(
+            f"Modalità Late Chunking non supportata: {mode}",
+            f"Unsupported Late Chunking mode: {mode}",
+        )
+    )
 
 
 class LateChunkingEmbedder(ABC):
@@ -169,7 +191,10 @@ class HttpLateChunkingEmbedder(LateChunkingEmbedder):
                 data = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise GenerationError(
-                f"Risposta Late Chunking HTTP ({resolved.provider_kind}) non disponibile: {exc}",
+                tr(
+                    f"Risposta Late Chunking HTTP ({resolved.provider_kind}) non disponibile: {exc}",
+                    f"HTTP Late Chunking ({resolved.provider_kind}) response unavailable: {exc}",
+                ),
                 diagnostics,
             ) from None
 
@@ -190,7 +215,8 @@ class HttpLateChunkingEmbedder(LateChunkingEmbedder):
             vectors = normalized(matrix, self.config.dimensions)
         except (KeyError, TypeError, ValueError, IndexError):
             raise GenerationError(
-                "Vettori Late Chunking HTTP non validi", diagnostics
+                tr("Vettori Late Chunking HTTP non validi", "Invalid HTTP Late Chunking vectors"),
+                diagnostics,
             ) from None
         return vectors, diagnostics
 

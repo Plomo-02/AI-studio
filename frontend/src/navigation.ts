@@ -131,7 +131,7 @@ export const SECTION_METADATA_EN: Record<WorkspaceSection, SectionMetadata> = {
 
 export function getSectionMetadata(
   section: WorkspaceSection,
-  locale: Locale = 'it',
+  locale: Locale = 'en',
 ): SectionMetadata {
   return (locale === 'en' ? SECTION_METADATA_EN : SECTION_METADATA)[section];
 }

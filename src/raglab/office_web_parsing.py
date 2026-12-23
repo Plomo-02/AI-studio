@@ -25,6 +25,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from raglab.generation import GenerationError
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.models import Document, TextUnit, digest
 from raglab.parsing import MAX_FILE_BYTES, canonicalize
 from raglab.pdf_ai import OpenRouterParser
@@ -70,7 +71,12 @@ def detect_office_web_format(name: str) -> str:
     """Restituisce il formato canonico per file Office o HTML."""
     suffix = Path(name).suffix.lower()
     if suffix not in SUFFIX_TO_FORMAT:
-        raise ValueError(f"Formato Office/Web non supportato: {suffix}")
+        raise ValueError(
+            tr(
+                f"Formato Office/Web non supportato: {suffix}",
+                f"Unsupported Office/Web format: {suffix}",
+            )
+        )
     return SUFFIX_TO_FORMAT[suffix]
 
 
@@ -85,7 +91,12 @@ def _decode_text_bytes(raw: bytes) -> str:
 
 def _check_size(name: str, raw: bytes) -> None:
     if len(raw) > MAX_FILE_BYTES:
-        raise ValueError(f"File oltre il limite di 20 MiB: {name}")
+        raise ValueError(
+            tr(
+                f"File oltre il limite di 20 MiB: {name}",
+                f"File exceeds the 20 MiB limit: {name}",
+            )
+        )
 
 
 def _vision_task(config: ParseConfig) -> str:
@@ -96,18 +107,25 @@ def _vision_task(config: ParseConfig) -> str:
 
 def _normalize_office_image(blob: bytes, max_side: int) -> bytes:
     if len(blob) > MAX_FILE_BYTES:
-        raise ValueError("Immagine incorporata oltre 20 MiB")
+        raise ValueError(tr("Immagine incorporata oltre 20 MiB", "Embedded image exceeds 20 MiB"))
     try:
         with Image.open(io.BytesIO(blob)) as source:
             if source.width * source.height > 16000000:
-                raise ValueError("Immagine incorporata oltre 16 megapixel")
+                raise ValueError(
+                    tr(
+                        "Immagine incorporata oltre 16 megapixel",
+                        "Embedded image exceeds 16 megapixels",
+                    )
+                )
             image = ImageOps.exif_transpose(source).convert("RGB")
             image.thumbnail((max_side, max_side))
             out = io.BytesIO()
             image.save(out, format="PNG")
             return out.getvalue()
     except (UnidentifiedImageError, OSError) as error:
-        raise ValueError("Formato immagine incorporata non leggibile") from error
+        raise ValueError(
+            tr("Formato immagine incorporata non leggibile", "Unreadable embedded image format")
+        ) from error
 
 
 def _docx_heading_level(paragraph: Paragraph) -> int | None:
@@ -200,8 +218,12 @@ def _format_sheet_blocks(
     truncated = total_data_rows > config.max_rows_per_sheet
     kept_data = data_rows[: config.max_rows_per_sheet]
     warning = (
-        f"Foglio '{sheet_name}': troncato a {config.max_rows_per_sheet} righe "
-        f"(totali {total_data_rows}); alcune righe non sono state indicizzate."
+        tr(
+            f"Foglio '{sheet_name}': troncato a {config.max_rows_per_sheet} righe "
+            f"(totali {total_data_rows}); alcune righe non sono state indicizzate.",
+            f"Sheet '{sheet_name}': truncated to {config.max_rows_per_sheet} rows "
+            f"(total {total_data_rows}); some rows were not indexed.",
+        )
         if truncated
         else None
     )
@@ -301,12 +323,27 @@ def _extract_html_elements(raw: bytes, config: ParseConfig, check_cancelled=None
             roots = soup.select(selector)
         except Exception as error:
             if config.on_error == "stop":
-                raise ValueError(f"Selettore CSS non valido '{selector}': {error}") from None
-            warnings.append(f"Selettore CSS non valido '{selector}'; usato l'intero documento.")
+                raise ValueError(
+                    tr(
+                        f"Selettore CSS non valido '{selector}': {error}",
+                        f"Invalid CSS selector '{selector}': {error}",
+                    )
+                ) from None
+            warnings.append(
+                tr(
+                    f"Selettore CSS non valido '{selector}'; usato l'intero documento.",
+                    f"Invalid CSS selector '{selector}'; falling back to full document.",
+                )
+            )
             roots = [soup.body or soup]
         else:
             if not roots:
-                warnings.append(f"Selettore '{selector}' non trovato nell'HTML; usato l'intero documento.")
+                warnings.append(
+                    tr(
+                        f"Selettore '{selector}' non trovato nell'HTML; usato l'intero documento.",
+                        f"Selector '{selector}' not found in HTML; falling back to full document.",
+                    )
+                )
                 roots = [soup.body or soup]
     else:
         roots = [soup.body or soup]
@@ -867,45 +904,85 @@ def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 def _validate_public_url(url: str) -> urllib.parse.SplitResult:
     cleaned = url.strip()
     if not cleaned:
-        raise ValueError("Inserisci un URL valido")
+        raise ValueError(tr("Inserisci un URL valido", "Enter a valid URL"))
     try:
         parsed = urllib.parse.urlsplit(cleaned)
     except ValueError:
-        raise ValueError("URL non valido") from None
+        raise ValueError(tr("URL non valido", "Invalid URL")) from None
     if parsed.scheme.lower() not in {"http", "https"}:
-        raise ValueError("Sono consentiti soltanto URL http:// o https://")
+        raise ValueError(
+            tr(
+                "Sono consentiti soltanto URL http:// o https://",
+                "Only http:// and https:// URLs are allowed",
+            )
+        )
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
-        raise ValueError("URL con credenziali incorporate non consentiti")
+        raise ValueError(
+            tr(
+                "URL con credenziali incorporate non consentiti",
+                "URLs with embedded credentials are not allowed",
+            )
+        )
     hostname = parsed.hostname
     if not hostname:
-        raise ValueError("URL privo di host valido")
+        raise ValueError(tr("URL privo di host valido", "URL is missing a valid host"))
     try:
         port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
     except ValueError:
-        raise ValueError("Porta URL non valida") from None
+        raise ValueError(tr("Porta URL non valida", "Invalid URL port")) from None
     lower_host = hostname.lower().rstrip(".")
     if lower_host == "localhost" or lower_host.endswith(".localhost"):
-        raise ValueError("Indirizzi localhost/privati bloccati per sicurezza (anti-SSRF)")
+        raise ValueError(
+            tr(
+                "Indirizzi localhost/privati bloccati per sicurezza (anti-SSRF)",
+                "Localhost/private addresses are blocked for security (anti-SSRF)",
+            )
+        )
     try:
         literal_ip = ipaddress.ip_address(hostname.strip("[]"))
     except ValueError:
         literal_ip = None
     if literal_ip is not None and _is_blocked_ip(literal_ip):
-        raise ValueError(f"Indirizzo IP privato o riservato bloccato (anti-SSRF): {hostname}")
+        raise ValueError(
+            tr(
+                f"Indirizzo IP privato o riservato bloccato (anti-SSRF): {hostname}",
+                f"Private or reserved IP address blocked (anti-SSRF): {hostname}",
+            )
+        )
     try:
         addrinfo = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
     except OSError:
-        raise ValueError(f"Impossibile risolvere l'host dell'URL: {hostname}") from None
+        raise ValueError(
+            tr(
+                f"Impossibile risolvere l'host dell'URL: {hostname}",
+                f"Could not resolve URL host: {hostname}",
+            )
+        ) from None
     if not addrinfo:
-        raise ValueError(f"Nessun indirizzo risolto per l'host: {hostname}")
+        raise ValueError(
+            tr(
+                f"Nessun indirizzo risolto per l'host: {hostname}",
+                f"No address resolved for host: {hostname}",
+            )
+        )
     for entry in addrinfo:
         ip_raw = entry[4][0].split("%", 1)[0]
         try:
             resolved_ip = ipaddress.ip_address(ip_raw)
         except ValueError:
-            raise ValueError(f"Indirizzo risolto non valido per {hostname}") from None
+            raise ValueError(
+                tr(
+                    f"Indirizzo risolto non valido per {hostname}",
+                    f"Invalid resolved address for {hostname}",
+                )
+            ) from None
         if _is_blocked_ip(resolved_ip):
-            raise ValueError(f"Indirizzo privato, loopback o link-local bloccato (anti-SSRF): {ip_raw}")
+            raise ValueError(
+                tr(
+                    f"Indirizzo privato, loopback o link-local bloccato (anti-SSRF): {ip_raw}",
+                    f"Private, loopback, or link-local address blocked (anti-SSRF): {ip_raw}",
+                )
+            )
     return parsed
 
 
@@ -935,35 +1012,75 @@ def fetch_url_snapshot(url: str, *, transport: httpx.BaseTransport | None = None
                     if response.status_code in {301, 302, 303, 307, 308}:
                         location = response.headers.get("location")
                         if not location:
-                            raise ValueError("Redirect HTTP privo di intestazione Location")
+                            raise ValueError(
+                                tr(
+                                    "Redirect HTTP privo di intestazione Location",
+                                    "HTTP redirect is missing a Location header",
+                                )
+                            )
                         if redirects >= MAX_REDIRECTS:
-                            raise ValueError(f"Troppi redirect HTTP (massimo {MAX_REDIRECTS})")
+                            raise ValueError(
+                                tr(
+                                    f"Troppi redirect HTTP (massimo {MAX_REDIRECTS})",
+                                    f"Too many HTTP redirects (max {MAX_REDIRECTS})",
+                                )
+                            )
                         current_url = urllib.parse.urljoin(current_url, location)
                         _validate_public_url(current_url)
                         redirects += 1
                         continue
                     if response.status_code >= 400:
-                        raise ValueError(f"Download URL fallito: HTTP {response.status_code}")
+                        raise ValueError(
+                            tr(
+                                f"Download URL fallito: HTTP {response.status_code}",
+                                f"URL download failed: HTTP {response.status_code}",
+                            )
+                        )
                     ctype = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
                     if ctype and ctype not in ALLOWED_URL_CONTENT_TYPES:
-                        raise ValueError(f"Content-Type non supportato per snapshot web: {ctype}")
+                        raise ValueError(
+                            tr(
+                                f"Content-Type non supportato per snapshot web: {ctype}",
+                                f"Unsupported Content-Type for web snapshot: {ctype}",
+                            )
+                        )
                     content_length = response.headers.get("content-length")
                     if content_length and content_length.isdigit() and int(content_length) > MAX_URL_BYTES:
-                        raise ValueError("La pagina supera il limite massimo di 20 MiB")
+                        raise ValueError(
+                            tr(
+                                "La pagina supera il limite massimo di 20 MiB",
+                                "Page exceeds maximum size limit of 20 MiB",
+                            )
+                        )
                     buf = bytearray()
                     for chunk in response.iter_bytes():
                         buf.extend(chunk)
                         if len(buf) > MAX_URL_BYTES:
-                            raise ValueError("La pagina supera il limite massimo di 20 MiB")
+                            raise ValueError(
+                                tr(
+                                    "La pagina supera il limite massimo di 20 MiB",
+                                    "Page exceeds maximum size limit of 20 MiB",
+                                )
+                            )
                     raw = bytes(buf)
                     break
             except httpx.TimeoutException:
-                raise ValueError("Timeout durante il download dell'URL (15s)") from None
+                raise ValueError(
+                    tr(
+                        "Timeout durante il download dell'URL (15s)",
+                        "Timeout while downloading URL (15s)",
+                    )
+                ) from None
             except httpx.RequestError as error:
-                raise ValueError(f"Errore di rete durante il download dell'URL: {error}") from None
+                raise ValueError(
+                    tr(
+                        f"Errore di rete durante il download dell'URL: {error}",
+                        f"Network error while downloading URL: {error}",
+                    )
+                ) from None
 
     if not raw.strip():
-        raise ValueError("La pagina scaricata è vuota")
+        raise ValueError(tr("La pagina scaricata è vuota", "Downloaded page is empty"))
     fetched_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     return {
         "raw": raw,

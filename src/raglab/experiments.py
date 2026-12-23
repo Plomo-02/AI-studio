@@ -22,6 +22,7 @@ from raglab.generation import ConfigurationError
 from raglab.graph_revisions import GraphDependencies, effective_revision_signature, resolve_graph_dependencies
 from raglab.graph_studio import execution_plan
 from raglab.graphs import Graph, node_requires_llm
+from raglab.i18n import get_locale, tr
 from raglab.judging import JUDGE_VERSION, judge_answer
 from raglab.metrics import retrieval_quality, run_metrics
 from raglab.models import ChunkConfig, Contract, Hit, RetrievalConfig, digest
@@ -53,6 +54,31 @@ OBJECTIVES = {
     "answer_relevance": "Pertinenza risposta · giudice LLM",
     "answer_correctness": "Correttezza risposta · giudice LLM",
 }
+OBJECTIVES_EN = {
+    "evidence_recall_at_5": "Evidence Recall@5",
+    "ndcg_at_k": "nDCG at evaluation k",
+    "mrr_at_k": "MRR at evaluation k",
+    "precision_at_k": "Precision at evaluation k",
+    "context_evidence_recall": "Context evidence coverage",
+    "faithfulness": "Faithfulness · LLM judge",
+    "answer_relevance": "Answer relevance · LLM judge",
+    "answer_correctness": "Answer correctness · LLM judge",
+}
+
+
+def get_objectives(locale: str | None = None) -> dict[str, str]:
+    """Return localized experiment objective labels."""
+    from raglab.i18n import normalize_locale
+
+    resolved = normalize_locale(locale) if locale is not None else get_locale()
+    return dict(OBJECTIVES if resolved == "it" else OBJECTIVES_EN)
+
+
+def _is_budget_error(error: str | None) -> bool:
+    if not error:
+        return False
+    lowered = error.lower()
+    return "budget complessivo" in lowered or "experiment budget" in lowered
 JUDGED = {"faithfulness", "answer_relevance", "answer_correctness"}
 PASSTHROUGH_PORTS: dict[str, tuple[str, str]] = {
     "hyde": ("query", "query"),
@@ -98,7 +124,7 @@ class Constraints(Contract):
 
 
 class SearchRequest(Contract):
-    name: str = Field(default="Confronto parametri", min_length=1, max_length=100)
+    name: str = Field(default="", max_length=100)
     mode: Literal["single_graph", "multi_graph", "smart_search"] = "single_graph"
     smart_budget: Literal["fast", "balanced", "thorough"] = "balanced"
     index_id: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -156,7 +182,12 @@ def bypass_node(raw_graph: dict, node_id: str) -> dict:
         return updated
     ports = PASSTHROUGH_PORTS.get(target.get("type", ""))
     if ports is None:
-        raise ValueError(f"Il nodo {node_id} ({target.get('type')}) non supporta il bypass ON/OFF")
+        raise ValueError(
+            tr(
+                f"Il nodo {node_id} ({target.get('type')}) non supporta il bypass ON/OFF",
+                f"Node {node_id} ({target.get('type')}) does not support ON/OFF bypass",
+            )
+        )
     in_port, out_port = ports
     edges = list(updated.get("edges", []))
     incoming = [e for e in edges if e.get("target") == node_id and e.get("target_port") == in_port]
@@ -194,7 +225,9 @@ def set_path(target, path, value):
         if target.get(key) is None:
             target[key] = {}
         if not isinstance(target[key], dict):
-            raise ValueError("Il parametro non è un oggetto: " + path)
+            raise ValueError(
+                tr("Il parametro non è un oggetto: ", "Parameter is not an object: ") + path
+            )
         target = target[key]
     target[keys[-1]] = value
 
@@ -209,18 +242,36 @@ def _graph_variant_fingerprint(graph: Graph, chunks: dict, store) -> str:
 
 def _multi_graph_variants(body, store):
     if body.axes or body.structural_toggles:
-        raise ValueError("Il confronto multi-grafo valuta i grafi salvati così come sono, senza assi")
+        raise ValueError(
+            tr(
+                "Il confronto multi-grafo valuta i grafi salvati così come sono, senza assi",
+                "Multi-graph comparison evaluates saved graphs as-is, without parameter axes",
+            )
+        )
     if len(body.candidate_graphs) < 2:
-        raise ValueError("Seleziona almeno 2 grafi salvati da confrontare")
+        raise ValueError(
+            tr(
+                "Seleziona almeno 2 grafi salvati da confrontare",
+                "Select at least 2 saved graphs to compare",
+            )
+        )
     if len(body.candidate_graphs) > body.max_variants:
         raise ValueError(
-            f"Il confronto include {len(body.candidate_graphs)} grafi: aumenta il limite varianti"
+            tr(
+                f"Il confronto include {len(body.candidate_graphs)} grafi: aumenta il limite varianti",
+                f"Comparison includes {len(body.candidate_graphs)} graphs: increase the variant limit",
+            )
         )
     result, seen = [], set()
     for i, item in enumerate(body.candidate_graphs):
         normalized = item.graph.normalized()
         if normalized.kind != "query":
-            raise ValueError(f"Il grafo '{item.name}' non è un grafo query")
+            raise ValueError(
+                tr(
+                    f"Il grafo '{item.name}' non è un grafo query",
+                    f"Graph '{item.name}' is not a query graph",
+                )
+            )
         candidate_id = "baseline" if i == 0 else f"g-{i}"
         candidate = {
             "id": candidate_id,
@@ -231,10 +282,13 @@ def _multi_graph_variants(body, store):
             "chunking": {},
         }
         try:
-            normalized.validate_graph()
+            normalized.validate_graph(locale=get_locale())
             fingerprint = _graph_variant_fingerprint(normalized, {}, store)
             if fingerprint in seen and i > 0:
-                candidate["error"] = "Grafo identico a una configurazione già presente nel confronto"
+                candidate["error"] = tr(
+                    "Grafo identico a una configurazione già presente nel confronto",
+                    "Graph is identical to another configuration in the comparison",
+                )
             seen.add(fingerprint)
         except ValueError as error:
             candidate["error"] = str(error)
@@ -380,7 +434,7 @@ def _run_smart_search(
                 record["summary"] = aggregate(record["rows"], body.objective, len(subset))
                 update(report)
                 checkpoint()
-                if row.get("error") and "Budget complessivo" in row["error"]:
+                if _is_budget_error(row.get("error")):
                     raise ConfigurationError(row["error"])
         except ConfigurationError:
             raise
@@ -442,7 +496,10 @@ def _run_smart_search(
         if record["id"] not in finalist_set:
             if not record.get("error"):
                 record["pruned"] = True
-                record["prune_reason"] = "Scartata nel Successive Halving (Fase 1)"
+                record["prune_reason"] = tr(
+                    "Scartata nel Successive Halving (Fase 1)",
+                    "Pruned during Successive Halving (Stage 1)",
+                )
                 record["stage1_score"] = record["summary"]["score"]
             update(report)
             continue
@@ -464,7 +521,7 @@ def _run_smart_search(
                     record["summary"] = aggregate(record["rows"], body.objective, len(dev))
                     update(report)
                     checkpoint()
-                    if row.get("error") and "Budget complessivo" in row["error"]:
+                    if _is_budget_error(row.get("error")):
                         raise ConfigurationError(row["error"])
             except ConfigurationError:
                 raise
@@ -510,8 +567,13 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
     """Inspect FlowGraph nodes + corpus indexes and suggest Auto-Tune preset configuration."""
     graph = body.graph.normalized()
     if graph.kind != "query":
-        raise ValueError("I suggerimenti Auto-Tune richiedono un grafo query")
-    active = set(graph.validate_graph())
+        raise ValueError(
+            tr(
+                "I suggerimenti Auto-Tune richiedono un grafo query",
+                "Auto-Tune suggestions require a query graph",
+            )
+        )
+    active = set(graph.validate_graph(locale=get_locale()))
     active_nodes = [n for n in graph.nodes if n.id in active]
     base = store.load_index(body.index_id)
 
@@ -601,7 +663,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
             add_axis(
                 first_retrieve.id,
                 "mode",
-                "Modalità retrieval",
+                tr("Modalità retrieval", "Retrieval mode"),
                 ["bm25", "hybrid"],
                 ["bm25", "dense", "hybrid"],
             )
@@ -609,7 +671,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
             add_axis(
                 first_retrieve.id,
                 "rrf_k",
-                "Fusione ibrida (RRF k)",
+                tr("Fusione ibrida (RRF k)", "Hybrid fusion (RRF k)"),
                 [30, 60],
                 [20, 30, 60, 100],
             )
@@ -626,7 +688,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
         add_axis(
             first_mmr.id,
             "lambda_mult",
-            "MMR diversificazione",
+            tr("MMR diversificazione", "MMR diversification"),
             lam_vals,
             [0.2, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9],
         )
@@ -638,7 +700,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
             add_axis(
                 first_graph_ret.id,
                 "graph_weight",
-                "Peso grafo",
+                tr("Peso grafo", "Graph weight"),
                 [0.3, 0.5, 0.7],
                 [0.2, 0.3, 0.5, 0.7, 0.9],
             )
@@ -652,7 +714,13 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
         None,
     )
     if first_agent is not None:
-        add_axis(first_agent.id, "max_steps", "Passi max agente", [2, 4], [1, 2, 3, 4, 5, 6])
+        add_axis(
+            first_agent.id,
+            "max_steps",
+            tr("Passi max agente", "Max agent steps"),
+            [2, 4],
+            [1, 2, 3, 4, 5, 6],
+        )
 
     first_index = next((n for n in active_nodes if n.type == "index_ref"), None)
     if first_index is not None:
@@ -668,7 +736,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
             add_axis(
                 first_index.id,
                 "chunking.max_tokens",
-                "Dimensione chunk (solo BM25)",
+                tr("Dimensione chunk (solo BM25)", "Chunk size (BM25 only)"),
                 tok_vals,
                 sorted({*tok_vals, 128, 256, 384, 512, 768}),
             )
@@ -677,7 +745,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
             add_axis(
                 first_index.id,
                 "index_id",
-                "Versioni indice compatibili",
+                tr("Versioni indice compatibili", "Compatible index versions"),
                 idx_ids[:3],
                 idx_ids,
             )
@@ -688,7 +756,7 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
         add_axis(
             first_context.id,
             "context_tokens",
-            "Budget token contesto",
+            tr("Budget token contesto", "Context token budget"),
             ctx_vals,
             [800, 1200, 1600, 2400, 3200, 3600],
         )
@@ -734,28 +802,66 @@ def variants(body, base, store):
     if body.mode == "multi_graph":
         return _multi_graph_variants(body, store)
     if body.candidate_graphs:
-        raise ValueError("I grafi candidati appartengono solo alla modalità Confronta grafi salvati")
+        raise ValueError(
+            tr(
+                "I grafi candidati appartengono solo alla modalità Confronta grafi salvati",
+                "Candidate graphs only apply in Compare saved graphs mode",
+            )
+        )
     if not body.axes and not body.structural_toggles:
-        raise ValueError("Specifica almeno un parametro o un toggle strutturale da confrontare")
+        raise ValueError(
+            tr(
+                "Specifica almeno un parametro o un toggle strutturale da confrontare",
+                "Specify at least one parameter or structural toggle to compare",
+            )
+        )
     graph = body.graph.normalized()
-    active = set(graph.validate_graph())
+    active = set(graph.validate_graph(locale=get_locale()))
     if graph.kind != "query":
-        raise ValueError("La ricerca parametri richiede un grafo query")
+        raise ValueError(
+            tr("La ricerca parametri richiede un grafo query", "Parameter search requires a query graph")
+        )
     if len({(a.node_id, a.field) for a in body.axes}) != len(body.axes):
-        raise ValueError("Lo stesso parametro non può comparire due volte nella griglia")
+        raise ValueError(
+            tr(
+                "Lo stesso parametro non può comparire due volte nella griglia",
+                "The same parameter cannot appear twice in the grid",
+            )
+        )
     if len({t.node_id for t in body.structural_toggles}) != len(body.structural_toggles):
-        raise ValueError("Lo stesso nodo non può comparire due volte nei toggle strutturali")
+        raise ValueError(
+            tr(
+                "Lo stesso nodo non può comparire due volte nei toggle strutturali",
+                "The same node cannot appear twice in structural toggles",
+            )
+        )
     by_id = {n.id: n for n in graph.nodes}
     for toggle in body.structural_toggles:
         if toggle.node_id not in active:
-            raise ValueError("Scegli un nodo collegato al risultato: " + toggle.node_id)
+            raise ValueError(
+                tr("Scegli un nodo collegato al risultato: ", "Choose a node connected to the result: ")
+                + toggle.node_id
+            )
         if by_id[toggle.node_id].type not in PASSTHROUGH_PORTS:
-            raise ValueError(f"Il nodo {toggle.node_id} non supporta il toggle ON/OFF")
+            raise ValueError(
+                tr(
+                    f"Il nodo {toggle.node_id} non supporta il toggle ON/OFF",
+                    f"Node {toggle.node_id} does not support ON/OFF toggling",
+                )
+            )
     for axis in body.axes:
         if axis.node_id not in active:
-            raise ValueError("Scegli un nodo collegato al risultato: " + axis.node_id)
+            raise ValueError(
+                tr("Scegli un nodo collegato al risultato: ", "Choose a node connected to the result: ")
+                + axis.node_id
+            )
         if axis.field.startswith("chunking.") and by_id[axis.node_id].type != "index_ref":
-            raise ValueError("I parametri chunking appartengono a un nodo Indice")
+            raise ValueError(
+                tr(
+                    "I parametri chunking appartengono a un nodo Indice",
+                    "Chunking parameters belong to an Index node",
+                )
+            )
         json.dumps(axis.values, allow_nan=False)
 
     size, toggle_combos = _count_grid_combinations(
@@ -764,13 +870,17 @@ def variants(body, base, store):
     )
     if size + 1 > body.max_variants:
         raise ValueError(
-            f"La griglia contiene {size} combinazioni più la baseline: "
-            "aumenta il limite varianti o riduci i valori"
+            tr(
+                f"La griglia contiene {size} combinazioni più la baseline: "
+                "aumenta il limite varianti o riduci i valori",
+                f"Grid contains {size} combinations plus baseline: "
+                "increase the variant limit or reduce values",
+            )
         )
     result = [
         {
             "id": "baseline",
-            "label": "Configurazione attuale",
+            "label": tr("Configurazione attuale", "Current configuration"),
             "graph": graph.model_dump(mode="json"),
             "changes": [],
             "chunking": {},
@@ -808,13 +918,17 @@ def variants(body, base, store):
                 for off_id in off_nodes:
                     raw = bypass_node(raw, off_id)
                 configured = Graph.model_validate(raw)
-                configured.validate_graph()
+                configured.validate_graph(locale=get_locale())
                 for config in chunks.values():
                     parsed = ChunkConfig.model_validate(config)
                     if parsed.strategy == "semantic":
                         raise ValueError(
-                            "Per confrontare chunking semantico usa versioni di indice già preparate, "
-                            "variando index_id"
+                            tr(
+                                "Per confrontare chunking semantico usa versioni di indice già preparate, "
+                                "variando index_id",
+                                "To compare semantic chunking, use prebuilt index versions "
+                                "by varying index_id",
+                            )
                         )
                 fingerprint = _graph_variant_fingerprint(configured, chunks, store)
                 if fingerprint in seen:
@@ -824,7 +938,7 @@ def variants(body, base, store):
                 candidate_error = str(error)
             candidate = {
                 "id": f"v-{combo_index}",
-                "label": f"Combinazione {combo_index}",
+                "label": tr(f"Combinazione {combo_index}", f"Combination {combo_index}"),
                 "graph": raw,
                 "changes": changes,
                 "chunking": chunks,
@@ -863,8 +977,12 @@ def _estimate_candidate_contextual_calls(
         if not ctx_plan["within_budget"]:
             return (
                 total_calls,
-                f"Contextual chunking oltre contextual_max_calls={ctx_plan['max_calls']} "
-                f"({ctx_plan['calls']} chiamate richieste)",
+                tr(
+                    f"Contextual chunking oltre contextual_max_calls={ctx_plan['max_calls']} "
+                    f"({ctx_plan['calls']} chiamate richieste)",
+                    f"Contextual chunking exceeds contextual_max_calls={ctx_plan['max_calls']} "
+                    f"({ctx_plan['calls']} calls required)",
+                ),
             )
     return total_calls, None
 
@@ -1070,7 +1188,10 @@ def _resolve_judge_info(body, store, *, judge_generator=None) -> dict[str, str |
     profile = resolve_provider_profile(store, role="generation", provider_id=body.judge_provider_id)
     if not profile.capabilities.chat:
         raise ValueError(
-            f"Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta dal giudice"
+            tr(
+                f"Il profilo AI «{profile.name}» non supporta la capacità Chat richiesta dal giudice",
+                f"AI profile «{profile.name}» does not support the Chat capability required by the judge",
+            )
         )
     if body.objective not in JUDGED:
         return None
@@ -1140,9 +1261,12 @@ def _pruning_plan_for(body, candidates, dev):
             "finalists_limit": body.stage2_top_k,
             "pregen_screening": pregen,
             "stage1_objective": "evidence_recall_at_5" if pregen else body.objective,
-            "reason": (
+            "reason": tr(
                 f"Potatura a 2 fasi attiva: {len(candidates)} varianti × {len(dev)} dev "
-                f"(Fase 1 su {len(stage1_questions)} domande, Fase 2 su baseline + top {body.stage2_top_k})."
+                f"(Fase 1 su {len(stage1_questions)} domande, Fase 2 su baseline + top {body.stage2_top_k}).",
+                f"2-stage pruning active: {len(candidates)} variants × {len(dev)} dev "
+                f"(Stage 1 on {len(stage1_questions)} questions, "
+                f"Stage 2 on baseline + top {body.stage2_top_k}).",
             ),
         },
         stage1_questions,
@@ -1175,15 +1299,27 @@ def plan(
         test = [q for q in test if q.answerable and q.evidence_sets]
     if not dev:
         raise ValueError(
-            "Servono domande dev; per metriche retrieval occorrono domande rispondibili con evidenze annotate"
+            tr(
+                "Servono domande dev; per metriche retrieval occorrono domande rispondibili "
+                "con evidenze annotate",
+                "Dev questions are required; retrieval metrics require answerable questions "
+                "with annotated evidence",
+            )
         )
     if body.objective == "answer_correctness" and any(
         not q.expected_answer and q.answerable for q in [*dev, *test]
     ):
-        raise ValueError("La correttezza richiede una risposta di riferimento per ogni domanda rispondibile")
+        raise ValueError(
+            tr(
+                "La correttezza richiede una risposta di riferimento per ogni domanda rispondibile",
+                "Correctness requires a reference answer for every answerable question",
+            )
+        )
     if body.mode == "smart_search":
         if body.graph.kind != "query":
-            raise ValueError("Gli esperimenti richiedono un grafo di tipo query")
+            raise ValueError(
+                tr("Gli esperimenti richiedono un grafo di tipo query", "Experiments require a query graph")
+            )
         space = build_search_space(body.graph, base, store, embedding_config)
         dimensions = space["dimensions"]
         effective_base = (
@@ -1209,7 +1345,7 @@ def plan(
         )
         baseline_candidate = {
             "id": "baseline",
-            "label": "Configurazione attuale",
+            "label": tr("Configurazione attuale", "Current configuration"),
             "graph": body.graph.normalized().model_dump(mode="json"),
             "changes": [],
             "chunking": {},
@@ -1218,16 +1354,35 @@ def plan(
         }
         warnings: list[str] = []
         if not dimensions:
-            warnings.append("Nessun parametro ottimizzabile trovato sui nodi attivi del canvas.")
+            warnings.append(
+                tr(
+                    "Nessun parametro ottimizzabile trovato sui nodi attivi del canvas.",
+                    "No tunable parameters found on active canvas nodes.",
+                )
+            )
         if space.get("pinned_index_mismatch"):
             warnings.append(
-                f"Il nodo Indice è fissato a {str(space['pinned_index_id'])[:8]}, "
-                f"diverso dall'indice attivo {base.id[:8]}."
+                tr(
+                    f"Il nodo Indice è fissato a {str(space['pinned_index_id'])[:8]}, "
+                    f"diverso dall'indice attivo {base.id[:8]}.",
+                    f"Index node is pinned to {str(space['pinned_index_id'])[:8]}, "
+                    f"different from active index {base.id[:8]}.",
+                )
             )
         if len(dev) < 8:
-            warnings.append("Poche domande dev (<8): i risultati potrebbero essere instabili.")
+            warnings.append(
+                tr(
+                    "Poche domande dev (<8): i risultati potrebbero essere instabili.",
+                    "Few dev questions (<8): results may be unstable.",
+                )
+            )
         if not test:
-            warnings.append("Nessuna domanda test separata: la verifica holdout sarà saltata.")
+            warnings.append(
+                tr(
+                    "Nessuna domanda test separata: la verifica holdout sarà saltata.",
+                    "No held-out test questions: holdout verification will be skipped.",
+                )
+            )
         base_calls_per_q = 0
         baseline_error: str | None = None
         try:
@@ -1239,9 +1394,12 @@ def plan(
                 generate=body.objective in JUDGED,
                 max_api_calls=body.per_query_calls,
                 task_generator=task_generator,
+                locale=get_locale(),
             )
             if not estimate["can_run"]:
-                baseline_error = "; ".join(estimate.get("warnings") or ["Grafo non eseguibile"])
+                baseline_error = "; ".join(
+                    estimate.get("warnings") or [tr("Grafo non eseguibile", "Graph cannot be executed")]
+                )
             else:
                 base_calls_per_q = int(estimate.get("max_api_calls_estimate") or 0)
         except (ValueError, ConfigurationError) as err:
@@ -1254,8 +1412,12 @@ def plan(
         runs_exceeded = estimated_runs > body.max_runs
         if runs_exceeded:
             warnings.append(
-                f"Sono previste fino a {estimated_runs} run (limite {body.max_runs}): "
-                "scegli un budget più leggero o aumenta max_runs."
+                tr(
+                    f"Sono previste fino a {estimated_runs} run (limite {body.max_runs}): "
+                    "scegli un budget più leggero o aumenta max_runs.",
+                    f"Up to {estimated_runs} runs estimated (limit {body.max_runs}): "
+                    "pick a lighter budget or increase max_runs.",
+                )
             )
         overview = {
             "mode": "smart_search",
@@ -1277,9 +1439,11 @@ def plan(
                 "finalists_limit": finalists,
                 "pregen_screening": False,
                 "stage1_objective": body.objective,
-                "reason": (
+                "reason": tr(
                     f"Ricerca automatica (Warmup {warmup_count} + TPE + Halving → "
-                    f"{finalists} finalisti + Zoom ±{zoom_neighbors})"
+                    f"{finalists} finalisti + Zoom ±{zoom_neighbors})",
+                    f"Smart search (Warmup {warmup_count} + TPE + Halving → "
+                    f"{finalists} finalists + Zoom ±{zoom_neighbors})",
                 ),
             },
             "smart_search": {
@@ -1332,6 +1496,7 @@ def plan(
                     generate=body.objective in JUDGED,
                     max_api_calls=body.per_query_calls,
                     task_generator=task_generator,
+                    locale=get_locale(),
                 )
                 if body.objective in JUDGED:
                     pregen_est = execution_plan(
@@ -1342,6 +1507,7 @@ def plan(
                         generate=False,
                         max_api_calls=body.per_query_calls,
                         task_generator=task_generator,
+                        locale=get_locale(),
                     )
                 if not estimate["can_run"]:
                     candidate["error"] = "; ".join(estimate["warnings"])
@@ -1398,7 +1564,12 @@ def plan(
     if body.validate_test and test:
         calls += max((d["max_calls_per_question"] or 0 for d in details), default=0) * len(test) * 2
     if runs > body.max_runs:
-        raise ValueError(f"Sono previste fino a {runs} run: aumenta il limite o riduci griglia e dataset")
+        raise ValueError(
+            tr(
+                f"Sono previste fino a {runs} run: aumenta il limite o riduci griglia e dataset",
+                f"Up to {runs} runs estimated: increase the limit or reduce the grid and dataset",
+            )
+        )
 
     est_cache_hits = 0
     if not body.ignore_cache:
@@ -1437,17 +1608,34 @@ def plan(
 
     warnings = []
     if len(dev) < 10:
-        warnings.append("Poche domande dev: il risultato può dipendere molto dagli esempi scelti.")
+        warnings.append(
+            tr(
+                "Poche domande dev: il risultato può dipendere molto dagli esempi scelti.",
+                "Few dev questions: results may depend heavily on the selected examples.",
+            )
+        )
     if not test:
-        warnings.append("Nessuna domanda test separata: la raccomandazione è misurata solo sul dataset dev.")
+        warnings.append(
+            tr(
+                "Nessuna domanda test separata: la raccomandazione è misurata solo sul dataset dev.",
+                "No held-out test questions: the recommendation is measured on the dev set only.",
+            )
+        )
     if any(d["prepares_chunking"] for d in details):
         warnings.append(
-            "Le nuove versioni di chunking sono preparate senza attivarle. Ricerca densa e "
-            "GraphRAG richiedono i relativi indici già pronti."
+            tr(
+                "Le nuove versioni di chunking sono preparate senza attivarle. Ricerca densa e "
+                "GraphRAG richiedono i relativi indici già pronti.",
+                "New chunking versions are built without activating them. Dense search and "
+                "GraphRAG require their corresponding indexes to be ready.",
+            )
         )
     if calls > body.max_api_calls:
         warnings.append(
-            "Il limite di richieste può fermare la ricerca prima di provare tutte le combinazioni."
+            tr(
+                "Il limite di richieste può fermare la ricerca prima di provare tutte le combinazioni.",
+                "The request limit may stop the search before testing all combinations.",
+            )
         )
     return (
         {
@@ -1738,7 +1926,10 @@ def search(
             "error": result.get("error") or (judgment or {}).get("error"),
         }
         if row["score"] is None and not row["error"]:
-            row["error"] = "La metrica scelta non è valutabile per questa risposta"
+            row["error"] = tr(
+                "La metrica scelta non è valutabile per questa risposta",
+                "The selected metric cannot be evaluated for this answer",
+            )
         _write_cached_trial(store, cache_key, row)
         emit(
             "trial_finished",
@@ -1822,7 +2013,7 @@ def search(
                     )
                     update(report)
                     checkpoint()
-                    if row.get("error") and "Budget complessivo" in row["error"]:
+                    if _is_budget_error(row.get("error")):
                         raise ConfigurationError(row["error"])
             except ConfigurationError:
                 raise
@@ -1860,7 +2051,10 @@ def search(
                 if record["id"] not in finalist_set:
                     if not record.get("error"):
                         record["pruned"] = True
-                        record["prune_reason"] = "Scartata nella potatura a 2 fasi (Fase 1)"
+                        record["prune_reason"] = tr(
+                            "Scartata nella potatura a 2 fasi (Fase 1)",
+                            "Pruned during 2-stage pruning (Stage 1)",
+                        )
                     update(report)
                     continue
                 checkpoint()
@@ -1957,9 +2151,11 @@ def search(
                 if ref_baseline
                 else None,
                 "basis": "dev",
-                "reason": (
+                "reason": tr(
                     "Migliore media sulla metrica scelta tra le varianti conformi ai vincoli; "
-                    "a parità preferisce il costo noto minore e la configurazione attuale."
+                    "a parità preferisce il costo noto minore e la configurazione attuale.",
+                    "Best average score on the selected metric among constraint-compliant variants; "
+                    "ties favor lower known cost and the current configuration.",
                 ),
             }
             if body.validate_test and test:
@@ -1982,27 +2178,42 @@ def search(
                         )
                         update(report)
                         checkpoint()
-                        if row.get("error") and "Budget complessivo" in row["error"]:
+                        if _is_budget_error(row.get("error")):
                             raise ConfigurationError(row["error"])
         elif evaluated:
             reasons = []
             if excluded_by["max_mean_ms"]:
                 reasons.append(
-                    f"latenza media > {body.constraints.max_mean_ms} ms ({excluded_by['max_mean_ms']})"
+                    tr(
+                        f"latenza media > {body.constraints.max_mean_ms} ms ({excluded_by['max_mean_ms']})",
+                        f"avg latency > {body.constraints.max_mean_ms} ms ({excluded_by['max_mean_ms']})",
+                    )
                 )
             if excluded_by["max_cost_usd"]:
                 reasons.append(
-                    f"costo medio > ${body.constraints.max_cost_usd} o sconosciuto "
-                    f"({excluded_by['max_cost_usd']})"
+                    tr(
+                        f"costo medio > ${body.constraints.max_cost_usd} o sconosciuto "
+                        f"({excluded_by['max_cost_usd']})",
+                        f"avg cost > ${body.constraints.max_cost_usd} or unknown "
+                        f"({excluded_by['max_cost_usd']})",
+                    )
                 )
             if excluded_by["max_error_rate"]:
                 reasons.append(
                     f"error rate > {body.constraints.max_error_rate} ({excluded_by['max_error_rate']})"
                 )
             report["no_winner_reason"] = (
-                "Nessuna configurazione rispetta tutti i vincoli impostati: "
-                + ", ".join(reasons or ["nessuna variante valutata valida"])
-                + ". Puoi comunque applicare manualmente una variante Pareto dalla tabella."
+                tr(
+                    "Nessuna configurazione rispetta tutti i vincoli impostati: ",
+                    "No configuration satisfies all constraints: ",
+                )
+                + ", ".join(
+                    reasons or [tr("nessuna variante valutata valida", "no valid evaluated variant")]
+                )
+                + tr(
+                    ". Puoi comunque applicare manualmente una variante Pareto dalla tabella.",
+                    ". You can still apply a Pareto variant manually from the table.",
+                )
             )
         report["status"] = "completed"
     except ExecutionCancelledError as error:
@@ -2010,7 +2221,7 @@ def search(
         report["error"] = str(error)
         report["best"] = None
     except ConfigurationError as error:
-        report["status"] = "budget_exhausted" if "Budget" in str(error) else "failed"
+        report["status"] = "budget_exhausted" if "budget" in str(error).lower() else "failed"
         report["error"] = str(error)
         report["best"] = None
     except Exception as error:
@@ -2060,7 +2271,10 @@ def install(
                     **previous,
                     "status": "interrupted",
                     "best": None,
-                    "error": "Il server è stato riavviato: le prove completate sono conservate.",
+                    "error": tr(
+                        "Il server è stato riavviato: le prove completate sono conservate.",
+                        "Server restarted: completed trials are preserved.",
+                    ),
                 },
             )
 
@@ -2113,7 +2327,7 @@ def install(
     @app.get("/api/experiments/{identifier}")
     def detail(identifier: str):
         if len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
-            raise HTTPException(404, "Esperimento non trovato")
+            raise HTTPException(404, tr("Esperimento non trovato", "Experiment not found"))
         with jobs_lock:
             job = exp_jobs.get(identifier)
         if job is not None:
@@ -2124,14 +2338,23 @@ def install(
                 return snapshot
         path = directory / f"{identifier}.json"
         if not path.is_file():
-            raise HTTPException(404, "Esperimento non presente in questo account")
+            raise HTTPException(
+                404,
+                tr("Esperimento non presente in questo account", "Experiment not found in this workspace"),
+            )
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeDecodeError):
-            raise HTTPException(404, "Esperimento corrotto o illeggibile") from None
+            raise HTTPException(
+                404, tr("Esperimento corrotto o illeggibile", "Experiment corrupted or unreadable")
+            ) from None
 
     @app.post("/api/experiments")
     def start(body: SearchRequest):
+        if not body.name.strip():
+            body = body.model_copy(
+                update={"name": tr("Confronto parametri", "Parameter comparison")}
+            )
         try:
             overview = plan(
                 body,
@@ -2145,11 +2368,19 @@ def install(
                 reranker=reranker,
             )[0]
             if not overview["can_run"]:
-                raise ValueError("Nessuna configurazione eseguibile nella griglia")
+                raise ValueError(
+                    tr("Nessuna configurazione eseguibile nella griglia", "No runnable configuration in grid")
+                )
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
         if locks.has_prefix("execution:") or not locks.try_acquire("experiment"):
-            raise HTTPException(409, "Attendi il completamento dell’esecuzione in corso")
+            raise HTTPException(
+                409,
+                tr(
+                    "Attendi il completamento dell’esecuzione in corso",
+                    "Wait for the current execution to finish",
+                ),
+            )
         identifier = uuid4().hex
         logs = store.root / "execution-events"
         logs.mkdir(exist_ok=True)
@@ -2230,7 +2461,13 @@ def install(
         with jobs_lock:
             job = exp_jobs.get(identifier)
         if job is None or job.get("finished"):
-            raise HTTPException(409, "Esperimento già terminato o server riavviato")
+            raise HTTPException(
+                409,
+                tr(
+                    "Esperimento già terminato o server riavviato",
+                    "Experiment already finished or server restarted",
+                ),
+            )
         job["cancel"].set()
         return {"cancel_requested": True}
 
@@ -2238,14 +2475,18 @@ def install(
     def recommendation(identifier: str, graph: Graph):
         report = detail(identifier)
         if report["status"] != "completed" or not report.get("best"):
-            raise HTTPException(409, "Non è disponibile una raccomandazione completa")
+            raise HTTPException(
+                409,
+                tr("Non è disponibile una raccomandazione completa", "No complete recommendation available"),
+            )
         original = Graph.model_validate(report["request"]["graph"])
         if original.semantic_hash() != graph.semantic_hash():
             raise HTTPException(
                 409,
-                (
+                tr(
                     "Il grafo è cambiato dopo l’esperimento: esegui un nuovo confronto prima di "
-                    "applicare la proposta"
+                    "applicare la proposta",
+                    "Graph changed after the experiment: run a new comparison before applying the proposal",
                 ),
             )
         best = Graph.model_validate(report["best"]["graph"])
@@ -2255,12 +2496,24 @@ def install(
     def apply_variant(identifier: str, body: ApplyVariantRequest):
         report = detail(identifier)
         if report.get("status") not in {"completed", "cancelled", "budget_exhausted", "interrupted"}:
-            raise HTTPException(409, "Attendi la conclusione dell'esperimento prima di applicare")
+            raise HTTPException(
+                409,
+                tr(
+                    "Attendi la conclusione dell'esperimento prima di applicare",
+                    "Wait for the experiment to finish before applying",
+                ),
+            )
         variants_list = report.get("variants") or []
         exp_mode = report.get("request", {}).get("mode", "single_graph")
         if body.variant_id is None:
             if report.get("status") != "completed" or not report.get("best"):
-                raise HTTPException(409, "Non è disponibile un vincitore automatico da applicare")
+                raise HTTPException(
+                    409,
+                    tr(
+                        "Non è disponibile un vincitore automatico da applicare",
+                        "No automatic winner available to apply",
+                    ),
+                )
             target_id = report["best"]["variant_id"]
             chosen = next((v for v in variants_list if v.get("id") == target_id), None)
             target_graph = Graph.model_validate(report["best"]["graph"])
@@ -2268,12 +2521,20 @@ def install(
         else:
             chosen = next((v for v in variants_list if v.get("id") == body.variant_id), None)
             if chosen is None:
-                raise HTTPException(404, "Variante non trovata nell'esperimento")
+                raise HTTPException(
+                    404, tr("Variante non trovata nell'esperimento", "Variant not found in experiment")
+                )
             summary = chosen.get("summary") or {}
             if chosen.get("error") or not (
                 summary.get("complete") or summary.get("scored_questions", 0) > 0
             ):
-                raise HTTPException(409, "La variante selezionata non è completata o contiene errori")
+                raise HTTPException(
+                    409,
+                    tr(
+                        "La variante selezionata non è completata o contiene errori",
+                        "Selected variant is incomplete or has errors",
+                    ),
+                )
             target_id = chosen["id"]
             target_graph = Graph.model_validate(chosen["graph"])
             label = chosen.get("label", target_id)
@@ -2284,7 +2545,11 @@ def install(
             original_raw = req_block["graph"]
         else:
             raise HTTPException(
-                409, "L'esperimento non contiene il grafo originale (interrotto prima dell'avvio)."
+                409,
+                tr(
+                    "L'esperimento non contiene il grafo originale (interrotto prima dell'avvio).",
+                    "Experiment does not contain the original graph (interrupted before starting).",
+                ),
             )
         original = Graph.model_validate(original_raw)
         drifted = original.semantic_hash() != body.graph.semantic_hash()

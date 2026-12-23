@@ -173,7 +173,7 @@ def test_llm_preflight_and_cancellation_preserve_previous_graph_and_cache(knowle
 def test_limits_do_not_publish_an_incomplete_graph(knowledge_lab):
     index, store, _ = knowledge_lab
     original, _ = build(index, store, BuildConfig(method="structure"))
-    with pytest.raises(ValueError, match="archi"):
+    with pytest.raises(ValueError, match="Edge limit"):
         build(index, store, BuildConfig(cooccurrence_window="chunk", max_edges=10))
     assert store.load_knowledge_graph(index_id=index.id).id == original.id
 
@@ -203,7 +203,7 @@ def test_invalid_json_shape_is_not_cached_and_retry_can_recover(knowledge_lab):
             return '{"entities": {}}', diagnostics
 
     config = BuildConfig(method="llm_open")
-    with pytest.raises(ValueError, match="entities e relations"):
+    with pytest.raises(ValueError, match="entities and relations"):
         build(index, store, config, generator=Malformed())
     assert build_plan(index, config, store)["missing_extractions"] == 1
     graph, report = build(index, store, config, generator=ExtractionModel())

@@ -7,6 +7,7 @@ import statistics
 from pathlib import Path
 
 from raglab.chunking import TokenCounter
+from raglab.i18n import tr
 from raglab.models import Hit, IndexSnapshot, Question, RetrievalConfig, SourceRange, digest
 from raglab.retrieval import BM25
 from raglab.storage import write_json
@@ -44,14 +45,19 @@ def load_questions(path: Path, index: IndexSnapshot) -> list[Question]:
     data = json.loads(path.read_text(encoding="utf-8"))
     questions = [Question.model_validate(q) for q in data["questions"]]
     if len({q.id for q in questions}) != len(questions):
-        raise ValueError("ID domande duplicati")
+        raise ValueError(tr("ID domande duplicati", "Duplicate question IDs"))
     documents = {d.id: d for d in index.documents}
     for question in questions:
         for group in question.evidence_sets:
             for evidence in group:
                 document = documents.get(evidence.document_id)
                 if document is None or evidence.end > len(document.text):
-                    raise ValueError(f"Evidenza non valida o corpus diverso: {question.id}")
+                    raise ValueError(
+                        tr(
+                            f"Evidenza non valida o corpus diverso: {question.id}",
+                            f"Invalid evidence or different corpus: {question.id}",
+                        )
+                    )
     return questions
 
 
@@ -66,10 +72,15 @@ def evaluate_retrieval(
     import time
 
     if counter.file_hash != index.tokenizer_hash:
-        raise ValueError("Tokenizer non compatibile con l'indice")
+        raise ValueError(
+            tr(
+                "Tokenizer non compatibile con l'indice",
+                "Tokenizer is not compatible with the index",
+            )
+        )
     selected = [q for q in questions if q.split == split]
     if not selected:
-        raise ValueError("Split vuoto")
+        raise ValueError(tr("Split vuoto", "Split is empty"))
     retriever = BM25(index.chunks)
     rows = []
     for question in selected:

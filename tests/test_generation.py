@@ -100,7 +100,7 @@ def test_budget_refuses_call_before_http(citations):
         pytest.fail("Il budget deve essere controllato prima della richiesta")
 
     adapter = OpenRouterGenerator(config(max_total_tokens=100), httpx.MockTransport(forbidden))
-    with pytest.raises(GenerationError, match="Budget"):
+    with pytest.raises(GenerationError, match="budget"):
         adapter.generate("question", "context", citations)
 
 
@@ -124,7 +124,7 @@ def test_truncated_response_is_rejected(citations):
             200, json={"choices": [{"finish_reason": "length", "message": {"content": "truncated"}}]}
         )
     )
-    with pytest.raises(GenerationError, match="incompleta"):
+    with pytest.raises(GenerationError, match="incomplete"):
         OpenRouterGenerator(config(), transport).generate("q", "ctx", citations)
 
 

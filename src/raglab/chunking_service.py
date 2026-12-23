@@ -9,6 +9,7 @@ from raglab.contextual_chunking import contextual_plan, contextualize_chunks
 from raglab.embeddings import OpenRouterEmbedder
 from raglab.engine import execute_graph
 from raglab.graphs import default_graphs
+from raglab.i18n import tr
 from raglab.models import IndexSnapshot, RetrievalConfig, digest
 from raglab.semantic_chunking import prepare_semantics, semantic_plan
 from raglab.storage import write_json
@@ -59,11 +60,70 @@ CATALOG = [
     ),
 ]
 
+CATALOG_EN = [
+    (
+        "tokens",
+        "Token windows",
+        "Fixed-size windows with exact token overlap. Reproducible baseline.",
+    ),
+    (
+        "characters",
+        "Character windows",
+        "Unicode character windows with an additional token cap and token overlap.",
+    ),
+    (
+        "sentences",
+        "Sentences",
+        "Groups whole sentences within the token budget; multilingual heuristic splitting.",
+    ),
+    (
+        "paragraphs",
+        "Paragraphs",
+        "Groups paragraphs separated by blank lines. Falls back to tokens for long paragraphs.",
+    ),
+    (
+        "recursive",
+        "Recursive",
+        "Splits by paragraphs, then lines, sentences, words, and finally tokens.",
+    ),
+    (
+        "structure",
+        "Structure-aware",
+        "Preserves Markdown heading hierarchy and blocks: prose, lists, tables, and code fences.",
+    ),
+    (
+        "code",
+        "Code-aware",
+        "Splits Markdown blocks and Python functions/classes via static AST. "
+        "Recursive fallback for other languages.",
+    ),
+    (
+        "semantic",
+        "Semantic",
+        "Boundaries from cosine distances between sentence groups using cached embeddings.",
+    ),
+    (
+        "parent_child",
+        "Parent–child",
+        "Indexes small child chunks and retrieves the broader parent as context. "
+        "Shared parents are deduplicated.",
+    ),
+    (
+        "sentence_window",
+        "Sentence window",
+        "Indexes each sentence and adds surrounding sentences to context within a separate budget.",
+    ),
+]
 
-def catalog():
+
+def catalog(locale: str | None = None):
+    from raglab.i18n import get_locale, normalize_locale
+
+    resolved = normalize_locale(locale) if locale is not None else get_locale()
+    entries = CATALOG if resolved == "it" else CATALOG_EN
     return [
         {"id": key, "label": label, "description": description, "paid": key == "semantic"}
-        for key, label, description in CATALOG
+        for key, label, description in entries
     ]
 
 
@@ -85,7 +145,9 @@ def preflight(index, config, counter, store, embedder, budget):
         counter.file_hash != index.tokenizer_hash
         or config.tokenizer_revision != index.chunk_config.tokenizer_revision
     ):
-        raise ValueError("Tokenizer diverso dall'indice di partenza")
+        raise ValueError(
+            tr("Tokenizer diverso dall'indice di partenza", "Tokenizer does not match the source index")
+        )
     if config.strategy == "semantic":
         plan = semantic_plan(index.documents, config, counter, store, embedder.config, budget)
         result = {k: v for k, v in plan.items() if k != "batches"}
@@ -115,7 +177,7 @@ def preflight(index, config, counter, store, embedder, budget):
 
 def make_snapshot(documents, chunks, config, counter, store, graph, audit, embedder=None, *, persist=True):
     if not chunks:
-        raise ValueError("Nessun chunk indicizzabile")
+        raise ValueError(tr("Nessun chunk indicizzabile", "No indexable chunks"))
     collection_id = digest([d.id for d in documents])
     identity = {
         "collection": collection_id,
@@ -153,7 +215,7 @@ def make_snapshot(documents, chunks, config, counter, store, graph, audit, embed
             store.save_index(result)
         else:
             if previous.chunks != result.chunks or previous.documents != result.documents:
-                raise ValueError("Collisione tra versioni dell'indice")
+                raise ValueError(tr("Collisione tra versioni dell'indice", "Index version collision"))
             result = previous
     return result
 
@@ -178,12 +240,19 @@ def chunk_job(
         counter.file_hash != index.tokenizer_hash
         or config.tokenizer_revision != index.chunk_config.tokenizer_revision
     ):
-        raise ValueError("Tokenizer diverso dall'indice di partenza")
+        raise ValueError(
+            tr("Tokenizer diverso dall'indice di partenza", "Tokenizer does not match the source index")
+        )
     documents = list(index.documents)
     if preview:
         documents = [d for d in documents if d.name == document_name]
         if not documents:
-            raise ValueError("Scegli un documento presente nell'indice per l'anteprima")
+            raise ValueError(
+                tr(
+                    "Scegli un documento presente nell'indice per l'anteprima",
+                    "Choose a document present in the index to preview",
+                )
+            )
     actual_embedder = (embedder or OpenRouterEmbedder(store=store)) if config.strategy == "semantic" else None
     job_id = uuid4().hex
     audit = {

@@ -299,7 +299,7 @@ export function DeployExportModal({
         kind === 'docker' ? `${slug}-docker-snapshot.zip` : `${slug}-python-standalone.zip`;
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-UI-Locale': locale },
         body: JSON.stringify(payload),
       });
       if (!response.ok) {
@@ -335,7 +335,7 @@ export function DeployExportModal({
   const curlSnippet = [
     `curl -X POST http://localhost:${safePort}/invoke \\`,
     '  -H "Content-Type: application/json" \\',
-    '  -d \'{"question": "Quali sono i punti principali?"}\'',
+    `  -d '{"question": "${locale === 'it' ? 'Quali sono i punti principali?' : 'What are the key points?'}"}'`,
   ].join('\n');
   const selectedFile =
     preview?.standalone_python.files.find(f => f.path === activeFile) ||

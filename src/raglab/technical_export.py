@@ -31,7 +31,7 @@ from raglab.url_credentials import public_url
 
 
 class ExportRequest(Contract):
-    name: str = Field(default="La mia pipeline", max_length=100)
+    name: str = Field(default="My pipeline", max_length=100)
     graph: Graph
     index_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     conversation_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
@@ -397,7 +397,7 @@ def _resolve_last_run(store, run_id: str | None):
     return None
 
 
-def _last_run_rows(store, run_id: str | None, locale: str = "it"):
+def _last_run_rows(store, run_id: str | None, locale: str = "en"):
     rows = ["", _tr(locale, "## Riepilogo ultima run", "## Last run summary"), ""]
     report = _resolve_last_run(store, run_id)
     if report is None:

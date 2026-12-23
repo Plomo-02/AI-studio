@@ -210,7 +210,7 @@ def test_semantic_preflight_blocks_whole_job_before_first_paid_call(lab, tmp_pat
     base, store, counter = semantic_index(lab, tmp_path)
     embedder = TopicEmbedder(batch_size=1)
     config = ChunkConfig(strategy="semantic", max_tokens=128, overlap=0, semantic_min_tokens=8)
-    with pytest.raises(ValueError, match="limite"):
+    with pytest.raises(ValueError, match="limit"):
         chunk_job(
             base, config, counter, store, embedder=embedder, budget={"max_calls": 1, "max_tokens": 500000}
         )

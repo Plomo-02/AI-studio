@@ -41,21 +41,21 @@ describe('api client', () => {
     await expect(api.post<{ ok: string }>('/api/query', { question: 'ciao' })).resolves.toEqual({ ok: 'post' });
     expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/query', expect.objectContaining({
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-UI-Locale': 'en' },
       body: JSON.stringify({ question: 'ciao' }),
     }));
 
     await expect(api.put<{ ok: string }>('/api/graphs/1', { name: 'v2' })).resolves.toEqual({ ok: 'put' });
     expect(fetchMock).toHaveBeenNthCalledWith(3, '/api/graphs/1', expect.objectContaining({
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-UI-Locale': 'en' },
       body: JSON.stringify({ name: 'v2' }),
     }));
 
     await expect(api.patch<{ ok: string }>('/api/graphs/1', { name: 'v3' })).resolves.toEqual({ ok: 'patch' });
     expect(fetchMock).toHaveBeenNthCalledWith(4, '/api/graphs/1', expect.objectContaining({
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-UI-Locale': 'en' },
       body: JSON.stringify({ name: 'v3' }),
     }));
 
@@ -71,11 +71,33 @@ describe('api client', () => {
     expect(uploadInit?.method).toBe('POST');
     expect(uploadInit?.body).toBe(form);
     expect(new Headers(uploadInit?.headers).has('Content-Type')).toBe(false);
+    expect(new Headers(uploadInit?.headers).get('X-UI-Locale')).toBe('en');
 
     await expect(api.text('/api/executions/abc/logs')).resolves.toBe('line1\nline2\n');
     expect(fetchMock).toHaveBeenNthCalledWith(7, '/api/executions/abc/logs', expect.objectContaining({
       method: 'GET',
+      headers: { 'X-UI-Locale': 'en' },
     }));
+
+    const previousDocument = globalThis.document;
+    Object.defineProperty(globalThis, 'document', {
+      value: { documentElement: { lang: 'it' } },
+      configurable: true,
+    });
+    try {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: 'it' }));
+      await expect(api.get<{ ok: string }>('/api/status')).resolves.toEqual({ ok: 'it' });
+      expect(fetchMock).toHaveBeenNthCalledWith(8, '/api/status', expect.objectContaining({
+        method: 'GET',
+        headers: { 'X-UI-Locale': 'it' },
+      }));
+    } finally {
+      if (previousDocument === undefined) {
+        delete (globalThis as { document?: unknown }).document;
+      } else {
+        Object.defineProperty(globalThis, 'document', { value: previousDocument, configurable: true });
+      }
+    }
 
     expect(apiRequest).toBeTypeOf('function');
     expect(ApiError).toBeTypeOf('function');

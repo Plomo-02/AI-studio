@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validat
 from raglab.config import LocalExecutionDisabledError, is_local_execution_enabled, require_local_execution
 from raglab.generation import GenerationError
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.secrets import SecretStore
 from raglab.storage import write_json
 
@@ -76,7 +77,12 @@ def tool_headers(schema, arguments):
                 or name.casefold() in seen
                 or value.get("type") not in {"string", "integer", "boolean"}
             ):
-                raise ValueError("Annotazione header MCP non valida nello schema dello strumento")
+                raise ValueError(
+                    tr(
+                        "Annotazione header MCP non valida nello schema dello strumento",
+                        "Invalid MCP header annotation in tool schema",
+                    )
+                )
             seen.add(name.casefold())
             fields.append((name, path, value["type"]))
         for key, child in value.items():
@@ -102,7 +108,12 @@ def tool_headers(schema, arguments):
             or (kind == "boolean" and type(value) is not bool)
             or (kind == "string" and not isinstance(value, str))
         ):
-            raise ValueError("Tipo del parametro MCP non compatibile con l'header dichiarato")
+            raise ValueError(
+                tr(
+                    "Tipo del parametro MCP non compatibile con l'header dichiarato",
+                    "MCP parameter type is incompatible with the declared header",
+                )
+            )
         result["Mcp-Param-" + name] = header_value(value)
     return result
 
@@ -121,22 +132,52 @@ def _normalize_env_json(raw: Any) -> str:
         try:
             parsed = json.loads(text)
         except json.JSONDecodeError as error:
-            raise ValueError(f"Variabili ambiente MCP non valide (JSON richiesto): {error.msg}") from None
+            raise ValueError(
+                tr(
+                    f"Variabili ambiente MCP non valide (JSON richiesto): {error.msg}",
+                    f"Invalid MCP environment variables (JSON required): {error.msg}",
+                )
+            ) from None
     else:
-        raise ValueError("Le variabili ambiente MCP devono essere un oggetto JSON chiave->valore")
+        raise ValueError(
+            tr(
+                "Le variabili ambiente MCP devono essere un oggetto JSON chiave->valore",
+                "MCP environment variables must be a key->value JSON object",
+            )
+        )
 
     if not isinstance(parsed, dict):
-        raise ValueError("Le variabili ambiente MCP devono essere un oggetto JSON chiave->valore")
+        raise ValueError(
+            tr(
+                "Le variabili ambiente MCP devono essere un oggetto JSON chiave->valore",
+                "MCP environment variables must be a key->value JSON object",
+            )
+        )
     normalized: dict[str, str] = {}
     for key, val in parsed.items():
         if not isinstance(key, str) or not key.strip() or "=" in key or "\x00" in key:
-            raise ValueError(f"Nome variabile ambiente MCP non valido: {key!r}")
+            raise ValueError(
+                tr(
+                    f"Nome variabile ambiente MCP non valido: {key!r}",
+                    f"Invalid MCP environment variable name: {key!r}",
+                )
+            )
         if not isinstance(val, str) or "\x00" in val:
-            raise ValueError(f"Il valore della variabile ambiente {key!r} deve essere una stringa")
+            raise ValueError(
+                tr(
+                    f"Il valore della variabile ambiente {key!r} deve essere una stringa",
+                    f"Environment variable value for {key!r} must be a string",
+                )
+            )
         normalized[key.strip()] = val
     encoded = json.dumps(normalized, ensure_ascii=False, allow_nan=False)
     if len(encoded.encode("utf-8")) > 16384:
-        raise ValueError("Variabili ambiente MCP oltre il limite di 16 KiB")
+        raise ValueError(
+            tr(
+                "Variabili ambiente MCP oltre il limite di 16 KiB",
+                "MCP environment variables exceed the 16 KiB limit",
+            )
+        )
     return encoded
 
 
@@ -166,7 +207,12 @@ class Connection(BaseModel):
             or url.password
             or url.fragment
         ):
-            raise ValueError("Inserisci un endpoint MCP HTTP/HTTPS senza credenziali nell’URL")
+            raise ValueError(
+                tr(
+                    "Inserisci un endpoint MCP HTTP/HTTPS senza credenziali nell’URL",
+                    "Enter an HTTP/HTTPS MCP endpoint without credentials in the URL",
+                )
+            )
         return value
 
     @field_validator("env", mode="before")
@@ -180,7 +226,9 @@ class Connection(BaseModel):
         cleaned: list[str] = []
         for item in value:
             if not isinstance(item, str) or len(item) > 1000 or "\x00" in item:
-                raise ValueError("Argomento MCP stdio non valido")
+                raise ValueError(
+                    tr("Argomento MCP stdio non valido", "Invalid MCP stdio argument")
+                )
             cleaned.append(item)
         return cleaned
 
@@ -191,10 +239,20 @@ class Connection(BaseModel):
         else:
             self.command = self.command.strip()
             if not self.command or "\x00" in self.command:
-                raise ValueError("Inserisci il comando da eseguire per la connessione MCP stdio")
+                raise ValueError(
+                    tr(
+                        "Inserisci il comando da eseguire per la connessione MCP stdio",
+                        "Enter the command to execute for the MCP stdio connection",
+                    )
+                )
             self.cwd = self.cwd.strip()
             if "\x00" in self.cwd:
-                raise ValueError("Directory di lavoro MCP stdio non valida")
+                raise ValueError(
+                    tr(
+                        "Directory di lavoro MCP stdio non valida",
+                        "Invalid MCP stdio working directory",
+                    )
+                )
             self.url = ""
             self.auth = "bearer"
         return self
@@ -208,25 +266,30 @@ def _directory(store):
 
 def connection(store, identifier, *, private=False):
     if not identifier or len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
-        raise ValueError("Seleziona una connessione MCP")
+        raise ValueError(tr("Seleziona una connessione MCP", "Select an MCP connection"))
     path = _directory(store) / f"{identifier}.json"
     if not path.is_file():
-        raise ValueError("Connessione MCP non presente in questo account")
+        raise ValueError(
+            tr(
+                "Connessione MCP non presente in questo account",
+                "MCP connection not found in this workspace",
+            )
+        )
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict) or not isinstance(value.get("name"), str) or value.get("id") not in {
         None,
         identifier,
     }:
-        raise ValueError("Connessione MCP non valida")
+        raise ValueError(tr("Connessione MCP non valida", "Invalid MCP connection"))
     transport = value.get("transport", "http")
     if transport not in {"http", "stdio"}:
-        raise ValueError("Trasporto MCP non valido")
+        raise ValueError(tr("Trasporto MCP non valido", "Invalid MCP transport"))
     if transport == "http" and not isinstance(value.get("url"), str):
-        raise ValueError("Connessione MCP non valida")
+        raise ValueError(tr("Connessione MCP non valida", "Invalid MCP connection"))
     if transport == "stdio" and (
         not isinstance(value.get("command"), str) or not value["command"].strip()
     ):
-        raise ValueError("Connessione MCP stdio non valida")
+        raise ValueError(tr("Connessione MCP stdio non valida", "Invalid MCP stdio connection"))
 
     value.setdefault("id", identifier)
     value.setdefault("transport", "http")
@@ -388,14 +451,19 @@ class StdioMCPClient:
         require_local_execution("connessioni MCP stdio", explicit=self.allow_local_execution)
         command = str(self.config.get("command") or "").strip()
         if not command:
-            raise ValueError("Comando MCP stdio mancante")
+            raise ValueError(tr("Comando MCP stdio mancante", "Missing MCP stdio command"))
         args = [str(item) for item in (self.config.get("args") or [])]
         cwd_raw = str(self.config.get("cwd") or "").strip()
         cwd: str | None = None
         if cwd_raw:
             cwd_path = Path(cwd_raw)
             if not cwd_path.is_dir():
-                raise ValueError(f"Directory di lavoro MCP stdio non trovata: {cwd_raw}")
+                raise ValueError(
+                    tr(
+                        f"Directory di lavoro MCP stdio non trovata: {cwd_raw}",
+                        f"MCP stdio working directory not found: {cwd_raw}",
+                    )
+                )
             cwd = str(cwd_path)
 
         self._line_queue = queue.Queue()
@@ -414,7 +482,12 @@ class StdioMCPClient:
                 bufsize=0,
             )
         except OSError as error:
-            raise ValueError(f"Impossibile avviare il server MCP stdio ({command}): {error}") from None
+            raise ValueError(
+                tr(
+                    f"Impossibile avviare il server MCP stdio ({command}): {error}",
+                    f"Could not start MCP stdio server ({command}): {error}",
+                )
+            ) from None
 
         self._stdout_thread = threading.Thread(target=self._read_stdout, daemon=True)
         self._stderr_thread = threading.Thread(target=self._read_stderr, daemon=True)
@@ -493,7 +566,7 @@ class StdioMCPClient:
 
     def _send_and_receive(self, method: str, params: dict | None = None, *, notification: bool = False):
         if self._proc is None or self._proc.stdin is None:
-            raise ValueError("Processo MCP stdio non avviato")
+            raise ValueError(tr("Processo MCP stdio non avviato", "MCP stdio process not started"))
         self.sequence += 1
         identifier = self.sequence
         payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method, "params": dict(params or {})}
@@ -507,7 +580,12 @@ class StdioMCPClient:
         except OSError as error:
             stderr = self._stderr_snippet()
             suffix = f" ({stderr})" if stderr else ""
-            raise ValueError(f"Errore scrittura verso server MCP stdio: {error}{suffix}") from None
+            raise ValueError(
+                tr(
+                    f"Errore scrittura verso server MCP stdio: {error}{suffix}",
+                    f"Error writing to MCP stdio server: {error}{suffix}",
+                )
+            ) from None
 
         if notification:
             return {}, {"requests_attempted": 1, "cost": 0.0}
@@ -516,25 +594,50 @@ class StdioMCPClient:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ValueError(f"Timeout risposta server MCP stdio per '{method}'")
+                raise ValueError(
+                    tr(
+                        f"Timeout risposta server MCP stdio per '{method}'",
+                        f"MCP stdio server response timeout for '{method}'",
+                    )
+                )
             try:
                 line = self._line_queue.get(timeout=remaining)
             except queue.Empty:
-                raise ValueError(f"Timeout risposta server MCP stdio per '{method}'") from None
+                raise ValueError(
+                    tr(
+                        f"Timeout risposta server MCP stdio per '{method}'",
+                        f"MCP stdio server response timeout for '{method}'",
+                    )
+                ) from None
             if line is None:
                 stderr = self._stderr_snippet()
                 code = self._proc.poll()
                 detail = f" (exit={code}: {stderr})" if stderr else f" (exit={code})"
-                raise ValueError(f"Server MCP stdio chiuso prima della risposta{detail}")
+                raise ValueError(
+                    tr(
+                        f"Server MCP stdio chiuso prima della risposta{detail}",
+                        f"MCP stdio server closed before responding{detail}",
+                    )
+                )
             if len(line) > MAX_STDIO_LINE_BYTES:
-                raise ValueError("Risposta MCP stdio oltre il limite di 1 MiB")
+                raise ValueError(
+                    tr(
+                        "Risposta MCP stdio oltre il limite di 1 MiB",
+                        "MCP stdio response exceeds the 1 MiB limit",
+                    )
+                )
             text = line.decode("utf-8", errors="replace").strip()
             if not text:
                 continue
             try:
                 message = json.loads(text)
             except json.JSONDecodeError as error:
-                raise ValueError(f"Risposta JSON-RPC MCP stdio non valida: {error.msg}") from None
+                raise ValueError(
+                    tr(
+                        f"Risposta JSON-RPC MCP stdio non valida: {error.msg}",
+                        f"Invalid MCP stdio JSON-RPC response: {error.msg}",
+                    )
+                ) from None
             if not isinstance(message, dict):
                 continue
             if "id" not in message:
@@ -544,7 +647,7 @@ class StdioMCPClient:
             if "error" in message:
                 err_obj = message["error"]
                 err_msg = (
-                    err_obj.get("message", "errore del server")
+                    err_obj.get("message", tr("errore del server", "server error"))
                     if isinstance(err_obj, dict)
                     else str(err_obj)
                 )
@@ -565,7 +668,12 @@ class StdioMCPClient:
         )
         negotiated = result.get("protocolVersion") if isinstance(result, dict) else None
         if negotiated not in SUPPORTED_STDIO_PROTOCOLS:
-            raise ValueError("Versione MCP stdio non compatibile: cambia il protocollo della connessione")
+            raise ValueError(
+                tr(
+                    "Versione MCP stdio non compatibile: cambia il protocollo della connessione",
+                    "Incompatible MCP stdio version: change the connection protocol",
+                )
+            )
         self._send_and_receive("notifications/initialized", {}, notification=True)
         self._initialized = True
 
@@ -612,7 +720,9 @@ class StdioMCPClient:
                 cursor = page.get("nextCursor")
                 if not cursor:
                     return result
-            raise ValueError("Catalogo MCP oltre il limite di pagine")
+            raise ValueError(
+                tr("Catalogo MCP oltre il limite di pagine", "MCP catalog exceeds the page limit")
+            )
         except LocalExecutionDisabledError:
             raise
         except (OSError, ValueError, TimeoutError) as error:
@@ -688,7 +798,12 @@ class MCPClient:
                         for line in response.iter_lines():
                             size += len(line)
                             if size > 1024 * 1024:
-                                raise ValueError("Risposta MCP oltre il limite di 1 MiB")
+                                raise ValueError(
+                                    tr(
+                                        "Risposta MCP oltre il limite di 1 MiB",
+                                        "MCP response exceeds the 1 MiB limit",
+                                    )
+                                )
                             if line.startswith("data:"):
                                 event.append(line[5:].lstrip())
                             elif not line and event:
@@ -701,13 +816,24 @@ class MCPClient:
                         for chunk in response.iter_bytes():
                             size += len(chunk)
                             if size > 1024 * 1024:
-                                raise ValueError("Risposta MCP oltre il limite di 1 MiB")
+                                raise ValueError(
+                                    tr(
+                                        "Risposta MCP oltre il limite di 1 MiB",
+                                        "MCP response exceeds the 1 MiB limit",
+                                    )
+                                )
                             data.append(chunk)
                         data = json.loads(b"".join(data))
                     if not isinstance(data, dict) or data.get("id") != identifier:
-                        raise ValueError("Risposta MCP senza ID corrispondente")
+                        raise ValueError(
+                            tr(
+                                "Risposta MCP senza ID corrispondente",
+                                "MCP response is missing a matching ID",
+                            )
+                        )
                     if "error" in data:
-                        raise ValueError("MCP: " + str(data["error"].get("message", "errore del server")))
+                        err_text = str(data["error"].get("message", tr("errore del server", "server error")))
+                        raise ValueError("MCP: " + err_text)
                     return data.get("result", {}), {"requests_attempted": 1, "cost": 0.0}
 
         def tracked():
@@ -716,7 +842,10 @@ class MCPClient:
             except (httpx.HTTPError, ValueError) as error:
                 failure = getattr(getattr(error, "response", None), "status_code", type(error).__name__)
                 message = (
-                    f"Server MCP non raggiungibile o richiesta rifiutata ({failure})"
+                    tr(
+                        f"Server MCP non raggiungibile o richiesta rifiutata ({failure})",
+                        f"MCP server unreachable or request rejected ({failure})",
+                    )
                     if isinstance(error, httpx.HTTPError)
                     else str(error)[:1000]
                 )
@@ -739,7 +868,12 @@ class MCPClient:
                 },
             )
             if result.get("protocolVersion") not in SUPPORTED_HTTP_PROTOCOLS:
-                raise ValueError("Versione MCP non compatibile: cambia il protocollo della connessione")
+                raise ValueError(
+                    tr(
+                        "Versione MCP non compatibile: cambia il protocollo della connessione",
+                        "Incompatible MCP version: change the connection protocol",
+                    )
+                )
             self.config = {**self.config, "protocol": result["protocolVersion"]}
             self.rpc("notifications/initialized", notification=True)
         result, cursor = [], None
@@ -749,12 +883,14 @@ class MCPClient:
             cursor = page.get("nextCursor")
             if not cursor:
                 return result
-        raise ValueError("Catalogo MCP oltre il limite di pagine")
+        raise ValueError(
+            tr("Catalogo MCP oltre il limite di pagine", "MCP catalog exceeds the page limit")
+        )
 
 
 def calculator(expression):
     if not isinstance(expression, str) or len(expression) > 300:
-        raise ValueError("Espressione non valida")
+        raise ValueError(tr("Espressione non valida", "Invalid expression"))
     operations = {
         ast.Add: operator.add,
         ast.Sub: operator.sub,
@@ -771,9 +907,14 @@ def calculator(expression):
         if isinstance(node, ast.BinOp) and type(node.op) in operations:
             value = operations[type(node.op)](evaluate(node.left), evaluate(node.right))
             if abs(value) > 1e100:
-                raise ValueError("Risultato oltre il limite")
+                raise ValueError(tr("Risultato oltre il limite", "Result exceeds limit"))
             return value
-        raise ValueError("Sono ammessi soltanto numeri e operazioni aritmetiche semplici")
+        raise ValueError(
+            tr(
+                "Sono ammessi soltanto numeri e operazioni aritmetiche semplici",
+                "Only numbers and basic arithmetic operations are allowed",
+            )
+        )
 
     return evaluate(ast.parse(expression, mode="eval").body)
 

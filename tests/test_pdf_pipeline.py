@@ -217,7 +217,7 @@ def test_markdown_tables_are_reconstructed_before_user_strategy_is_applied():
     elements = adapt_output("# Prezzi\n\n| Prodotto | Euro |\n| --- | --- |\n| Alpha | 10 |", "markdown")
     table = next(e for e in elements if e.kind == "table")
     assert "Prodotto: Alpha" in table_blocks(table.rows, ParseConfig())[0]
-    with pytest.raises(ValueError, match="campi"):
+    with pytest.raises(ValueError, match="fields"):
         adapt_output('[{"unknown":"invalid"}]', "json")
 
 

@@ -78,7 +78,7 @@ def test_registry_create_update_delete_and_token_is_never_public(lab, tmp_path):
     assert response.status_code == 200 and response.json()["has_token"]
     assert endpoint(store, identifier, private=True)["token"] == "private-endpoint-secret"
     assert client.post("/api/tools/endpoints", json=body).status_code == 422
-    with pytest.raises(ValueError, match="questo account"):
+    with pytest.raises(ValueError, match="this workspace"):
         endpoint(Store(tmp_path / "other-account"), identifier)
     response = client.post(f"/api/tools/endpoints/{identifier}", json={**body, "token": ""})
     assert not response.json()["has_token"] and not endpoint(store, identifier, private=True)["token"]
@@ -136,7 +136,7 @@ def test_agent_sees_selected_tool_schema_calls_python_endpoint_and_records_resul
     result = query(
         "Somma", base, store, counter, retrieval, graph=graph_for(), generate=True, task_generator=Agent()
     )
-    assert result["status"] == "failed" and "non collegato" in result["error"]
+    assert result["status"] == "failed" and "not attached" in result["error"]
     assert len(calls) == 1
 
 
@@ -206,7 +206,7 @@ def test_missing_endpoint_blocks_pipeline_before_agent_call(lab):
     from raglab.embeddings import EmbeddingConfig
 
     plan = execution_plan(graph_for("f" * 32), base, store, EmbeddingConfig(), generate=True)
-    assert not plan["can_run"] and "Tool personalizzato" in " ".join(plan["warnings"])
+    assert not plan["can_run"] and "Custom HTTP tool" in " ".join(plan["warnings"])
 
 
 def test_schema_local_refs_work_and_external_refs_are_rejected():
@@ -221,7 +221,7 @@ def test_schema_local_refs_work_and_external_refs_are_rejected():
     with pytest.raises(ValueError):
         validate_arguments(tool.model_dump(), {"n": "two"})
     schema["properties"]["n"]["$ref"] = "http://localhost/private"
-    with pytest.raises(ValidationError, match="riferimenti"):
+    with pytest.raises(ValidationError, match="references"):
         EndpointTool(**values, input_schema=schema)
 
 

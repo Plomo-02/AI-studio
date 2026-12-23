@@ -722,7 +722,7 @@ def test_execution_plan_validates_inline_resources_and_dense_requirements(lab):
     for bad_params, expected_msg in [
         ({"skills": [{"skill_id": missing_id, "mode": "on_demand"}]}, "Skill"),
         ({"inline_tools": {"custom_python_tools": [missing_id]}}, "Python"),
-        ({"inline_tools": {"custom_endpoint_tools": [missing_id]}}, "Tool personalizzato"),
+        ({"inline_tools": {"custom_endpoint_tools": [missing_id]}}, "Custom HTTP tool"),
         ({"inline_mcp_connections": [{"connection_id": missing_id}]}, "MCP"),
     ]:
         bad_graph = Graph(

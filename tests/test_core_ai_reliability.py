@@ -446,7 +446,7 @@ def test_experiments_holdout_stops_immediately_on_budget_exhaustion(lab):
     )
     report = search(body, store, counter, EmbeddingConfig(), task_generator=agent)
     assert report["status"] == "budget_exhausted", report
-    assert "Budget complessivo" in report["error"]
+    assert "Experiment budget" in report["error"]
     assert report["best"] is None
     assert agent.calls == report["budget"]["requests_reserved"] == 9
     # Must stop on the 1st holdout trial rather than running remaining test questions or 2nd candidate.

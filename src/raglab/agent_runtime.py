@@ -8,6 +8,7 @@ from raglab.agent_prompts import build_agent_payload
 from raglab.agent_tools import MCPClient, calculator, connection, tool_headers
 from raglab.endpoint_tools import call_endpoint, endpoint
 from raglab.generation import GenerationError
+from raglab.i18n import tr
 from raglab.models import Answer, Hit, RetrievalConfig
 from raglab.observability import traced
 from raglab.pipeline import json_task
@@ -160,12 +161,22 @@ class Toolset:
     def call(self, name, arguments):
         checkpoint()
         if name not in self.catalog or not isinstance(arguments, dict):
-            raise ValueError("Strumento non collegato, non consentito o argomenti non validi")
+            raise ValueError(
+                tr(
+                    "Strumento non collegato, non consentito o argomenti non validi",
+                    "Tool not attached, not allowed, or invalid arguments",
+                )
+            )
         emit("tool_started", node_id=self.ledger.node_id, tool=name)
         if name == "search":
             value = arguments.get("query")
             if not isinstance(value, str) or not value.strip() or len(value) > 4000:
-                raise ValueError("La ricerca richiede una query testuale di massimo 4000 caratteri")
+                raise ValueError(
+                    tr(
+                        "La ricerca richiede una query testuale di massimo 4000 caratteri",
+                        "Search requires a text query of at most 4000 characters",
+                    )
+                )
             hits, _ = retrieve(self.index, self.store, value, self.retrieval_config, self.embedder)
             self.hits.extend(hits)
             result = [
@@ -175,7 +186,12 @@ class Toolset:
         elif name == "read_document":
             doc = next((d for d in self.index.documents if d.name == arguments.get("name")), None)
             if doc is None:
-                raise ValueError("Documento non presente nell'indice collegato")
+                raise ValueError(
+                    tr(
+                        "Documento non presente nell'indice collegato",
+                        "Document not found in the attached index",
+                    )
+                )
             self.hits.extend(
                 Hit(chunk=chunk, score=1.0)
                 for chunk in self.index.chunks
@@ -187,11 +203,16 @@ class Toolset:
         elif name == "load_skill":
             skill_name = arguments.get("name")
             if not isinstance(skill_name, str) or not skill_name.strip():
-                raise ValueError("Specifica il nome della skill da caricare")
+                raise ValueError(
+                    tr("Specifica il nome della skill da caricare", "Specify the skill name to load")
+                )
             skill = self.on_demand_skills.get(skill_name.strip())
             if skill is None:
                 raise ValueError(
-                    f"Skill '{skill_name}' non collegata o non disponibile on-demand per questo agente"
+                    tr(
+                        f"Skill '{skill_name}' non collegata o non disponibile on-demand per questo agente",
+                        f"Skill '{skill_name}' is not attached or unavailable on-demand for this agent",
+                    )
                 )
             result = {
                 "name": skill["name"],
@@ -216,7 +237,7 @@ class Toolset:
             )
             if result.get("isError"):
                 raise ValueError(
-                    "Errore dello strumento MCP: "
+                    tr("Errore dello strumento MCP: ", "MCP tool error: ")
                     + json.dumps(result.get("content", []), ensure_ascii=False)[:1000]
                 )
         record = {"tool": name, "arguments": arguments, "result": result}
@@ -591,7 +612,9 @@ def _execute_agent_steps(
             if not isinstance(value, dict):
                 raise ValueError
         except (ValueError, TypeError):
-            raise GenerationError("L'agente ha restituito JSON non valido") from None
+            raise GenerationError(
+                tr("L'agente ha restituito JSON non valido", "The agent returned invalid JSON")
+            ) from None
         # Retain only public decisions, never provider reasoning fields. This also
         # survives a later validation error and explains why a final was rejected.
         responses.append(
@@ -626,7 +649,12 @@ def _execute_agent_steps(
         value, ctx = request("act")
         if value.get("action") == "tool":
             if len(tools.calls) >= config.max_tool_calls:
-                raise GenerationError("Limite di chiamate strumenti raggiunto nel nodo agente")
+                raise GenerationError(
+                    tr(
+                        "Limite di chiamate strumenti raggiunto nel nodo agente",
+                        "Tool call limit reached in agent node",
+                    )
+                )
             observation = tools.call(value.get("tool"), value.get("arguments"))
             history.append({"tool": value["tool"], "observation": observation})
             steps.append({"step": step + 1, "action": "tool", "tool": value["tool"]})
@@ -636,16 +664,25 @@ def _execute_agent_steps(
             or not isinstance(value.get("answer"), str)
             or not value["answer"].strip()
         ):
-            raise GenerationError("L'agente deve scegliere uno strumento o produrre una risposta finale")
+            raise GenerationError(
+                tr(
+                    "L'agente deve scegliere uno strumento o produrre una risposta finale",
+                    "The agent must select a tool or produce a final answer",
+                )
+            )
         labels = value.get("citations", [])
         available = {c.label: c for c in ctx["citations"]}
         if not isinstance(labels, list) or any(
             not isinstance(label, str) or label not in available for label in labels
         ):
-            raise GenerationError("L'agente ha citato fonti non disponibili")
+            raise GenerationError(
+                tr("L'agente ha citato fonti non disponibili", "The agent cited unavailable sources")
+            )
         abstained = value.get("abstained", False)
         if type(abstained) is not bool or (abstained and labels):
-            raise GenerationError("Stato di astensione dell'agente non valido")
+            raise GenerationError(
+                tr("Stato di astensione dell'agente non valido", "Invalid agent abstention state")
+            )
         calculation = (
             config.citation_policy == "corpus_or_calculator"
             and kind != "self_rag"
@@ -657,7 +694,12 @@ def _execute_agent_steps(
             and not abstained
             and not calculation
         ):
-            raise GenerationError("Questa risposta dell'agente richiede citazioni del corpus")
+            raise GenerationError(
+                tr(
+                    "Questa risposta dell'agente richiede citazioni del corpus",
+                    "This agent answer requires corpus citations",
+                )
+            )
         answer = Answer(
             text=value["answer"].strip(),
             abstained=abstained,
@@ -669,7 +711,9 @@ def _execute_agent_steps(
         if kind in {"self_rag", "reflection_agent"}:
             critique, _ = request("critique", {"draft": answer.text})
             if type(critique.get("supported")) is not bool or type(critique.get("retrieve")) is not bool:
-                raise GenerationError("Valutazione dell'agente non valida")
+                raise GenerationError(
+                    tr("Valutazione dell'agente non valida", "Invalid agent evaluation")
+                )
             critique_step = {
                 "action": "critique",
                 "supported": critique["supported"],
@@ -678,8 +722,9 @@ def _execute_agent_steps(
             }
             constraint = None
             if critique["retrieve"] and index is None:
-                constraint = (
-                    "Nessun indice collegato: impossibile eseguire la nuova ricerca richiesta dal revisore."
+                constraint = tr(
+                    "Nessun indice collegato: impossibile eseguire la nuova ricerca richiesta dal revisore.",
+                    "No index connected: cannot perform the new search requested by the reviewer.",
                 )
                 critique_step.update(
                     retrieve_blocked=True,
@@ -693,7 +738,10 @@ def _execute_agent_steps(
                 break
             if step + 1 >= config.max_steps:
                 answer = Answer(
-                    text="Non ho trovato una risposta sufficientemente supportata dopo la verifica.",
+                    text=tr(
+                        "Non ho trovato una risposta sufficientemente supportata dopo la verifica.",
+                        "I did not find a sufficiently supported answer after verification.",
+                    ),
                     abstained=True,
                 )
                 break
@@ -714,8 +762,16 @@ def _execute_agent_steps(
             continue
         break
     if answer is None:
-        raise GenerationError("L'agente non ha concluso entro il numero di passi impostato")
-    reason = f"{len(steps)} azioni interne · {len(tools.calls)} chiamate strumenti"
+        raise GenerationError(
+            tr(
+                "L'agente non ha concluso entro il numero di passi impostato",
+                "The agent did not finish within the configured step limit",
+            )
+        )
+    reason = tr(
+        f"{len(steps)} azioni interne · {len(tools.calls)} chiamate strumenti",
+        f"{len(steps)} internal actions · {len(tools.calls)} tool calls",
+    )
     if warnings:
         reason += " · " + "; ".join(warnings)
     return {

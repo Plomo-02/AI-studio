@@ -65,7 +65,14 @@ def resolve_graph_dependencies(graph: Graph, store) -> GraphDependencies:
             if node.library_revision_id:
                 revision = store.load_node_definition(node.library_revision_id)
                 if revision["definition_id"] != node.library_definition_id:
-                    raise ValueError("La revisione HTTP non corrisponde alla definizione selezionata")
+                    from raglab.i18n import tr
+
+                    raise ValueError(
+                        tr(
+                            "La revisione HTTP non corrisponde alla definizione selezionata",
+                            "The HTTP revision does not match the selected definition",
+                        )
+                    )
             tool = resolve_endpoint_revision(store, identifier, node.library_revision_id)
         except (ValueError, OSError) as error:
             endpoints[path] = str(error)

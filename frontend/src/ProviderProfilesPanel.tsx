@@ -1129,7 +1129,7 @@ export function ProviderProfilesPanel({
             <label>
               {tr('Dimensioni embedding (opzionale)', 'Embedding dimensions (optional)')}
               <input
-                aria-label="Dimensioni embedding avanzate"
+                aria-label={tr('Dimensioni embedding avanzate', 'Advanced embedding dimensions')}
                 type="number"
                 min={1}
                 max={65536}

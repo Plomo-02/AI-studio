@@ -10,6 +10,7 @@ import pypdfium2 as pdfium
 from pypdf import PdfReader, PdfWriter
 
 from raglab.generation import GenerationError
+from raglab.i18n import tr
 from raglab.models import Document, TextUnit, digest
 from raglab.parsing import MAX_FILE_BYTES, canonicalize
 from raglab.pdf_ai import OpenRouterParser
@@ -60,19 +61,22 @@ def image_candidates(page, tables, config):
 def inspect_pdf(raw, config):
     reader = PdfReader(io.BytesIO(raw))
     if reader.is_encrypted:
-        raise ValueError("PDF cifrato non supportato")
+        raise ValueError(tr("PDF cifrato non supportato", "Encrypted PDF is not supported"))
     if len(reader.pages) > config.max_pages:
         raise ValueError(
-            f"PDF con {len(reader.pages)} pagine oltre il limite {config.max_pages}; aumentare il limite"
+            tr(
+                f"PDF con {len(reader.pages)} pagine oltre il limite {config.max_pages}; aumentare il limite",
+                f"PDF has {len(reader.pages)} pages, exceeding limit {config.max_pages}; increase the limit",
+            )
         )
     if len(reader.pages) == 0:
-        raise ValueError("PDF senza pagine")
+        raise ValueError(tr("PDF senza pagine", "PDF has no pages"))
     return reader
 
 
 def parsing_plan(name, raw, config, store, attachments=None):
     if len(raw) > MAX_FILE_BYTES:
-        raise ValueError("File oltre 20 MiB")
+        raise ValueError(tr("File oltre 20 MiB", "File exceeds 20 MiB"))
     if not name.lower().endswith(".pdf"):
         from raglab.office_web_parsing import is_office_web, office_web_plan
 
@@ -95,7 +99,12 @@ def parsing_plan(name, raw, config, store, attachments=None):
             images = image_candidates(page, tables, config) if not remote else []
             calls = int(remote) + (len(images) if config.image_strategy not in {"skip", "caption"} else 0)
             if not text.strip() and not remote:
-                warnings.append(f"Pagina {i}: nessun testo; OCR disattivato")
+                warnings.append(
+                    tr(
+                        f"Pagina {i}: nessun testo; OCR disattivato",
+                        f"Page {i}: no text extracted; OCR disabled",
+                    )
+                )
             pages.append(
                 {
                     "page": i,
@@ -151,7 +160,7 @@ def parse_document(
     metadata=None,
 ):
     if len(raw) > MAX_FILE_BYTES:
-        raise ValueError("File oltre 20 MiB")
+        raise ValueError(tr("File oltre 20 MiB", "File exceeds 20 MiB"))
     if not name.lower().endswith(".pdf"):
         from raglab.office_web_parsing import is_office_web, parse_office_web
 
@@ -356,16 +365,26 @@ def parse_document(
                 entry["elements"] = len(units) - before
                 if not entry["elements"]:
                     entry["status"] = "empty"
-                    warnings.append(f"Pagina {number}: nessun elemento indicizzabile")
+                    warnings.append(
+                        tr(
+                            f"Pagina {number}: nessun elemento indicizzabile",
+                            f"Page {number}: no indexable elements",
+                        )
+                    )
             except (GenerationError, ValueError) as error:
                 entry.update(status="failed", error=str(error), elements=len(units) - before)
                 if config.on_error == "stop":
                     raise
-                warnings.append(f"Pagina {number}: {error}")
+                warnings.append(f"{tr('Pagina', 'Page')} {number}: {error}")
             finally:
                 page_reports.append(entry)
     if not text.strip():
-        raise ValueError("Nessun contenuto indicizzabile: abilitare OCR o scegliere un parser compatibile")
+        raise ValueError(
+            tr(
+                "Nessun contenuto indicizzabile: abilitare OCR o scegliere un parser compatibile",
+                "No indexable content: enable OCR or choose a compatible parser",
+            )
+        )
     report = {
         "version": VERSION,
         "config": config.model_dump(),

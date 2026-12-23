@@ -124,7 +124,7 @@ def test_artifact_integrity_and_safe_hashes(lab):
     hash_value = store.put_json({"immutable": True})
     assert json.loads(store.read_bytes(hash_value))["immutable"]
     (store.artifacts / hash_value).write_text("corrupted", encoding="utf-8")
-    with pytest.raises(ValueError, match="corrotto"):
+    with pytest.raises(ValueError, match="Corrupted"):
         store.read_bytes(hash_value)
-    with pytest.raises(ValueError, match="Hash"):
+    with pytest.raises(ValueError, match="hash"):
         store.read_bytes("../metadata.sqlite3")

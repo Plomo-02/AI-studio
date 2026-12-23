@@ -300,6 +300,9 @@ export function GraphStudio({
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [connectingPort, setConnectingPort] = useState<ConnectingPortInfo | null>(null);
   const [name, setName] = useState(() => tr('La mia pipeline', 'My pipeline'));
+  useEffect(() => {
+    setName(prev => (prev === 'La mia pipeline' || prev === 'My pipeline' ? tr('La mia pipeline', 'My pipeline') : prev));
+  }, [locale]);
   const [savedBaseline, setSavedBaseline] = useState<{ graph: Graph; name: string } | null>(null);
   const [versions, setVersions] = useState<GraphVersion[]>([]);
   const knownVersionIdsRef = useRef<Set<string>>(new Set());
@@ -500,14 +503,14 @@ export function GraphStudio({
   );
   const graph = useMemo<Graph>(() => {
     if (!strategySession) return canvasGraph;
-    const active = activeStrategyLevel(strategySession);
+    const active = activeStrategyLevel(strategySession, locale);
     return rootStrategyGraph(commitActiveStrategyGraph(
       strategySession,
       canvasGraph,
       selectedId,
       active.viewport,
     ));
-  }, [canvasGraph, strategySession, selectedId]);
+  }, [canvasGraph, strategySession, selectedId, locale]);
 
   const graphSig = useMemo(() => graphSignature(graph), [graph]);
   useEffect(() => {
@@ -626,8 +629,9 @@ export function GraphStudio({
         running,
         displayedRun,
         plan: activePlan,
+        locale,
       }),
-    [edges, projectedNodeStates, running, displayedRun, activePlan],
+    [edges, projectedNodeStates, running, displayedRun, activePlan, locale],
   );
   const disabled = locked || running || saving;
   const disabledRef = useRef(disabled);
@@ -762,7 +766,7 @@ export function GraphStudio({
       graphRef.current = canonicalGraph;
       const activeSession = strategySessionRef.current;
       if (activeSession) {
-        const viewport = rf.current?.getViewport() ?? activeStrategyLevel(activeSession).viewport;
+        const viewport = rf.current?.getViewport() ?? activeStrategyLevel(activeSession, localeRef.current).viewport;
         const activeSelection = canonicalGraph.nodes.some(node => node.id === selectedIdRef.current)
           ? selectedIdRef.current
           : '';
@@ -849,6 +853,7 @@ export function GraphStudio({
           ? summarizeAgentBadges(
               { ...n.data.definition.defaults, ...n.data.parameters },
               collectConnectedToolNodes(canvasGraph, n.id),
+              locale,
             )
           : undefined;
         return {
@@ -889,6 +894,7 @@ export function GraphStudio({
       indexSummaryMap,
       index?.id,
       openSettings,
+      locale,
     ],
   );
 
@@ -1388,7 +1394,7 @@ export function GraphStudio({
         !current.nodes.some(n => n.type === kind)
       ) {
         try {
-          const inserted = insertOptional(current, kind, definition);
+          const inserted = insertOptional(current, kind, definition, localeRef.current);
           const nextLayout = Object.keys(current.layout).length
             ? { ...current.layout, [kind]: { ...targetPos } }
             : inserted.layout;
@@ -1497,14 +1503,14 @@ export function GraphStudio({
         )
       : createStrategySession(graphRef.current, nodeId, viewport, strategyCacheRef.current);
     try {
-      const next = enterStrategy(current, nodeId, viewport);
+      const next = enterStrategy(current, nodeId, viewport, localeRef.current);
       const catalog = await api<{ nodes: NodeDefinition[] }>(`/api/graphs/catalog?locale=${localeRef.current}&scope=strategy`);
       if (disabledRef.current || selectedIdRef.current !== nodeId) return;
       strategyCatalogActiveRef.current = true;
       definitionsRef.current = catalog.nodes;
       setDefinitions(catalog.nodes);
       setStrategyNavigation(next);
-      const level = activeStrategyLevel(next);
+      const level = activeStrategyLevel(next, localeRef.current);
       activateHistory(strategyHistoryKey(next), level.graph);
       setSelectedId('');
       setSelectedEdge(null);
@@ -1528,11 +1534,11 @@ export function GraphStudio({
     historyRef.current?.commitPending(false);
     while (next.levels.length - 1 > targetLevel) {
       next = leaveStrategy(next) ?? next;
-      const parent = activeStrategyLevel(next);
+      const parent = activeStrategyLevel(next, localeRef.current);
       activateHistory(strategyHistoryKey(next), parent.graph);
       historyRef.current?.pushSnapshot(parent.graph);
     }
-    const target = activeStrategyLevel(next);
+    const target = activeStrategyLevel(next, localeRef.current);
     const exitingToRoot = targetLevel === 0;
     let catalog = definitionsRef.current;
     if (exitingToRoot) {
@@ -1594,15 +1600,15 @@ export function GraphStudio({
       let nested: StrategyEditorSession | null = null;
       if (ancestors.length) {
         nested = createStrategySession(rootGraph, rootLevel?.selectedNodeId ?? selectedIdRef.current, viewport, cached);
-        for (const ownerId of ancestors) nested = enterStrategy(nested, ownerId, activeStrategyLevel(nested).viewport);
+        for (const ownerId of ancestors) nested = enterStrategy(nested, ownerId, activeStrategyLevel(nested, localeRef.current).viewport, localeRef.current);
         nested = commitActiveStrategyGraph(
           nested,
-          activeStrategyLevel(nested).graph,
+          activeStrategyLevel(nested, localeRef.current).graph,
           nodeId,
-          activeStrategyLevel(nested).viewport,
+          activeStrategyLevel(nested, localeRef.current).viewport,
         );
         setStrategyNavigation(nested);
-        const level = activeStrategyLevel(nested);
+        const level = activeStrategyLevel(nested, localeRef.current);
         activateHistory(strategyHistoryKey(nested), level.graph);
         load(level.graph, catalog, { historyMode: 'none', fitView: false });
       } else {
@@ -1937,7 +1943,7 @@ export function GraphStudio({
       graphRef.current = nextGraph;
       const activeSession = strategySessionRef.current;
       if (activeSession) {
-        const viewport = rf.current?.getViewport() ?? activeStrategyLevel(activeSession).viewport;
+        const viewport = rf.current?.getViewport() ?? activeStrategyLevel(activeSession, localeRef.current).viewport;
         setStrategyNavigation(commitActiveStrategyGraph(activeSession, nextGraph, selectedId, viewport));
       }
       const base = definitionsRef.current.find(definition => definition.type === updatedNode.type);
@@ -1983,7 +1989,7 @@ export function GraphStudio({
       return;
     }
     try {
-      const next = renameNodeId(graphRef.current, selected.id, trimmed);
+      const next = renameNodeId(graphRef.current, selected.id, trimmed, localeRef.current);
       setRenameError('');
       load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
       setSelectedId(trimmed);

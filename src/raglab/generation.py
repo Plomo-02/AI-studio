@@ -9,6 +9,7 @@ import httpx
 from pydantic import Field, SecretStr
 
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.models import Answer, Citation, Contract
 from raglab.observability import traced
 from raglab.runtime import api_key, option
@@ -76,16 +77,36 @@ class LLMConfig(Contract):
     def from_env(cls) -> LLMConfig:
         key = api_key()
         if not key:
-            raise ConfigurationError("OpenRouter non configurato: OPENROUTER_API_KEY")
+            raise ConfigurationError(
+                tr(
+                    "OpenRouter non configurato: OPENROUTER_API_KEY",
+                    "OpenRouter is not configured: OPENROUTER_API_KEY",
+                )
+            )
         # Compatibilità con i comandi precedenti: un override non può uscire da OpenRouter.
         base_url = option("RAG_LLM_BASE_URL", "").strip().rstrip("/")
         if base_url and base_url != OPENROUTER_BASE_URL:
-            raise ConfigurationError("RAG_LLM_BASE_URL deve essere https://openrouter.ai/api/v1")
+            raise ConfigurationError(
+                tr(
+                    "RAG_LLM_BASE_URL deve essere https://openrouter.ai/api/v1",
+                    "RAG_LLM_BASE_URL must be https://openrouter.ai/api/v1",
+                )
+            )
         if option("RAG_LLM_ENABLE_THINKING", "").strip():
-            raise ConfigurationError("Sostituire RAG_LLM_ENABLE_THINKING con RAG_LLM_REASONING_ENABLED")
+            raise ConfigurationError(
+                tr(
+                    "Sostituire RAG_LLM_ENABLE_THINKING con RAG_LLM_REASONING_ENABLED",
+                    "Replace RAG_LLM_ENABLE_THINKING with RAG_LLM_REASONING_ENABLED",
+                )
+            )
         reasoning = option("RAG_LLM_REASONING_ENABLED", "false").strip().lower()
         if reasoning not in {"", "default", "true", "false"}:
-            raise ConfigurationError("RAG_LLM_REASONING_ENABLED deve essere true, false o default")
+            raise ConfigurationError(
+                tr(
+                    "RAG_LLM_REASONING_ENABLED deve essere true, false o default",
+                    "RAG_LLM_REASONING_ENABLED must be true, false, or default",
+                )
+            )
         providers = tuple(
             dict.fromkeys(
                 value.strip() for value in option("RAG_LLM_PROVIDERS", "").split(",") if value.strip()
@@ -103,7 +124,10 @@ class LLMConfig(Contract):
             )
         except ValueError:
             raise ConfigurationError(
-                "Configurazione LLM non valida: controllare modello, timeout e budget"
+                tr(
+                    "Configurazione LLM non valida: controllare modello, timeout e budget",
+                    "Invalid LLM configuration: check model, timeout, and budget",
+                )
             ) from None
 
 
@@ -134,7 +158,7 @@ def response_diagnostics(data: dict, *, provider_kind: str = "openrouter") -> di
             "cost": float(cost),
             "cost_currency": "USD",
             "cost_source": "provider_usage",
-            "cost_note": "Riportato dal provider",
+            "cost_note": tr("Riportato dal provider", "Reported by provider"),
         }
     return {
         "usage": usage,
@@ -144,7 +168,11 @@ def response_diagnostics(data: dict, *, provider_kind: str = "openrouter") -> di
         "cost": cost,
         "cost_currency": "USD" if cost is not None else None,
         "cost_source": "openrouter_usage" if cost is not None else None,
-        "cost_note": "Riportato da OpenRouter" if cost is not None else "Costo non riportato da OpenRouter",
+        "cost_note": (
+            tr("Riportato da OpenRouter", "Reported by OpenRouter")
+            if cost is not None
+            else tr("Costo non riportato da OpenRouter", "Cost not reported by OpenRouter")
+        ),
     }
 
 
@@ -236,7 +264,13 @@ class OpenRouterGenerator:
             if not isinstance(text, str) or not text.strip():
                 raise ValueError
         except (ValueError, TypeError):
-            raise GenerationError("JSON generativo non valido nella risposta diretta", diagnostics) from None
+            raise GenerationError(
+                tr(
+                    "JSON generativo non valido nella risposta diretta",
+                    "Invalid generated JSON in direct response",
+                ),
+                diagnostics,
+            ) from None
         return GenerationResult(
             answer=Answer(text=text.strip(), abstained=False, citations=()),
             usage=diagnostics.get("usage") or {},
@@ -280,7 +314,12 @@ class OpenRouterGenerator:
                 payload["reasoning"] = {"enabled": self.config.reasoning_enabled}
             if self.config.reasoning_effort is not None:
                 if self.config.reasoning_enabled is False:
-                    raise ConfigurationError("reasoning_effort richiede ragionamento attivo o predefinito")
+                    raise ConfigurationError(
+                        tr(
+                            "reasoning_effort richiede ragionamento attivo o predefinito",
+                            "reasoning_effort requires reasoning to be enabled or default",
+                        )
+                    )
                 payload.setdefault("reasoning", {})["effort"] = self.config.reasoning_effort
             if self.config.providers:
                 payload["provider"]["only"] = list(self.config.providers)
@@ -301,7 +340,11 @@ class OpenRouterGenerator:
         }
         if input_upper_bound + self.config.max_output_tokens > self.config.max_total_tokens:
             raise GenerationError(
-                "Budget totale conservativo superato prima della chiamata al provider", diagnostics
+                tr(
+                    "Budget totale conservativo superato prima della chiamata al provider",
+                    "Conservative total budget exceeded before calling the provider",
+                ),
+                diagnostics,
             )
         endpoint = getattr(self.config, "chat_endpoint", None) or (
             self.config.base_url.rstrip("/") + "/chat/completions"
@@ -337,7 +380,11 @@ class OpenRouterGenerator:
                     }
                 )
             raise GenerationError(
-                f"Provider HTTP {error.response.status_code}; nessun retry automatico", diagnostics
+                tr(
+                    f"Provider HTTP {error.response.status_code}; nessun retry automatico",
+                    f"Provider HTTP {error.response.status_code}; no automatic retry",
+                ),
+                diagnostics,
             ) from None
         except (httpx.RequestError, ValueError):
             if provider_kind != "openrouter":
@@ -350,23 +397,35 @@ class OpenRouterGenerator:
                     }
                 )
             raise GenerationError(
-                "Provider irraggiungibile o risposta HTTP non valida", diagnostics
+                tr(
+                    "Provider irraggiungibile o risposta HTTP non valida",
+                    "Provider unreachable or invalid HTTP response",
+                ),
+                diagnostics,
             ) from None
         if not isinstance(data, dict):
-            raise GenerationError("Risposta del provider non valida", diagnostics)
+            raise GenerationError(
+                tr("Risposta del provider non valida", "Invalid provider response"), diagnostics
+            )
         diagnostics.update(response_diagnostics(data, provider_kind=provider_kind))
         if "error" in data:
             # Non conservare messaggi arbitrari dell'upstream, che possono contenere dati sensibili.
             raise GenerationError(
-                "OpenRouter ha restituito un errore nella risposta"
+                tr(
+                    "OpenRouter ha restituito un errore nella risposta",
+                    "OpenRouter returned an error in the response",
+                )
                 if provider_kind == "openrouter"
-                else "Il provider ha restituito un errore nella risposta",
+                else tr(
+                    "Il provider ha restituito un errore nella risposta",
+                    "The provider returned an error in the response",
+                ),
                 diagnostics,
             )
         try:
             choice = data["choices"][0]
             if not isinstance(choice, dict):
-                raise GenerationError("Choice del provider non valida")
+                raise GenerationError(tr("Choice del provider non valida", "Invalid provider choice"))
             reason = choice.get("finish_reason")
             diagnostics["finish_reason"] = (
                 reason
@@ -376,15 +435,25 @@ class OpenRouterGenerator:
             )
             diagnostics["output_token_limit"] = self.config.max_output_tokens
             if choice.get("finish_reason") != "stop":
-                raise GenerationError("Risposta incompleta o bloccata dal provider")
+                raise GenerationError(
+                    tr(
+                        "Risposta incompleta o bloccata dal provider",
+                        "Response incomplete or blocked by the provider",
+                    )
+                )
             content = choice["message"]["content"]
             diagnostics["raw_content"] = content
             if not isinstance(content, str):
-                raise GenerationError("Contenuto del modello non testuale")
+                raise GenerationError(
+                    tr("Contenuto del modello non testuale", "Non-text model content")
+                )
         except GenerationError as error:
             raise GenerationError(str(error), diagnostics) from None
         except (KeyError, IndexError, TypeError):
-            raise GenerationError("Formato della risposta del provider non valido", diagnostics) from None
+            raise GenerationError(
+                tr("Formato della risposta del provider non valido", "Invalid provider response format"),
+                diagnostics,
+            ) from None
         return content, diagnostics
 
 
@@ -411,4 +480,9 @@ def validate_answer(content: str, citations: list[Citation]) -> Answer:
             citations=tuple(allowed[label] for label in labels),
         )
     except (ValueError, TypeError, KeyError):
-        raise GenerationError("JSON generativo o citazioni non validi; risposta rifiutata") from None
+        raise GenerationError(
+            tr(
+                "JSON generativo o citazioni non validi; risposta rifiutata",
+                "Invalid generated JSON or citations; response rejected",
+            )
+        ) from None

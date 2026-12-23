@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from PIL import Image, ImageOps
 
+from raglab.i18n import tr
 from raglab.models import Document, TextUnit, digest
 from raglab.parsing import MAX_FILE_BYTES, parse_bytes
 from raglab.pdf_ai import OpenRouterParser
@@ -83,10 +84,15 @@ def scan(text):
 
 def normalize_image(raw, max_side=1600):
     if len(raw) > MAX_FILE_BYTES:
-        raise ValueError("Immagine oltre 20 MiB")
+        raise ValueError(tr("Immagine oltre 20 MiB", "Image exceeds 20 MiB"))
     with Image.open(io.BytesIO(raw)) as source:
         if source.format not in {"PNG", "JPEG", "WEBP"} or source.width * source.height > 16000000:
-            raise ValueError("Supportate immagini PNG/JPEG/WebP fino a 16 megapixel")
+            raise ValueError(
+                tr(
+                    "Supportate immagini PNG/JPEG/WebP fino a 16 megapixel",
+                    "Only PNG/JPEG/WebP images up to 16 megapixels are supported",
+                )
+            )
         image = ImageOps.exif_transpose(source).convert("RGB")
         image.thumbnail((max_side, max_side))
         out = io.BytesIO()
@@ -126,9 +132,14 @@ def markdown_plan(name, raw, config, store, attachments=None):
         image = resolve_image(event, attachments or {}, store, config)
         if image is None:
             warnings.append(
-                "Immagine non disponibile: "
-                + event["target"][:180]
-                + ". Caricare il file insieme al Markdown; gli URL esterni non vengono scaricati."
+                tr(
+                    "Immagine non disponibile: "
+                    + event["target"][:180]
+                    + ". Caricare il file insieme al Markdown; gli URL esterni non vengono scaricati.",
+                    "Image unavailable: "
+                    + event["target"][:180]
+                    + ". Upload the file alongside the Markdown; external URLs are not downloaded.",
+                )
             )
         else:
             images += 1
@@ -288,13 +299,16 @@ def parse_markdown(
                             append(value + "\n\n", a, b, meta, "Immagine")
                     if not elements:
                         warnings.append(
-                            f"Immagine {number}: il modello non ha restituito contenuto leggibile"
+                            tr(
+                                f"Immagine {number}: il modello non ha restituito contenuto leggibile",
+                                f"Image {number}: model returned no readable content",
+                            )
                         )
                 except ValueError as error:
                     if config.on_error == "stop":
                         raise
                     copy(a, b)
-                    warnings.append(f"Immagine {number}: {error}")
+                    warnings.append(f"{tr('Immagine', 'Image')} {number}: {error}")
         else:
             copy(a, b)
     copy(cursor, len(original.text))

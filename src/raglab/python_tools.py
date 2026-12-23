@@ -22,6 +22,7 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 from raglab.config import LocalExecutionDisabledError, is_local_execution_enabled, require_local_execution
+from raglab.i18n import tr
 from raglab.storage import ResourceNotFoundError, write_json
 
 MAX_INPUT_BYTES = 64 * 1024
@@ -46,23 +47,33 @@ class PythonToolExecutionError(ValueError):
 
 def _validate_draft2020_schema(value: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise ValueError("Lo schema deve essere un oggetto JSON")
+        raise ValueError(tr("Lo schema deve essere un oggetto JSON", "Schema must be a JSON object"))
     if len(json.dumps(value, allow_nan=False).encode("utf-8")) > 16384 or value.get("type") != "object":
-        raise ValueError("Lo schema deve descrivere un oggetto JSON, entro 16 KiB")
+        raise ValueError(
+            tr(
+                "Lo schema deve descrivere un oggetto JSON, entro 16 KiB",
+                "Schema must describe a JSON object within 16 KiB",
+            )
+        )
     if value.get("$schema", "https://json-schema.org/draft/2020-12/schema") != (
         "https://json-schema.org/draft/2020-12/schema"
     ):
-        raise ValueError("Usa JSON Schema draft 2020-12")
+        raise ValueError(tr("Usa JSON Schema draft 2020-12", "Use JSON Schema draft 2020-12"))
 
     def walk(item: Any, depth: int = 0) -> None:
         if depth > 40:
-            raise ValueError("Schema troppo annidato")
+            raise ValueError(tr("Schema troppo annidato", "Schema is nested too deeply"))
         if isinstance(item, dict):
             for key, child in item.items():
                 if key in {"$ref", "$dynamicRef"} and (
                     not isinstance(child, str) or not child.startswith("#")
                 ):
-                    raise ValueError("I riferimenti dello schema devono essere locali (#/$defs/...)")
+                    raise ValueError(
+                        tr(
+                            "I riferimenti dello schema devono essere locali (#/$defs/...)",
+                            "Schema references must be local (#/$defs/...)",
+                        )
+                    )
                 walk(child, depth + 1)
         elif isinstance(item, list):
             for child in item:
@@ -72,7 +83,9 @@ def _validate_draft2020_schema(value: dict[str, Any]) -> dict[str, Any]:
     try:
         Draft202012Validator.check_schema(value)
     except SchemaError as error:
-        raise ValueError("Schema parametri non valido: " + error.message[:500]) from None
+        raise ValueError(
+            tr("Schema parametri non valido: ", "Invalid parameter schema: ") + error.message[:500]
+        ) from None
     return value
 
 
@@ -103,7 +116,12 @@ class PythonToolDefinition(BaseModel):
             or value.startswith("mcp_")
             or keyword.iskeyword(value)
         ):
-            raise ValueError("Nome riservato: scegli un nome diverso per lo script Python")
+            raise ValueError(
+                tr(
+                    "Nome riservato: scegli un nome diverso per lo script Python",
+                    "Reserved name: choose a different Python script name",
+                )
+            )
         return value
 
     @field_validator("input_schema")
@@ -117,11 +135,20 @@ class PythonToolDefinition(BaseModel):
         try:
             tree = ast.parse(value)
         except SyntaxError as error:
-            raise ValueError(f"Errore di sintassi Python alla riga {error.lineno}: {error.msg}") from None
+            raise ValueError(
+                tr(
+                    f"Errore di sintassi Python alla riga {error.lineno}: {error.msg}",
+                    f"Python syntax error on line {error.lineno}: {error.msg}",
+                )
+            ) from None
         has_run = any(isinstance(node, ast.FunctionDef) and node.name == "run" for node in tree.body)
         if not has_run:
             raise ValueError(
-                "Lo script Python deve definire a livello top-level `def run(args: dict, context: dict):`"
+                tr(
+                    "Lo script Python deve definire a livello top-level "
+                    "`def run(args: dict, context: dict):`",
+                    "Python script must define top-level `def run(args: dict, context: dict):`",
+                )
             )
         return value
 
@@ -158,10 +185,14 @@ def directory(store) -> Path:
 
 def get_python_tool(store, identifier: str) -> dict[str, Any]:
     if not identifier or len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
-        raise ResourceNotFoundError("Riferimento allo script Python non valido")
+        raise ResourceNotFoundError(
+            tr("Riferimento allo script Python non valido", "Invalid Python script reference")
+        )
     path = directory(store) / f"{identifier}.json"
     if not path.is_file():
-        raise ResourceNotFoundError("Script Python non presente in questo account")
+        raise ResourceNotFoundError(
+            tr("Script Python non presente in questo account", "Python script not found in this workspace")
+        )
     value = json.loads(path.read_text(encoding="utf-8"))
     if (
         not isinstance(value, dict)
@@ -170,7 +201,7 @@ def get_python_tool(store, identifier: str) -> dict[str, Any]:
         or not isinstance(value.get("input_schema"), dict)
         or value.get("id") not in {None, identifier}
     ):
-        raise ValueError("Definizione script Python non valida")
+        raise ValueError(tr("Definizione script Python non valida", "Invalid Python script definition"))
     value.setdefault("id", identifier)
     value.setdefault("timeout_seconds", 10)
     value.setdefault("max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES)
@@ -197,7 +228,12 @@ def save_python_tool(
 ) -> dict[str, Any]:
     previous = get_python_tool(store, identifier) if identifier is not None else None
     if any(item["name"] == config.name and item["id"] != identifier for item in list_python_tools(store)):
-        raise ValueError("Esiste già uno script Python con questo nome")
+        raise ValueError(
+            tr(
+                "Esiste già uno script Python con questo nome",
+                "A Python script with this name already exists",
+            )
+        )
     identifier = identifier or uuid4().hex
     now = datetime.now(UTC).isoformat()
     value = {
@@ -220,7 +256,7 @@ def _coerce_tool_dict(tool: PythonToolDefinition | dict[str, Any]) -> dict[str, 
         return tool.model_dump(mode="json")
     if isinstance(tool, dict):
         return tool
-    raise TypeError("Definizione script Python non valida")
+    raise TypeError(tr("Definizione script Python non valida", "Invalid Python script definition"))
 
 
 def validate_python_tool_arguments(tool: dict[str, Any], args: Any) -> dict[str, Any]:
@@ -231,13 +267,20 @@ def validate_python_tool_arguments(tool: dict[str, Any], args: Any) -> dict[str,
             not isinstance(args, dict)
             or len(json.dumps(args, allow_nan=False).encode("utf-8")) > MAX_INPUT_BYTES
         ):
-            raise ValueError("I parametri devono essere un oggetto JSON entro 64 KiB")
+            raise ValueError(
+                tr(
+                    "I parametri devono essere un oggetto JSON entro 64 KiB",
+                    "Parameters must be a JSON object within 64 KiB",
+                )
+            )
         Draft202012Validator(tool["input_schema"], registry=Registry()).validate(args)
     except ValidationError as error:
-        location = ".".join(map(str, error.absolute_path)) or "parametri"
+        location = ".".join(map(str, error.absolute_path)) or tr("parametri", "parameters")
         raise ValueError(f"{tool['name']}: {location}: {error.message[:500]}") from None
     except (ValueError, TypeError, RecursionError, Unresolvable) as error:
-        raise ValueError("Parametri dello script non validi: " + str(error)[:500]) from None
+        raise ValueError(
+            tr("Parametri dello script non validi: ", "Invalid script parameters: ") + str(error)[:500]
+        ) from None
     return args
 
 
@@ -293,7 +336,10 @@ def execute_python_tool_with_meta(
             duration_ms = round((time.monotonic() - started) * 1000, 2)
             name = tool_data.get("name", "python_tool")
             raise PythonToolExecutionError(
-                f"Script '{name}' interrotto per timeout dopo {timeout_seconds:g}s",
+                tr(
+                    f"Script '{name}' interrotto per timeout dopo {timeout_seconds:g}s",
+                    f"Script '{name}' exceeded timeout ({timeout_seconds:g}s)",
+                ),
                 kind="timeout",
                 duration_ms=duration_ms,
             ) from None
@@ -302,7 +348,10 @@ def execute_python_tool_with_meta(
     # Envelope includes JSON framing + optional stdout; raw fd-1 bypass is also bounded.
     if len(stdout_bytes) > max_output_bytes + 65536:
         raise PythonToolExecutionError(
-            f"Output dello script oltre il limite configurato ({max_output_bytes} byte)",
+            tr(
+                f"Output dello script oltre il limite configurato ({max_output_bytes} byte)",
+                f"Script output exceeded configured limit ({max_output_bytes} bytes)",
+            ),
             kind="output_limit",
             duration_ms=duration_ms,
         )
@@ -312,14 +361,20 @@ def execute_python_tool_with_meta(
         err_text = stderr_bytes.decode("utf-8", errors="replace").strip()[:500]
         detail = err_text or stdout_bytes.decode("utf-8", errors="replace").strip()[:500]
         raise PythonToolExecutionError(
-            f"Errore di esecuzione sottoprocesso Python: {detail or f'exit code {proc.returncode}'}",
+            tr(
+                f"Errore di esecuzione sottoprocesso Python: {detail or f'exit code {proc.returncode}'}",
+                f"Python subprocess execution error: {detail or f'exit code {proc.returncode}'}",
+            ),
             kind="runtime",
             duration_ms=duration_ms,
         ) from None
 
     if not isinstance(envelope, dict) or not envelope.get("ok"):
         raise PythonToolExecutionError(
-            str(envelope.get("error") or "Errore esecuzione script Python"),
+            str(
+                envelope.get("error")
+                or tr("Errore esecuzione script Python", "Python script execution error")
+            ),
             kind=str(envelope.get("kind") or "runtime"),
             duration_ms=duration_ms,
         )

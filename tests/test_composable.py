@@ -121,7 +121,7 @@ def test_agent_cannot_call_a_tool_not_connected_to_it(lab):
     )
     result = query("Calcola", base, store, counter, config, graph=graph, generate=True, task_generator=model)
     assert result["status"] == "failed"
-    assert "non collegato" in result["error"]
+    assert "not attached" in result["error"]
 
 
 def test_router_skips_unselected_branch_without_calling_its_agent(lab):

@@ -414,11 +414,11 @@ def test_python_and_http_actions_are_immutable_library_revisions(web_lab, monkey
             "library_revision_id": http_v1["id"],
         },
     )
-    assert preview.status_code == 422 and "Origine endpoint cambiata" in preview.text
+    assert preview.status_code == 422 and "Endpoint origin changed" in preview.text
     run = reopened_client.post(
         "/api/query", json={"question": "blocked", "generate": False, "graph": graph.model_dump(mode="json")}
     )
-    assert run.status_code == 422 and "Origine endpoint cambiata" in run.text
+    assert run.status_code == 422 and "Endpoint origin changed" in run.text
     assert len(requests) == 3
 
 

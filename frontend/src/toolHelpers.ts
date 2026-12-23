@@ -1,4 +1,5 @@
 /** Pure helpers for MCP stdio argument/env parsing and Python tool schema scaffolding. */
+import type { Locale } from './uiPreferences';
 
 /** Split a shell-style argument string into an array of CLI arguments, honoring quotes. */
 export function parseStdioArgs(raw: string): string[] {
@@ -56,20 +57,33 @@ export function formatStdioArgs(args: readonly string[] | undefined): string {
 }
 
 /** Parse and validate an env JSON object mapping string keys to string values. */
-export function parseEnvJson(raw: string): Record<string, string> {
+export function parseEnvJson(raw: string, locale: Locale = 'en'): Record<string, string> {
+  const it = locale === 'it';
   const trimmed = raw.trim();
   if (!trimmed) return {};
   const parsed: unknown = JSON.parse(trimmed);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Le variabili ambiente devono essere un oggetto JSON chiave -> valore.');
+    throw new Error(
+      it
+        ? 'Le variabili ambiente devono essere un oggetto JSON chiave -> valore.'
+        : 'Environment variables must be a key -> value JSON object.',
+    );
   }
   const result: Record<string, string> = {};
   for (const [key, val] of Object.entries(parsed)) {
     if (!key.trim() || key.includes('=')) {
-      throw new Error(`Nome variabile ambiente non valido: "${key}"`);
+      throw new Error(
+        it
+          ? `Nome variabile ambiente non valido: "${key}"`
+          : `Invalid environment variable name: "${key}"`,
+      );
     }
     if (typeof val !== 'string') {
-      throw new Error(`Il valore della variabile "${key}" deve essere una stringa.`);
+      throw new Error(
+        it
+          ? `Il valore della variabile "${key}" deve essere una stringa.`
+          : `Value for variable "${key}" must be a string.`,
+      );
     }
     result[key.trim()] = val;
   }
@@ -285,7 +299,9 @@ export function computeEffectiveAgentTools(
   agentParameters: Record<string, unknown>,
   connectedExternalNodes: readonly ExternalToolNodeSummary[] = [],
   catalogs: ResourceCatalogs = {},
+  locale: Locale = 'en',
 ): EffectiveAgentTools {
+  const it = locale === 'it';
   const skills = normalizeInlineSkills(agentParameters.skills);
   const hasLoadSkill = skills.some(s => s.mode === 'on_demand');
   const inlineTools = normalizeInlineTools(agentParameters.inline_tools);
@@ -405,14 +421,25 @@ export function computeEffectiveAgentTools(
     const transportLabel = meta?.transport === 'stdio' ? 'stdio' : 'HTTP';
     const scopeLabel =
       mcp.tools_selection === 'subset'
-        ? `${mcp.allowed_tools.length} selezionati`
-        : 'tutti i tool';
+        ? it
+          ? `${mcp.allowed_tools.length} selezionati`
+          : `${mcp.allowed_tools.length} selected`
+        : it
+          ? 'tutti i tool'
+          : 'all tools';
+    const writeSuffix = mcp.allow_writes
+      ? it
+        ? ' · scritture attive'
+        : ' · writes enabled'
+      : it
+        ? ' · sola lettura'
+        : ' · read-only';
     items.push({
       key: `mcp:${mcp.connection_id}`,
       name: meta?.name ?? `MCP ${mcp.connection_id.slice(0, 8)}`,
       kind: 'mcp',
       source: sourceKind(mcp.sources.includes('external'), mcp.sources.includes('inline')),
-      detail: `${transportLabel} · ${scopeLabel}${mcp.allow_writes ? ' · scritture attive' : ' · sola lettura'}`,
+      detail: `${transportLabel} · ${scopeLabel}${writeSuffix}`,
     });
   }
 
@@ -470,8 +497,10 @@ function mergeMcpEntry(
 export function summarizeAgentBadges(
   agentParameters: Record<string, unknown>,
   connectedExternalNodes: readonly ExternalToolNodeSummary[] = [],
+  locale: Locale = 'en',
 ): AgentConfigBadge[] {
-  const effective = computeEffectiveAgentTools(agentParameters, connectedExternalNodes);
+  const it = locale === 'it';
+  const effective = computeEffectiveAgentTools(agentParameters, connectedExternalNodes, {}, locale);
   const badges: AgentConfigBadge[] = [];
   if (effective.skills.length > 0) {
     badges.push({
@@ -479,8 +508,12 @@ export function summarizeAgentBadges(
       label: `${effective.skills.length} skill`,
       title:
         effective.skills.length === 1
-          ? '1 skill collegata'
-          : `${effective.skills.length} skill collegate`,
+          ? it
+            ? '1 skill collegata'
+            : '1 attached skill'
+          : it
+            ? `${effective.skills.length} skill collegate`
+            : `${effective.skills.length} attached skills`,
     });
   }
   if (effective.pythonToolIds.length > 0) {
@@ -489,8 +522,12 @@ export function summarizeAgentBadges(
       label: `${effective.pythonToolIds.length} py`,
       title:
         effective.pythonToolIds.length === 1
-          ? '1 script Python custom'
-          : `${effective.pythonToolIds.length} script Python custom`,
+          ? it
+            ? '1 script Python custom'
+            : '1 custom Python script'
+          : it
+            ? `${effective.pythonToolIds.length} script Python custom`
+            : `${effective.pythonToolIds.length} custom Python scripts`,
     });
   }
   const toolsCount = effective.builtin.length + effective.endpointToolIds.length;
@@ -500,8 +537,12 @@ export function summarizeAgentBadges(
       label: `${toolsCount} tool`,
       title:
         toolsCount === 1
-          ? '1 strumento integrato o HTTP'
-          : `${toolsCount} strumenti integrati o HTTP`,
+          ? it
+            ? '1 strumento integrato o HTTP'
+            : '1 built-in or HTTP tool'
+          : it
+            ? `${toolsCount} strumenti integrati o HTTP`
+            : `${toolsCount} built-in or HTTP tools`,
     });
   }
   if (effective.distinctMcpConnectionIds.length > 0) {
@@ -510,8 +551,10 @@ export function summarizeAgentBadges(
       label: `${effective.distinctMcpConnectionIds.length} MCP`,
       title:
         effective.distinctMcpConnectionIds.length === 1
-          ? '1 server MCP'
-          : `${effective.distinctMcpConnectionIds.length} server MCP`,
+          ? '1 MCP server'
+          : it
+            ? `${effective.distinctMcpConnectionIds.length} server MCP`
+            : `${effective.distinctMcpConnectionIds.length} MCP servers`,
     });
   }
   return badges;

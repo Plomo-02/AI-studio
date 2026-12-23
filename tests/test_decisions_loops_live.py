@@ -106,7 +106,7 @@ def test_uncertain_decision_fallback_and_malformed_response(lab):
     result = decide(inputs, params, store, Ledger(store, uuid4().hex), transport=transport)
     assert result["route_a"] is None and result["route_b"] is not None
     assert result["decision"]["fallback_used"]
-    with pytest.raises(GenerationError, match="Scelta fuori"):
+    with pytest.raises(GenerationError, match="Choice outside"):
         decide(
             inputs,
             params,
@@ -195,7 +195,7 @@ def test_calculator_result_obeys_the_configured_corpus_citation_requirement(lab,
     assert result["agents"]["a"]["tool_calls"][0]["result"] == 13
     if require_sources:
         assert result["status"] == "failed"
-        assert result["error"] == "Questa risposta dell'agente richiede citazioni del corpus"
+        assert result["error"] == "This agent answer requires corpus citations"
     else:
         assert result["status"] == "completed"
         assert result["answer"]["text"] == "13"
@@ -491,7 +491,7 @@ def test_explicit_mcp_selection_cannot_grant_unselected_tools(lab, monkeypatch, 
         5,
     )
     assert [name.rsplit("_", 1)[-1] for name in tools.catalog] == expected
-    with pytest.raises(ValueError, match="non collegato"):
+    with pytest.raises(ValueError, match="not attached"):
         tools.call("mcp_" + saved["id"][:8] + "_other", {})
 
 

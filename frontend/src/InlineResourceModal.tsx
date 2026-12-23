@@ -53,7 +53,7 @@ description: Describe when the agent should load this skill.
 `;
 
 export function InlineResourceModal({ kind, onClose, onCreated }: InlineResourceModalProps) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   const [toolTab, setToolTab] = useState<'python' | 'endpoint'>('python');
   const [skillImportMode, setSkillImportMode] = useState(false);
 
@@ -184,7 +184,7 @@ export function InlineResourceModal({ kind, onClose, onCreated }: InlineResource
                 command: mcpCommand.trim(),
                 args: parseStdioArgs(mcpArgsText),
                 cwd: mcpCwd.trim(),
-                env: parseEnvJson(mcpEnvText),
+                env: parseEnvJson(mcpEnvText, locale),
                 protocol: mcpProtocol,
               }
             : {

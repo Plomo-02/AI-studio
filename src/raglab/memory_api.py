@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from raglab.i18n import tr
 from raglab.pipeline_models import MemoryConfig, RewriteConfig
 from raglab.storage import ResourceNotFoundError
 
@@ -13,7 +14,7 @@ Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 class CreateConversation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     index_id: str = Field(pattern=r"^[0-9a-f]{64}$")
-    title: str = Field(default="Nuova conversazione", min_length=1, max_length=80)
+    title: str = Field(default="", max_length=80)
     config: MemoryConfig = Field(default_factory=MemoryConfig)
 
 
@@ -52,7 +53,8 @@ def install(app, store, locks, current_index):
     @app.post("/api/conversations")
     def create(body: CreateConversation):
         current_index(body.index_id)
-        return store.create_conversation(body.index_id, body.title, body.config.model_dump(mode="json"))
+        title = body.title.strip() or tr("Nuova conversazione", "New conversation")
+        return store.create_conversation(body.index_id, title, body.config.model_dump(mode="json"))
 
     @app.get("/api/conversations/{identifier}")
     def detail(identifier: Identifier):
@@ -60,7 +62,13 @@ def install(app, store, locks, current_index):
 
     @app.post("/api/conversations/{identifier}/settings")
     def settings(identifier: Identifier, body: UpdateConversation):
-        with locks.hold(f"conversation:{identifier}", "Attendi la fine dell'operazione sulla conversazione"):
+        with locks.hold(
+            f"conversation:{identifier}",
+            tr(
+                "Attendi la fine dell'operazione sulla conversazione",
+                "Wait for the conversation operation to finish",
+            ),
+        ):
             session(identifier)
             try:
                 return store.update_conversation(
@@ -72,8 +80,17 @@ def install(app, store, locks, current_index):
     @app.patch("/api/conversations/{identifier}")
     def patch(identifier: Identifier, body: PatchConversation):
         if body.title is not None and not body.title.strip():
-            raise HTTPException(422, "Inserisci un nome valido per la conversazione")
-        with locks.hold(f"conversation:{identifier}", "Attendi la fine dell'operazione sulla conversazione"):
+            raise HTTPException(
+                422,
+                tr("Inserisci un nome valido per la conversazione", "Enter a valid conversation name"),
+            )
+        with locks.hold(
+            f"conversation:{identifier}",
+            tr(
+                "Attendi la fine dell'operazione sulla conversazione",
+                "Wait for the conversation operation to finish",
+            ),
+        ):
             current = session(identifier)
             revision = current["revision"] if body.revision is None else body.revision
             title = body.title.strip() if body.title is not None else current["title"]
@@ -85,7 +102,13 @@ def install(app, store, locks, current_index):
 
     @app.delete("/api/conversations/{identifier}")
     def remove(identifier: Identifier):
-        with locks.hold(f"conversation:{identifier}", "Attendi la fine dell'operazione sulla conversazione"):
+        with locks.hold(
+            f"conversation:{identifier}",
+            tr(
+                "Attendi la fine dell'operazione sulla conversazione",
+                "Wait for the conversation operation to finish",
+            ),
+        ):
             try:
                 store.delete_conversation(identifier)
                 return {"deleted": True}

@@ -13,6 +13,7 @@ from itertools import combinations, islice
 import networkx as nx
 
 from raglab.generation import DEFAULT_MODEL, GenerationError
+from raglab.i18n import tr
 from raglab.knowledge.models import (
     VERSION,
     BuildConfig,
@@ -41,7 +42,12 @@ class Cancelled(ValueError):
 def scoped_chunks(index, config):
     names = set(config.document_names)
     if names - {d.name for d in index.documents}:
-        raise ValueError("Uno dei documenti selezionati non appartiene all'indice")
+        raise ValueError(
+            tr(
+                "Uno dei documenti selezionati non appartiene all'indice",
+                "One of the selected documents does not belong to the index",
+            )
+        )
     chunks = [c for c in index.chunks if not names or c.metadata.get("name") in names]
     total = len(chunks)
     if config.max_chunks and total > config.max_chunks:
@@ -50,7 +56,9 @@ def scoped_chunks(index, config):
         else:
             chunks = [chunks[math.floor(i * total / config.max_chunks)] for i in range(config.max_chunks)]
     if not chunks:
-        raise ValueError("Nessun chunk nel perimetro selezionato")
+        raise ValueError(
+            tr("Nessun chunk nel perimetro selezionato", "No chunks in the selected scope")
+        )
     return chunks, total
 
 
@@ -170,7 +178,11 @@ def build_plan(index, config, store, max_calls=50, max_tokens=200000, generator=
         "token_upper_bound_estimate": estimate,
         "within_budget": calls <= max_calls and estimate <= max_tokens,
         "model": identity["model"] if calls else None,
-        "note": "Sintesi LLM limitate; le altre restano estrattive. La cache riduce le richieste.",
+        "note": tr(
+            "Sintesi LLM limitate; le altre restano estrattive. La cache riduce le richieste.",
+            "LLM summaries are capped; remaining communities use extractive summaries. "
+            "Caching reduces requests.",
+        ),
     }
 
 
@@ -201,7 +213,10 @@ class Accumulator:
         if identifier not in self.nodes:
             if len(self.nodes) >= self.config.max_nodes:
                 raise ValueError(
-                    "Limite nodi: restringi il perimetro o aumenta il limite. Versione non pubblicata"
+                    tr(
+                        "Limite nodi: restringi il perimetro o aumenta il limite. Versione non pubblicata",
+                        "Node limit reached: narrow the scope or raise the limit. Version not published",
+                    )
                 )
             self.nodes[identifier] = {
                 "id": identifier,
@@ -243,7 +258,10 @@ class Accumulator:
         if identifier not in self.edges:
             if len(self.edges) >= self.config.max_edges:
                 raise ValueError(
-                    "Limite archi: restringi il perimetro o aumenta il limite. Versione non pubblicata"
+                    tr(
+                        "Limite archi: restringi il perimetro o aumenta il limite. Versione non pubblicata",
+                        "Edge limit reached: narrow the scope or raise the limit. Version not published",
+                    )
                 )
             self.edges[identifier] = {
                 "id": identifier,
@@ -277,7 +295,7 @@ class Accumulator:
             if section:
                 parent = self.add_node(
                     digest(["section", doc.id, section.start]),
-                    section.section or f"Pagina {section.page}",
+                    section.section or f"{tr('Pagina', 'Page')} {section.page}",
                     "section",
                     description=chunk.text[:200],
                     evidence=ev,
@@ -391,7 +409,12 @@ def cooccurrence(acc, chunk, config):
 
 def apply_extraction(acc, chunk, raw, config, report):
     if not isinstance(raw, dict) or set(raw) != {"entities", "relations"}:
-        raise ValueError("Estrazione GraphRAG: servono entities e relations")
+        raise ValueError(
+            tr(
+                "Estrazione GraphRAG: servono entities e relations",
+                "GraphRAG extraction requires entities and relations",
+            )
+        )
     entities, relations = raw["entities"], raw["relations"]
     if (
         not isinstance(entities, list)
@@ -399,7 +422,12 @@ def apply_extraction(acc, chunk, raw, config, report):
         or len(entities) > config.max_entities_per_chunk
         or len(relations) > config.max_relations_per_chunk
     ):
-        raise ValueError("Estrazione GraphRAG oltre i limiti del nodo o con liste non valide")
+        raise ValueError(
+            tr(
+                "Estrazione GraphRAG oltre i limiti del nodo o con liste non valide",
+                "GraphRAG extraction exceeded node limits or returned invalid lists",
+            )
+        )
     accepted = {}
 
     def reject(reason):
@@ -411,15 +439,20 @@ def apply_extraction(acc, chunk, raw, config, report):
         if not isinstance(row, dict) or not all(
             isinstance(row.get(k), str) and row[k].strip() for k in ("name", "type", "quote")
         ):
-            reject("Entità senza nome, tipo o citazione")
+            reject(tr("Entità senza nome, tipo o citazione", "Entity missing name, type, or quote"))
             continue
         name, kind, quote = row["name"].strip(), row["type"].strip().upper(), row["quote"]
         start = chunk.text.find(quote)
         if max(len(name), len(kind)) > 200 or start < 0 or name.casefold() not in quote.casefold():
-            reject("Entità non ancorata a una citazione letterale")
+            reject(
+                tr(
+                    "Entità non ancorata a una citazione letterale",
+                    "Entity is not anchored to a verbatim quote",
+                )
+            )
             continue
         if config.method == "llm_schema" and kind not in config.entity_types:
-            reject("Tipo entità fuori schema")
+            reject(tr("Tipo entità fuori schema", "Entity type outside schema"))
             continue
         evidence = acc.evidence(chunk, start, start + len(quote))
         identifier = acc.entity(name, kind, evidence, str(row.get("description", ""))[:600])
@@ -429,7 +462,7 @@ def apply_extraction(acc, chunk, raw, config, report):
         if not isinstance(row, dict) or not all(
             isinstance(row.get(k), str) and row[k].strip() for k in ("source", "target", "type", "quote")
         ):
-            reject("Relazione incompleta")
+            reject(tr("Relazione incompleta", "Incomplete relationship"))
             continue
         source, target = (
             accepted.get(canonical(row["source"], config)),
@@ -446,17 +479,32 @@ def apply_extraction(acc, chunk, raw, config, report):
             or not math.isfinite(confidence)
             or not 0 <= confidence <= 1
         ):
-            reject("Relazione senza estremi validi, citazione o confidenza")
+            reject(
+                tr(
+                    "Relazione senza estremi validi, citazione o confidenza",
+                    "Relationship missing valid endpoints, quote, or confidence",
+                )
+            )
             continue
         if config.require_relation_mentions and any(
             name.casefold() not in quote.casefold() for _, name in (source, target)
         ):
-            reject("La citazione non menziona entrambi gli estremi")
+            reject(
+                tr(
+                    "La citazione non menziona entrambi gli estremi",
+                    "Quote does not mention both relationship endpoints",
+                )
+            )
             continue
         if confidence < config.min_confidence or (
             config.method == "llm_schema" and kind not in config.relation_types
         ):
-            reject("Relazione sotto soglia o fuori schema")
+            reject(
+                tr(
+                    "Relazione sotto soglia o fuori schema",
+                    "Relationship below threshold or outside schema",
+                )
+            )
             continue
         acc.add_edge(
             source[0],
@@ -494,7 +542,10 @@ def extract_chunk(acc, chunk, config, store, ledger, report, generator, check):
             try:
                 raw = json.loads(content)
             except ValueError:
-                raise GenerationError("GraphRAG: JSON di estrazione non valido", diagnostics) from None
+                raise GenerationError(
+                    tr("GraphRAG: JSON di estrazione non valido", "GraphRAG: invalid extraction JSON"),
+                    diagnostics,
+                ) from None
         known.extend(apply_extraction(acc, chunk, raw, config, report))
         if not cached:
             cached = store.cache_knowledge(key, raw)
@@ -578,7 +629,10 @@ def create_communities(nodes, edges, chunks, config, store, ledger, generator, c
                     try:
                         raw = json.loads(content)
                     except ValueError:
-                        raise GenerationError("Sintesi comunità: JSON non valido", diagnostics) from None
+                        raise GenerationError(
+                            tr("Sintesi comunità: JSON non valido", "Community summary: invalid JSON"),
+                            diagnostics,
+                        ) from None
                 if (
                     not isinstance(raw, dict)
                     or not isinstance(raw.get("summary"), str)
@@ -588,7 +642,12 @@ def create_communities(nodes, edges, chunks, config, store, ledger, generator, c
                     or not raw["chunk_ids"]
                     or any(key not in selected_chunks for key in raw["chunk_ids"])
                 ):
-                    raise ValueError("Sintesi comunità senza riferimenti validi ai passaggi forniti")
+                    raise ValueError(
+                        tr(
+                            "Sintesi comunità senza riferimenti validi ai passaggi forniti",
+                            "Community summary has no valid references to the supplied passages",
+                        )
+                    )
                 if not cached:
                     store.cache_knowledge(cache_key, raw)
                 summary, summary_kind = raw["summary"], "llm"
@@ -657,14 +716,27 @@ def build_knowledge(
     def check():
         if store.knowledge_cancelled(job_id):
             raise Cancelled(
-                "Preparazione interrotta; cache e costi delle richieste completate sono conservati"
+                tr(
+                    "Preparazione interrotta; cache e costi delle richieste completate sono conservati",
+                    "Build cancelled; cache and costs of completed requests are preserved",
+                )
             )
         if time.monotonic() - started > max_seconds:
-            raise ValueError("Tempo massimo GraphRAG raggiunto; cache parziale conservata")
+            raise ValueError(
+                tr(
+                    "Tempo massimo GraphRAG raggiunto; cache parziale conservata",
+                    "GraphRAG timeout reached; partial cache preserved",
+                )
+            )
 
     try:
         if not plan["within_budget"]:
-            raise ValueError("Piano GraphRAG oltre il budget: nessuna chiamata avviata")
+            raise ValueError(
+                tr(
+                    "Piano GraphRAG oltre il budget: nessuna chiamata avviata",
+                    "GraphRAG plan exceeds budget: no calls started",
+                )
+            )
         progress()
         acc = Accumulator(config)
         if config.include_structure or config.method == "structure":
@@ -683,7 +755,12 @@ def build_knowledge(
             progress()
         nodes, edges = acc.finish()
         if not nodes:
-            raise ValueError("Nessun nodo estratto: cambia metodo, termini o soglie")
+            raise ValueError(
+                tr(
+                    "Nessun nodo estratto: cambia metodo, termini o soglie",
+                    "No nodes extracted: change method, terms, or thresholds",
+                )
+            )
         report["phase"] = "communities"
         progress()
         nodes, communities = create_communities(nodes, edges, chunks, config, store, ledger, generator, check)

@@ -129,7 +129,7 @@ def test_query_in_agent_strategy_requires_question_before_starting_run(tmp_path,
     plan = client.post("/api/graphs/validate", json={"graph": graph}).json()
     assert plan["can_run"] and plan["requires_question"], plan
     response = client.post("/api/query", json={"question": "   ", "graph": graph})
-    assert response.status_code == 422 and response.json()["detail"] == "Inserisci una domanda"
+    assert response.status_code == 422 and response.json()["detail"] == "Enter a question"
     assert client.get("/api/runs").json() == []
     populated = client.post("/api/query", json={"question": "Hello!", "graph": graph}).json()
     assert "question=Hello!" in populated["answer"]["text"]

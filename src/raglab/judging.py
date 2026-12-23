@@ -6,6 +6,7 @@ import time
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from raglab.generation import GenerationError, LLMConfig, OpenRouterGenerator
+from raglab.i18n import tr
 from raglab.models import Question
 
 JUDGE_VERSION = "rag-quality-rubric-v1"
@@ -46,7 +47,12 @@ def judge_answer(
     model: str | None = None,
 ) -> dict:
     if report.get("status") != "completed" or not report.get("answer"):
-        raise ValueError("La valutazione richiede una risposta completata")
+        raise ValueError(
+            tr(
+                "La valutazione richiede una risposta completata",
+                "Evaluation requires a completed answer",
+            )
+        )
     if generator is None:
         if store is not None or provider_id is not None:
             from raglab.providers import resolve_client_config
@@ -70,13 +76,17 @@ def judge_answer(
     started = time.perf_counter()
     diagnostics = {}
     try:
-        content, diagnostics = generator.complete_json(JUDGE_PROMPT, payload)
+        prompt = tr(
+            JUDGE_PROMPT,
+            JUDGE_PROMPT.replace("short explanation in Italian", "short explanation in English"),
+        )
+        content, diagnostics = generator.complete_json(prompt, payload)
         grades = Grades.model_validate_json(content)
         for grade in (grades.faithfulness, grades.answer_relevance, grades.answer_correctness):
             if grade.score is not None and grade.score not in {0.0, 0.5, 1.0}:
-                raise ValueError("Score fuori dalla rubrica")
+                raise ValueError(tr("Score fuori dalla rubrica", "Score outside rubric"))
         if question is None and grades.answer_correctness.score is not None:
-            raise ValueError("Correttezza senza riferimento")
+            raise ValueError(tr("Correttezza senza riferimento", "Correctness without reference"))
         if report["answer"]["abstained"]:
             grades.faithfulness.score = None
         result = {"status": "completed", "grades": grades.model_dump()}
@@ -86,7 +96,10 @@ def judge_answer(
     except (ValidationError, ValueError, json.JSONDecodeError):
         result = {
             "status": "failed",
-            "error": "Valutazione rifiutata: JSON o rubrica non validi",
+            "error": tr(
+                "Valutazione rifiutata: JSON o rubrica non validi",
+                "Evaluation rejected: invalid JSON or rubric",
+            ),
             "grades": None,
         }
     return {

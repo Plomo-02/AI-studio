@@ -14,6 +14,7 @@ from pydantic import Field, SecretStr, model_validator
 
 from raglab.generation import OPENROUTER_BASE_URL, ConfigurationError, GenerationError, response_diagnostics
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.models import Contract, IndexSnapshot, digest
 from raglab.pipeline_models import ProviderId
 from raglab.runtime import api_key as runtime_key
@@ -115,16 +116,18 @@ class EmbeddingConfig(Contract):
                 cache_revision=option("RAG_EMBEDDING_CACHE_REVISION", "qwen3-retrieval-v1"),
             )
         except ValueError:
-            raise ConfigurationError("Configurazione embedding non valida") from None
+            raise ConfigurationError(
+                tr("Configurazione embedding non valida", "Invalid embedding configuration")
+            ) from None
 
 
 def normalized(array: np.ndarray, dimensions: int | None = None) -> np.ndarray:
     array = np.asarray(array, dtype=np.float32)
     if array.ndim != 2 or (dimensions is not None and array.shape[1] != dimensions):
-        raise ValueError("Dimensioni dei vettori incompatibili")
+        raise ValueError(tr("Dimensioni dei vettori incompatibili", "Incompatible vector dimensions"))
     norms = np.linalg.norm(array, axis=1, keepdims=True)
     if not np.isfinite(array).all() or not np.isfinite(norms).all() or np.any(norms == 0):
-        raise ValueError("Embedding non finiti o vettori nulli")
+        raise ValueError(tr("Embedding non finiti o vettori nulli", "Non-finite embeddings or zero vectors"))
     return array / norms
 
 
@@ -423,12 +426,27 @@ class OpenRouterEmbedder:
 
         provider_kind, endpoint, headers, key_val, timeout_seconds, profile_id = self._resolve_endpoint()
         if provider_kind == "openrouter" and not key_val:
-            raise ConfigurationError("OpenRouter non configurato: OPENROUTER_API_KEY")
+            raise ConfigurationError(
+                tr(
+                    "OpenRouter non configurato: OPENROUTER_API_KEY",
+                    "OpenRouter is not configured: OPENROUTER_API_KEY",
+                )
+            )
         if not texts or any(not text or input_estimate(text) > self.config.max_input_bytes for text in texts):
-            raise ValueError("Input embedding vuoto o oltre il limite conservativo; nessun troncamento")
+            raise ValueError(
+                tr(
+                    "Input embedding vuoto o oltre il limite conservativo; nessun troncamento",
+                    "Embedding input is empty or exceeds the conservative limit; no truncation",
+                )
+            )
         estimated = sum(input_estimate(text) for text in texts)
         if estimated > self.config.max_batch_bytes:
-            raise ValueError("Batch embedding oltre il budget conservativo")
+            raise ValueError(
+                tr(
+                    "Batch embedding oltre il budget conservativo",
+                    "Embedding batch exceeds the conservative budget",
+                )
+            )
         started = time.perf_counter()
         diagnostics = {
             "gateway": provider_kind,
@@ -465,7 +483,9 @@ class OpenRouterEmbedder:
         if self.config.send_dimensions and self.config.dimensions is not None:
             payload["dimensions"] = self.config.dimensions
         if len(json.dumps(payload).encode()) > 32 * 1024 * 1024:
-            raise ValueError("Batch multimodale oltre 32 MiB")
+            raise ValueError(
+                tr("Batch multimodale oltre 32 MiB", "Multimodal batch exceeds 32 MiB")
+            )
         effective_transport = (
             self.transport if self.transport is not None else provider_registry._DEFAULT_TRANSPORT
         )
@@ -495,7 +515,10 @@ class OpenRouterEmbedder:
                 message = ""
             label = "OpenRouter" if provider_kind == "openrouter" else provider_kind
             raise GenerationError(
-                f"Embedding {label} HTTP {error.response.status_code}: {message}; nessun retry",
+                tr(
+                    f"Embedding {label} HTTP {error.response.status_code}: {message}; nessun retry",
+                    f"Embedding {label} HTTP {error.response.status_code}: {message}; no retry",
+                ),
                 diagnostics,
             ) from None
         except (httpx.RequestError, ValueError):
@@ -509,15 +532,28 @@ class OpenRouterEmbedder:
                     }
                 )
             label = "OpenRouter" if provider_kind == "openrouter" else provider_kind
-            raise GenerationError(f"Risposta embedding {label} non disponibile", diagnostics) from None
+            raise GenerationError(
+                tr(
+                    f"Risposta embedding {label} non disponibile",
+                    f"Embedding response from {label} unavailable",
+                ),
+                diagnostics,
+            ) from None
         if not isinstance(data, dict):
-            raise GenerationError("Risposta embedding non valida", diagnostics)
+            raise GenerationError(
+                tr("Risposta embedding non valida", "Invalid embedding response"), diagnostics
+            )
         diagnostics.update(response_diagnostics(data, provider_kind=provider_kind))
         diagnostics["duration_ms"] = (time.perf_counter() - started) * 1000
         try:
             items = data["data"]
             if len(items) != len(texts) or sorted(item["index"] for item in items) != list(range(len(texts))):
-                raise ValueError("Indici degli embedding mancanti o duplicati")
+                raise ValueError(
+                    tr(
+                        "Indici degli embedding mancanti o duplicati",
+                        "Missing or duplicate embedding indices",
+                    )
+                )
             if data.get("model") is not None:
                 def _model_aliases(raw_name: str) -> set[str]:
                     folded = raw_name.strip().casefold()
@@ -531,11 +567,15 @@ class OpenRouterEmbedder:
                 allowed_models = _model_aliases(self.config.model)
                 returned_aliases = _model_aliases(str(data["model"]))
                 if not (allowed_models & returned_aliases):
-                    raise ValueError("Modello restituito incompatibile")
+                    raise ValueError(
+                        tr("Modello restituito incompatibile", "Returned model is incompatible")
+                    )
             raw_vectors = np.array([item["embedding"] for item in sorted(items, key=lambda i: i["index"])])
             if self.config.dimensions is None:
                 if raw_vectors.ndim != 2 or raw_vectors.shape[1] < 1:
-                    raise ValueError("Dimensioni dei vettori non valide")
+                    raise ValueError(
+                        tr("Dimensioni dei vettori non valide", "Invalid vector dimensions")
+                    )
                 detected = int(raw_vectors.shape[1])
                 vectors = normalized(raw_vectors, detected)
                 self.config = self.config.model_copy(update={"dimensions": detected})
@@ -547,7 +587,11 @@ class OpenRouterEmbedder:
                 diagnostics["dimensions"] = self.config.dimensions
         except (KeyError, TypeError, ValueError):
             raise GenerationError(
-                "Vettori embedding non validi o dimensioni incompatibili", diagnostics
+                tr(
+                    "Vettori embedding non validi o dimensioni incompatibili",
+                    "Invalid embedding vectors or incompatible dimensions",
+                ),
+                diagnostics,
             ) from None
         usage = diagnostics.get("usage") or {}
         tokens = usage.get("prompt_tokens")
@@ -586,7 +630,9 @@ def chunk_input(chunk, store, config):
         return chunk_text
     raw = store.read_bytes(artifact)
     if len(raw) > config.max_image_bytes:
-        raise ValueError("Immagine oltre il budget embedding")
+        raise ValueError(
+            tr("Immagine oltre il budget embedding", "Image exceeds the embedding budget")
+        )
     content = []
     if config.multimodal_mode == "joint":
         content.append({"type": "text", "text": chunk_text})
@@ -609,7 +655,12 @@ def indexing_plan(index: IndexSnapshot, store: Store, config: EmbeddingConfig) -
     for chunk in missing:
         length = input_estimate(chunk_input(chunk, store, config))
         if length > min(config.max_input_bytes, config.max_batch_bytes):
-            raise ValueError("Un chunk supera il budget embedding; ridurre il chunking")
+            raise ValueError(
+                tr(
+                    "Un chunk supera il budget embedding; ridurre il chunking",
+                    "A chunk exceeds the embedding budget; reduce chunk size",
+                )
+            )
         if current and (len(current) >= config.batch_size or size + length > config.max_batch_bytes):
             batches.append(current)
             current, size = [], 0
@@ -667,7 +718,12 @@ def prepare_vectors(
         return {**existing, "reused": True}
     plan = indexing_plan(index, store, config)
     if not plan["within_budget"]:
-        raise ValueError("Indicizzazione oltre il budget di chiamate/token; ridurre il corpus")
+        raise ValueError(
+            tr(
+                "Indicizzazione oltre il budget di chiamate/token; ridurre il corpus",
+                "Indexing exceeds the call/token budget; reduce the corpus",
+            )
+        )
     preparation_id = uuid4().hex
     report = {
         "preparation_id": preparation_id,
@@ -704,7 +760,12 @@ def prepare_vectors(
                 if cancel_check is not None:
                     cancel_check()
                 if time.perf_counter() - started > 300:
-                    raise ValueError("Tempo massimo di indicizzazione raggiunto; cache parziale conservata")
+                    raise ValueError(
+                        tr(
+                            "Tempo massimo di indicizzazione raggiunto; cache parziale conservata",
+                            "Maximum indexing time reached; partial cache preserved",
+                        )
+                    )
                 document = docs_by_id.get(doc_id)
                 doc_text = document.text if document is not None else "\n\n".join(c.text for c in doc_chunks)
                 vectors, diagnostics = lc_embedder.embed_document_chunks(doc_text, doc_chunks)
@@ -729,7 +790,12 @@ def prepare_vectors(
                 if cancel_check is not None:
                     cancel_check()
                 if time.perf_counter() - started > 300:
-                    raise ValueError("Tempo massimo di indicizzazione raggiunto; cache parziale conservata")
+                    raise ValueError(
+                        tr(
+                            "Tempo massimo di indicizzazione raggiunto; cache parziale conservata",
+                            "Maximum indexing time reached; partial cache preserved",
+                        )
+                    )
                 vectors, diagnostics = embedder.embed([chunk_input(c, store, config) for c in batch])
                 if config.dimensions is None and embedder.config.dimensions is not None:
                     config = embedder.config

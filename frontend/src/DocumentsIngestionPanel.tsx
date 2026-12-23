@@ -1014,7 +1014,7 @@ export function DocumentsIngestionPanel({
         <div className="job-progress-bar panel" role="status">
           <span>
             <LoaderCircle className="spin" size={15} />
-            {tr('Operazione in corso', 'Operation in progress')} ({busy}): {formatJobProgress(activeBgJob)}
+            {tr('Operazione in corso', 'Operation in progress')} ({busy}): {formatJobProgress(activeBgJob, locale)}
           </span>
           <button
             type="button"
@@ -1419,7 +1419,7 @@ export function DocumentsIngestionPanel({
           </div>
           {index && (
             <span className="tiny-label">
-              {chunkingLabel(index.chunk_config.strategy)} · v.{index.id.slice(0, 8)}
+              {chunkingLabel(index.chunk_config.strategy, locale)} · v.{index.id.slice(0, 8)}
             </span>
           )}
         </div>
@@ -1437,7 +1437,7 @@ export function DocumentsIngestionPanel({
                 {indexVersions.map(v => (
                   <option key={v.id} value={v.id}>
                     {v.name ? `${v.name} · ` : ''}
-                    {chunkingLabel(v.config.strategy)} · {v.documents} doc · {v.chunks} chunk · v.{v.id.slice(0, 8)}
+                    {chunkingLabel(v.config.strategy, locale)} · {v.documents} doc · {v.chunks} chunk · v.{v.id.slice(0, 8)}
                   </option>
                 ))}
               </select>
@@ -2318,9 +2318,17 @@ export function DocumentsIngestionPanel({
                     {JSON.stringify(
                       {
                         ...doc.parse_report,
-                        elemento: unit?.metadata,
-                        chiamate: job.pipeline,
-                        storico_parsing: job.parsing_runs,
+                        ...(locale === 'it'
+                          ? {
+                              elemento: unit?.metadata,
+                              chiamate: job.pipeline,
+                              storico_parsing: job.parsing_runs,
+                            }
+                          : {
+                              element: unit?.metadata,
+                              calls: job.pipeline,
+                              parsing_history: job.parsing_runs,
+                            }),
                       },
                       null,
                       2,

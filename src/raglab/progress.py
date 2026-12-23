@@ -9,6 +9,8 @@ from uuid import uuid4
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 
+from raglab.i18n import tr
+
 current = ContextVar("raglab_progress", default=None)
 
 
@@ -34,7 +36,12 @@ def emit(kind, **data):
 def checkpoint():
     job = current.get()
     if job is not None and job["cancel"].is_set():
-        raise ExecutionCancelledError("Esecuzione interrotta dall’utente prima dell’azione successiva")
+        raise ExecutionCancelledError(
+            tr(
+                "Esecuzione interrotta dall’utente prima dell’azione successiva",
+                "Execution cancelled by user before the next step",
+            )
+        )
 
 
 def install(app, store, ask, request_model):
@@ -44,7 +51,9 @@ def install(app, store, ask, request_model):
     def start(body: request_model):
         with guard:
             if any(j["status"] == "running" for j in jobs.values()):
-                raise HTTPException(409, "Un’esecuzione è già in corso")
+                raise HTTPException(
+                    409, tr("Un’esecuzione è già in corso", "An execution is already running")
+                )
             identifier = uuid4().hex
             directory = store.root / "execution-events"
             directory.mkdir(exist_ok=True)
@@ -97,7 +106,13 @@ def install(app, store, ask, request_model):
     def find(identifier):
         with guard:
             if identifier not in jobs:
-                raise HTTPException(404, "Esecuzione non presente in questo workspace o server riavviato")
+                raise HTTPException(
+                    404,
+                    tr(
+                        "Esecuzione non presente in questo workspace o server riavviato",
+                        "Execution not found in this workspace or server restarted",
+                    ),
+                )
             return jobs[identifier]
 
     @app.get("/api/executions/active")
@@ -128,8 +143,10 @@ def install(app, store, ask, request_model):
     @app.get("/api/executions/{identifier}/logs")
     def logs(identifier: str):
         if len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
-            raise HTTPException(404, "Registro non presente")
+            raise HTTPException(404, tr("Registro non presente", "Log not found"))
         path = store.root / "execution-events" / f"{identifier}.jsonl"
         if not path.is_file():
-            raise HTTPException(404, "Registro non presente in questo workspace")
+            raise HTTPException(
+                404, tr("Registro non presente in questo workspace", "Log not found in this workspace")
+            )
         return FileResponse(path, media_type="application/x-ndjson", filename=f"trace-{identifier}.jsonl")

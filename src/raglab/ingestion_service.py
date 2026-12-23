@@ -20,6 +20,7 @@ from raglab.document_parsing import parse_document, parsing_plan
 from raglab.embeddings import OpenRouterEmbedder, prepare_vectors, resolve_embedding_config
 from raglab.generation import ConfigurationError, GenerationError
 from raglab.graphs import default_graphs
+from raglab.i18n import tr
 from raglab.jobs import JobError
 from raglab.models import ChunkConfig, Document, RetrievalConfig, digest
 from raglab.parsing import DOCUMENT_SUFFIXES, MAX_FILE_BYTES
@@ -122,7 +123,9 @@ def load_import_job(store, identifier: str) -> dict:
     try:
         return json.loads(import_path(store, identifier).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise ResourceNotFoundError("Importazione non presente nel tuo workspace") from None
+        raise ResourceNotFoundError(
+            tr("Importazione non presente nel tuo workspace", "Import not found in your workspace")
+        ) from None
 
 
 def sanitize_upload_path(raw_name: str) -> str:
@@ -208,13 +211,22 @@ def resolve_ingestion_pipeline(store, pipeline_ref: str | None) -> dict | None:
         if str(item.get("name", "")).strip().casefold() == lowered:
             return IngestionPipeline.model_validate(item).model_dump(mode="json")
     available = [str(item.get("name", "")) for item in pipelines if item.get("name")]
-    hint = f" Disponibili: {', '.join(available)}" if available else " Nessuna pipeline salvata."
-    raise ValueError(f"Pipeline di ingestione non trovata: {target!r}.{hint}")
+    hint = (
+        tr(f" Disponibili: {', '.join(available)}", f" Available: {', '.join(available)}")
+        if available
+        else tr(" Nessuna pipeline salvata.", " No saved pipelines.")
+    )
+    raise ValueError(
+        tr(
+            f"Pipeline di ingestione non trovata: {target!r}.{hint}",
+            f"Ingestion pipeline not found: {target!r}.{hint}",
+        )
+    )
 
 
 def _validate_and_store_entries(store, files: Sequence[tuple[str, bytes, dict | None]]) -> list[dict]:
     if not 1 <= len(files) <= MAX_IMPORT_FILES:
-        raise ValueError("Caricare da 1 a 100 file")
+        raise ValueError(tr("Caricare da 1 a 100 file", "Upload 1 to 100 files"))
     entries: list[dict] = []
     names: set[str] = set()
     total = 0
@@ -222,32 +234,47 @@ def _validate_and_store_entries(store, files: Sequence[tuple[str, bytes, dict | 
         name = sanitize_upload_path(raw_name)
         if not name:
             raise ValueError(
-                "Supportati .md, .pdf, .docx, .xlsx, .csv, .pptx, .html/.htm "
-                "con immagini PNG/JPEG/WebP allegate"
+                tr(
+                    "Supportati .md, .pdf, .docx, .xlsx, .csv, .pptx, .html/.htm "
+                    "con immagini PNG/JPEG/WebP allegate",
+                    "Supported: .md, .pdf, .docx, .xlsx, .csv, .pptx, .html/.htm "
+                    "with PNG/JPEG/WebP image attachments",
+                )
             )
         if name.casefold() in names:
-            raise ValueError("Nomi di file duplicati nell'upload")
+            raise ValueError(tr("Nomi di file duplicati nell'upload", "Duplicate filenames in upload"))
         names.add(name.casefold())
         total += len(raw)
         if not raw or len(raw) > MAX_FILE_BYTES or total > MAX_TOTAL_IMPORT_BYTES:
-            raise ValueError("File vuoto o limiti superati: 20 MiB per file, 100 MiB totali")
+            raise ValueError(
+                tr(
+                    "File vuoto o limiti superati: 20 MiB per file, 100 MiB totali",
+                    "Empty file or size limit exceeded: 20 MiB per file, 100 MiB total",
+                )
+            )
         if name.lower().endswith(".pdf") and b"%PDF-" not in raw[:1024]:
-            raise ValueError("Il contenuto non è un PDF")
+            raise ValueError(tr("Il contenuto non è un PDF", "File content is not a valid PDF"))
         if name.lower().endswith(IMAGE_SUFFIXES):
             from raglab.markdown_parsing import normalize_image
 
             try:
                 normalize_image(raw)
             except (ValueError, OSError) as error:
-                raise ValueError("Immagine allegata non valida: " + name) from error
+                raise ValueError(
+                    tr("Immagine allegata non valida: ", "Invalid attached image: ") + name
+                ) from error
         entry = {"name": name, "raw_hash": store.put_bytes(raw), "bytes": len(raw)}
         if metadata:
             entry["metadata"] = metadata
         entries.append(entry)
     if not any(f["name"].lower().endswith(DOCUMENT_SUFFIXES) for f in entries):
         raise ValueError(
-            "Caricare almeno un documento (.md, .pdf, .docx, .xlsx, .csv, .pptx, .html); "
-            "le immagini sono allegati"
+            tr(
+                "Caricare almeno un documento (.md, .pdf, .docx, .xlsx, .csv, .pptx, .html); "
+                "le immagini sono allegati",
+                "Upload at least one document (.md, .pdf, .docx, .xlsx, .csv, .pptx, .html); "
+                "images are attachments only",
+            )
         )
     return entries
 
@@ -309,8 +336,12 @@ def _collect_local_files(
 ) -> list[tuple[str, bytes, dict | None]]:
     if not allowed_roots:
         raise ValueError(
-            "L'ingestione da path locali non è abilitata in questa modalità "
-            "(configura --allow-path o RAGLAB_MCP_ALLOWED_PATHS)"
+            tr(
+                "L'ingestione da path locali non è abilitata in questa modalità "
+                "(configura --allow-path o RAGLAB_MCP_ALLOWED_PATHS)",
+                "Local path ingestion is not enabled in this mode "
+                "(configure --allow-path or RAGLAB_MCP_ALLOWED_PATHS)",
+            )
         )
     resolved_roots = [Path(root).expanduser().resolve() for root in allowed_roots]
     collected: list[tuple[str, bytes, dict | None]] = []
@@ -320,18 +351,35 @@ def _collect_local_files(
     for raw_path in paths:
         candidate = Path(raw_path).expanduser().resolve()
         if not _is_within_roots(candidate, resolved_roots):
-            raise ValueError(f"Path non consentito fuori dalle directory autorizzate: {raw_path}")
+            raise ValueError(
+                tr(
+                    f"Path non consentito fuori dalle directory autorizzate: {raw_path}",
+                    f"Path outside allowed directories: {raw_path}",
+                )
+            )
         if not candidate.exists():
-            raise ValueError(f"Path non trovato: {raw_path}")
+            raise ValueError(tr(f"Path non trovato: {raw_path}", f"Path not found: {raw_path}"))
         if candidate.is_file():
             if not candidate.name.lower().endswith(SUPPORTED_SUFFIXES):
-                raise ValueError(f"Formato file non supportato: {candidate.name}")
+                raise ValueError(
+                    tr(
+                        f"Formato file non supportato: {candidate.name}",
+                        f"Unsupported file format: {candidate.name}",
+                    )
+                )
             size = candidate.stat().st_size
             if size == 0 or size > MAX_FILE_BYTES:
-                raise ValueError(f"File vuoto o oltre il limite di 20 MiB: {candidate.name}")
+                raise ValueError(
+                    tr(
+                        f"File vuoto o oltre il limite di 20 MiB: {candidate.name}",
+                        f"Empty file or exceeds 20 MiB limit: {candidate.name}",
+                    )
+                )
             total_bytes += size
             if total_bytes > MAX_TOTAL_IMPORT_BYTES:
-                raise ValueError("Limite totale di 100 MiB superato")
+                raise ValueError(
+                    tr("Limite totale di 100 MiB superato", "Total size limit of 100 MiB exceeded")
+                )
             collected.append((candidate.name, candidate.read_bytes(), {"source_path": str(candidate)}))
         elif candidate.is_dir():
             for child in sorted(candidate.rglob("*")):
@@ -345,23 +393,33 @@ def _collect_local_files(
                 resolved_child = child.resolve()
                 if not _is_within_roots(resolved_child, resolved_roots):
                     raise ValueError(
-                        f"Path non consentito (symlink fuori dalle directory autorizzate): {child}"
+                        tr(
+                            f"Path non consentito (symlink fuori dalle directory autorizzate): {child}",
+                            f"Path not allowed (symlink outside allowed directories): {child}",
+                        )
                     )
                 size = resolved_child.stat().st_size
                 if size == 0 or size > MAX_FILE_BYTES:
-                    raise ValueError(f"File vuoto o oltre il limite di 20 MiB: {child.name}")
+                    raise ValueError(
+                        tr(
+                            f"File vuoto o oltre il limite di 20 MiB: {child.name}",
+                            f"Empty file or exceeds 20 MiB limit: {child.name}",
+                        )
+                    )
                 total_bytes += size
                 if total_bytes > MAX_TOTAL_IMPORT_BYTES:
-                    raise ValueError("Limite totale di 100 MiB superato")
+                    raise ValueError(
+                        tr("Limite totale di 100 MiB superato", "Total size limit of 100 MiB exceeded")
+                    )
                 rel_posix = child.relative_to(candidate).as_posix()
                 logical_name = f"{candidate.name}/{rel_posix}" if multiple_inputs else rel_posix
                 collected.append(
                     (logical_name, resolved_child.read_bytes(), {"source_path": str(resolved_child)})
                 )
                 if len(collected) > MAX_IMPORT_FILES:
-                    raise ValueError("Caricare da 1 a 100 file")
+                    raise ValueError(tr("Caricare da 1 a 100 file", "Upload 1 to 100 files"))
         else:
-            raise ValueError(f"Path non valido: {raw_path}")
+            raise ValueError(tr(f"Path non valido: {raw_path}", f"Invalid path: {raw_path}"))
     return collected
 
 
@@ -384,7 +442,12 @@ def create_import_from_sources(
 ) -> dict:
     """Create a single import job from local paths and/or remote URLs."""
     if not paths and not urls:
-        raise ValueError("Specifica almeno un path locale o un URL da indicizzare")
+        raise ValueError(
+            tr(
+                "Specifica almeno un path locale o un URL da indicizzare",
+                "Specify at least one local path or URL to index",
+            )
+        )
     if not paths and len(urls) == 1:
         return create_import_from_url(store, urls[0])
 
@@ -440,7 +503,10 @@ def perform_parse(
         planned = compute_parse_plan(store, import_job, body)
         if not planned["within_budget"]:
             raise ValueError(
-                "Piano oltre il limite di chiamate; aumentare il cap o ridurre l'uso dei modelli"
+                tr(
+                    "Piano oltre il limite di chiamate; aumentare il cap o ridurre l'uso dei modelli",
+                    "Plan exceeds call limit; raise the cap or reduce model usage",
+                )
             )
         documents = []
         attachments = build_attachments(import_job["files"])

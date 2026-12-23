@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from raglab.i18n import tr
 from raglab.models import Contract, RetrievalConfig, SourceRange
 from raglab.pipeline_models import ModelName
 
@@ -59,17 +60,30 @@ class BuildConfig(Contract):
         for values in (self.entity_types, self.relation_types, self.custom_terms, self.stopwords):
             if len(values) > 200 or any(not value.strip() or len(value) > 200 for value in values):
                 raise ValueError(
-                    "Tipi, termini e stopword devono essere non vuoti e lunghi al massimo 200 caratteri"
+                    tr(
+                        "Tipi, termini e stopword devono essere non vuoti e lunghi al massimo 200 caratteri",
+                        "Types, terms, and stopwords must be non-empty and at most 200 characters",
+                    )
                 )
         if any(
             not key.strip() or not value.strip() or max(len(key), len(value)) > 200
             for key, value in self.aliases.items()
         ):
-            raise ValueError("Alias non validi")
+            raise ValueError(tr("Alias non validi", "Invalid aliases"))
         if self.method == "llm_schema" and (not self.entity_types or not self.relation_types):
-            raise ValueError("Lo schema vincolato richiede tipi di entità e di relazione")
+            raise ValueError(
+                tr(
+                    "Lo schema vincolato richiede tipi di entità e di relazione",
+                    "Schema-guided extraction requires both entity and relationship types",
+                )
+            )
         if self.term_mode == "custom" and not self.custom_terms and self.method == "cooccurrence":
-            raise ValueError("Inserisci i termini per l'estrazione personalizzata")
+            raise ValueError(
+                tr(
+                    "Inserisci i termini per l'estrazione personalizzata",
+                    "Enter terms for custom extraction",
+                )
+            )
         return self
 
 

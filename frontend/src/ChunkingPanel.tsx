@@ -105,7 +105,9 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
   const semantic = config.strategy === 'semantic';
   const contextualMode = config.contextual_mode ?? 'none';
   useEffect(() => {
-    request<Strategy[]>('/api/chunking/catalog').then(setStrategies).catch(e => setError(e.message));
+    request<Strategy[]>(`/api/chunking/catalog?locale=${locale}`).then(setStrategies).catch(e => setError(e.message));
+  }, [locale]);
+  useEffect(() => {
     Promise.all([
       request<AIProviderProfile[]>('/api/providers').catch(() => null),
       request<RoleDefaults>('/api/providers/roles').catch(() => null),
@@ -155,7 +157,7 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
       if (kind === 'preview') {
         const value = await request<Preview>('/api/chunking/preview', JSON.parse(requestedBody));
         const expected = JSON.parse(requestedBody);
-        if (value.source_index_id !== expected.source_index_id || value.document_name !== expected.document_name || Object.entries(expected.config).some(([key, entry]) => value.config[key as keyof ChunkConfig] !== entry)) throw new Error('L’anteprima ricevuta non corrisponde al documento o ai parametri selezionati. Aggiorna lo stato e genera una nuova anteprima.');
+        if (value.source_index_id !== expected.source_index_id || value.document_name !== expected.document_name || Object.entries(expected.config).some(([key, entry]) => value.config[key as keyof ChunkConfig] !== entry)) throw new Error(tr('L’anteprima ricevuta non corrisponde al documento o ai parametri selezionati. Aggiorna lo stato e genera una nuova anteprima.', 'The received preview does not match the selected document or parameters. Refresh status and generate a new preview.'));
         if (mounted.current && currentBody.current === requestedBody) { setPreviewResult({ requestKey: requestedBody, value }); setSelected(0); }
       }
       else {
@@ -347,7 +349,7 @@ export function ChunkingPanel({ index, locked, configured, onBusy, onChange, ini
       {error && <div className="chunk-error" role="alert"><p>{error}</p><button className="secondary-button" disabled={disabled} onClick={refreshState}>{tr('Aggiorna stato', 'Refresh status')}</button></div>}{message && <p role="status" className="chunk-success"><Check size={16}/>{message}</p>}
       {activeJob?.status === 'running' && (
         <div className="job-progress-bar" role="status">
-          <span><LoaderCircle className="spin" size={14}/> {tr('Chunking in corso:', 'Chunking in progress:')} {formatJobProgress(activeJob)}</span>
+          <span><LoaderCircle className="spin" size={14}/> {tr('Chunking in corso:', 'Chunking in progress:')} {formatJobProgress(activeJob, locale)}</span>
           <button type="button" className="secondary-button" onClick={() => cancelJob(activeJob.job_id).catch(e => setError(e instanceof Error ? e.message : tr('Errore annullamento', 'Cancellation error')))}><Square size={13}/>{tr('Annulla', 'Cancel')}</button>
         </div>
       )}

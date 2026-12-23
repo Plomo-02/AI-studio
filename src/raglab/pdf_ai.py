@@ -6,6 +6,7 @@ import httpx
 
 from raglab.generation import GenerationError, response_diagnostics
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.pdf_models import adapt_output
 from raglab.providers import normalize_chat_payload, resolve_client_config
 
@@ -103,10 +104,17 @@ class OpenRouterParser:
                 diagnostics.update(response_diagnostics(data, provider_kind=vision_cfg.provider_kind))
                 choice = data["choices"][0]
                 if choice.get("finish_reason") == "length":
-                    raise ValueError("Output troncato: aumentare i token output o ridurre la regione")
+                    raise ValueError(
+                        tr(
+                            "Output troncato: aumentare i token output o ridurre la regione",
+                            "Output truncated: increase output tokens or reduce the region",
+                        )
+                    )
                 content = choice["message"]["content"]
                 if not isinstance(content, str) or len(content) > 300000:
-                    raise ValueError("Contenuto del parser non valido")
+                    raise ValueError(
+                        tr("Contenuto del parser non valido", "Invalid parser content")
+                    )
                 artifact = ledger.store.put_json(
                     {"output": content, "model": model, "task": task, "diagnostics": diagnostics}
                 )
@@ -125,7 +133,11 @@ class OpenRouterParser:
                         }
                     )
                 raise GenerationError(
-                    f"Parser HTTP {diagnostics['http_status']}; nessun retry", diagnostics
+                    tr(
+                        f"Parser HTTP {diagnostics['http_status']}; nessun retry",
+                        f"Parser HTTP {diagnostics['http_status']}; no retry",
+                    ),
+                    diagnostics,
                 ) from None
             except (httpx.RequestError, ValueError, KeyError, TypeError, IndexError) as error:
                 if vision_cfg.provider_kind != "openrouter":
@@ -139,7 +151,11 @@ class OpenRouterParser:
                     )
                 raise GenerationError(
                     "Parser: "
-                    + (str(error) if isinstance(error, ValueError) else "risposta non valida"),
+                    + (
+                        str(error)
+                        if isinstance(error, ValueError)
+                        else tr("risposta non valida", "invalid response")
+                    ),
                     diagnostics,
                 ) from None
 

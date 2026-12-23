@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from raglab.budgets import current_budget
+from raglab.i18n import tr
 from raglab.models import Chunk, ChunkConfig, Document, digest
 from raglab.progress import checkpoint
 from raglab.storage import Store, write_json
@@ -275,7 +276,12 @@ def contextual_plan(
     for chunk in chunks:
         doc = docs_by_id.get(chunk.source.document_id)
         if doc is None:
-            raise ValueError(f"Documento mancante per chunk {chunk.id}")
+            raise ValueError(
+                tr(
+                    f"Documento mancante per chunk {chunk.id}",
+                    f"Missing document for chunk {chunk.id}",
+                )
+            )
         key = contextual_cache_key(doc, chunk, config, provider_id=provider_id, model=model)
         if _read_cached_context(store, key) is not None:
             cached_units += 1
@@ -354,8 +360,12 @@ def contextualize_chunks(
     plan = contextual_plan(documents, chunks, config, store, budget=budget, generator=generator)
     if not plan["within_budget"]:
         raise ValueError(
-            f"Piano contextual chunking oltre il limite: {plan['uncached_units']} chiamate richieste, "
-            f"budget contextual_max_calls={plan['max_calls']}"
+            tr(
+                f"Piano contextual chunking oltre il limite: {plan['uncached_units']} chiamate richieste, "
+                f"budget contextual_max_calls={plan['max_calls']}",
+                f"Contextual chunking plan exceeds limit: {plan['uncached_units']} calls required, "
+                f"budget contextual_max_calls={plan['max_calls']}",
+            )
         )
 
     provider_id = plan["provider_id"]
@@ -375,7 +385,12 @@ def contextualize_chunks(
             check_cancelled()
         doc = docs_by_id.get(chunk.source.document_id)
         if doc is None:
-            raise ValueError(f"Documento mancante per chunk {chunk.id}")
+            raise ValueError(
+                tr(
+                    f"Documento mancante per chunk {chunk.id}",
+                    f"Missing document for chunk {chunk.id}",
+                )
+            )
 
         key = contextual_cache_key(doc, chunk, config, provider_id=provider_id, model=model)
         cached = _read_cached_context(store, key)
@@ -387,7 +402,10 @@ def contextualize_chunks(
 
         if calls_made >= plan["max_calls"]:
             raise ValueError(
-                f"Limite contextual_max_calls={plan['max_calls']} raggiunto durante l'arricchimento"
+                tr(
+                    f"Limite contextual_max_calls={plan['max_calls']} raggiunto durante l'arricchimento",
+                    f"Limit contextual_max_calls={plan['max_calls']} reached during enrichment",
+                )
             )
 
         if active_generator is None:

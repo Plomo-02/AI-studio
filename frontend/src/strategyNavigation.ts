@@ -1,5 +1,6 @@
 import type { Graph, GraphNode, NodeDefinition } from './graphTypes';
 import { graphSemanticSignature } from './graphTypes';
+import type { Locale } from './uiPreferences';
 
 export type GraphViewport = { x: number; y: number; zoom: number };
 export type StrategyEditorLevel = {
@@ -30,9 +31,15 @@ export function createStrategySession(
   };
 }
 
-export function activeStrategyLevel(session: StrategyEditorSession): StrategyEditorLevel {
+export function activeStrategyLevel(session: StrategyEditorSession, locale: Locale = 'en'): StrategyEditorLevel {
   const active = session.levels.at(-1);
-  if (!active) throw new Error('La strategia non ha un livello attivo.');
+  if (!active) {
+    throw new Error(
+      locale === 'it'
+        ? 'La strategia non ha un livello attivo.'
+        : 'The strategy has no active level.',
+    );
+  }
   return active;
 }
 
@@ -60,18 +67,31 @@ export function strategyHistoryKey(session: StrategyEditorSession | null): strin
   return `strategy:${session.levels.slice(1).map(level => level.ownerNodeId ?? '').join('/')}`;
 }
 
-function nestedGraph(node: GraphNode): Graph {
+function nestedGraph(node: GraphNode, locale: Locale = 'en'): Graph {
+  const it = locale === 'it';
   const field = node.type === 'repeat' ? 'body_graph' : 'strategy_graph';
   const graph = node.parameters?.[field];
   if (graph === undefined || graph === null) return emptyGraph();
-  if (!graph || typeof graph !== 'object') throw new Error('La strategia salvata non è un Flowgraph valido.');
+  if (!graph || typeof graph !== 'object') {
+    throw new Error(
+      it
+        ? 'La strategia salvata non è un Flowgraph valido.'
+        : 'The saved strategy is not a valid Flowgraph.',
+    );
+  }
   const candidate = graph as Partial<Graph>;
   const layout = candidate.layout ?? {};
   if (
     candidate.schema_version !== 1 || candidate.kind !== 'query' ||
     !Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges) ||
     !layout || typeof layout !== 'object' || Array.isArray(layout)
-  ) throw new Error('La strategia salvata non è un Flowgraph valido.');
+  ) {
+    throw new Error(
+      it
+        ? 'La strategia salvata non è un Flowgraph valido.'
+        : 'The saved strategy is not a valid Flowgraph.',
+    );
+  }
   return {
     ...candidate,
     nodes: candidate.nodes.map(node => ({ ...node, parameters: node.parameters ?? {} })),
@@ -87,10 +107,17 @@ export function enterStrategy(
   session: StrategyEditorSession,
   ownerNodeId: string,
   viewport: GraphViewport,
+  locale: Locale = 'en',
 ): StrategyEditorSession {
-  const current = activeStrategyLevel(session);
+  const current = activeStrategyLevel(session, locale);
   const owner = current.graph.nodes.find(node => node.id === ownerNodeId);
-  if (!owner || !strategyOwnerKinds.has(owner.type)) throw new Error('Il nodo selezionato non supporta una strategia interna.');
+  if (!owner || !strategyOwnerKinds.has(owner.type)) {
+    throw new Error(
+      locale === 'it'
+        ? 'Il nodo selezionato non supporta una strategia interna.'
+        : 'The selected node does not support an inner strategy.',
+    );
+  }
   const parentLevels = session.levels.map((level, index) => index === session.levels.length - 1
     ? { ...level, selectedNodeId: ownerNodeId, viewport }
     : level);
@@ -101,7 +128,7 @@ export function enterStrategy(
       ...parentLevels,
       {
         ownerNodeId,
-        graph: nestedGraph(owner),
+        graph: nestedGraph(owner, locale),
         selectedNodeId: cached?.selectedNodeId ?? '',
         viewport: cached?.viewport ?? defaultViewport(),
       },

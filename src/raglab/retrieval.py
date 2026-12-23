@@ -7,6 +7,7 @@ from collections import Counter
 
 import numpy as np
 
+from raglab.i18n import tr
 from raglab.models import Chunk, Hit, RetrievalConfig
 
 
@@ -73,11 +74,16 @@ def dense_search(
     if matrix.ndim != 2 or matrix.shape[0] != len(chunks) or vector.shape != (matrix.shape[1],):
         raise ValueError("Matrice vettoriale incompatibile con chunk o domanda")
     if not np.isfinite(matrix).all() or not np.isfinite(vector).all():
-        raise ValueError("Vettori non finiti")
+        raise ValueError(tr("Vettori non finiti", "Vectors contain non-finite values"))
     if not np.allclose(np.linalg.norm(matrix, axis=1), 1, atol=1e-5) or not np.isclose(
         np.linalg.norm(vector), 1, atol=1e-5
     ):
-        raise ValueError("La ricerca coseno richiede vettori normalizzati")
+        raise ValueError(
+            tr(
+                "La ricerca coseno richiede vettori normalizzati",
+                "Cosine search requires normalized vectors",
+            )
+        )
     eligible = [i for i, chunk in enumerate(chunks) if eligible_chunk(chunk, config)]
     if not eligible:
         return []
@@ -98,7 +104,12 @@ def reciprocal_rank_fusion(
         for rank, hit in enumerate(ranking, 1):
             chunk_id = hit.chunk.id
             if chunk_id in seen:
-                raise ValueError("Una classifica RRF contiene chunk duplicati")
+                raise ValueError(
+            tr(
+                "Una classifica RRF contiene chunk duplicati",
+                "An RRF ranking contains duplicate chunks",
+            )
+        )
             seen.add(chunk_id)
             chunks[chunk_id] = hit.chunk
             scores[chunk_id] = scores.get(chunk_id, 0) + 1 / (rrf_k + rank)
@@ -130,9 +141,19 @@ def retrieve(
     embedder = embedder or OpenRouterEmbedder()
     descriptor = store.load_vector_index(index.id, embedder.config.semantic_hash())
     if descriptor is None:
-        raise ConfigurationError("Indice semantico non pronto: prepara gli embedding dal pannello di ricerca")
+        raise ConfigurationError(
+            tr(
+                "Indice semantico non pronto: prepara gli embedding dal pannello di ricerca",
+                "Semantic index is not ready: build embeddings from the Documents & Ingestion tab",
+            )
+        )
     if descriptor["chunk_ids"] != [c.id for c in index.chunks]:
-        raise ValueError("L'indice semantico non corrisponde ai chunk della raccolta")
+        raise ValueError(
+            tr(
+                "L'indice semantico non corrisponde ai chunk della raccolta",
+                "Semantic index does not match the collection chunks",
+            )
+        )
     metadata = {
         "mode": config.mode,
         "score_type": "cosine" if config.mode == "dense" else "rrf",

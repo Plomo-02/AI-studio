@@ -27,6 +27,7 @@ from raglab.generation import DEFAULT_MODEL, ConfigurationError, GenerationError
 from raglab.graph_revisions import public_workspace_dependencies, safe_graph_snapshot, safe_node_parameters
 from raglab.graphs import Graph
 from raglab.http_client import close_http_clients
+from raglab.i18n import get_locale, reset_locale, set_locale, tr
 from raglab.jobs import JobError, JobManager, respond
 from raglab.jobs import install as install_jobs
 from raglab.judging import judge_answer
@@ -100,7 +101,7 @@ class GraphRequest(BaseModel):
     max_api_calls: int = Field(default=12, ge=1, le=30)
     conversation_id: RunId | None = None
     conversation_revision: int | None = Field(default=None, ge=0)
-    locale: Literal["en", "it"] = "en"
+    locale: Literal["en", "it"] | None = None
 
 
 class SaveGraphRequest(BaseModel):
@@ -116,7 +117,7 @@ class RenameGraphRequest(BaseModel):
 
 class FlowgraphDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(default="La mia pipeline", max_length=80)
+    name: str = Field(default="", max_length=80)
     graph: Graph
     selected_version_id: str | None = Field(default=None, max_length=64)
     generate: bool = True
@@ -222,10 +223,24 @@ def create_app(
         from raglab.providers import workspace_runtime_settings
 
         active_config = getattr(request.app.state, "config", platform_config)
+        query_locale = (request.query_params.get("locale") or "").strip().lower()
+        header_locale = (request.headers.get("x-ui-locale") or "").strip().lower()
+        if query_locale in {"en", "it"}:
+            resolved_locale = query_locale
+        elif header_locale in {"en", "it"}:
+            resolved_locale = header_locale
+        else:
+            prefs = store.load_ui_preferences()
+            resolved_locale = prefs["locale"] if prefs.get("configured") else "en"
+        locale_token = set_locale(resolved_locale)
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = request.headers.get("origin")
             if not active_config.is_origin_allowed(origin):
-                return JSONResponse({"detail": "Origine non consentita"}, status_code=403)
+                reset_locale(locale_token)
+                return JSONResponse(
+                    {"detail": tr("Origine non consentita", "Origin not allowed", resolved_locale)},
+                    status_code=403,
+                )
         cfg_token = platform_config_var.set(active_config)
         exec_token = local_execution.set(is_local_execution_enabled(app_state=request.app.state))
         settings_token = (
@@ -240,6 +255,7 @@ def create_app(
                 runtime_settings.reset(settings_token)
             local_execution.reset(exec_token)
             platform_config_var.reset(cfg_token)
+            reset_locale(locale_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Cache-Control"] = "no-store"
@@ -475,21 +491,22 @@ def create_app(
         }
 
     @app.get("/api/chunking/catalog")
-    def chunking_catalog():
+    def chunking_catalog(locale: Literal["en", "it"] | None = None):
         from raglab.chunking_service import catalog
 
-        return catalog()
+        return catalog(locale)
 
     @app.get("/api/graphs/catalog")
     def graph_catalog(
-        locale: Literal["en", "it"] = "en",
+        locale: Literal["en", "it"] | None = None,
         scope: Literal["query", "strategy"] = "query",
     ):
         from raglab.graph_studio import node_catalog, template_catalog
 
+        resolved_locale = locale or get_locale()
         return {
-            "nodes": node_catalog(locale, include_control=scope == "strategy"),
-            "templates": template_catalog(locale),
+            "nodes": node_catalog(resolved_locale, include_control=scope == "strategy"),
+            "templates": template_catalog(resolved_locale),
         }
 
     @app.get("/api/graphs/template/{name}")
@@ -535,7 +552,7 @@ def create_app(
                 generator=generator,
                 check_credentials=True,
                 allow_invalid=True,
-                locale=body.locale,
+                locale=body.locale or get_locale(),
             )
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
@@ -555,19 +572,37 @@ def create_app(
 
             parameter_model = node_parameter_model(body.node_type)
             if parameter_model is None:
-                raise HTTPException(422, "Tipo di nodo non supportato")
+                raise HTTPException(422, tr("Tipo di nodo non supportato", "Unsupported node type"))
             source = store.load_node_definition(body.source_revision_id) if body.source_revision_id else None
             if source and source["node_type"] != body.node_type:
-                raise HTTPException(422, "La revisione sorgente appartiene a un altro tipo di nodo")
+                raise HTTPException(
+                    422,
+                    tr(
+                        "La revisione sorgente appartiene a un altro tipo di nodo",
+                        "Source revision belongs to a different node type",
+                    ),
+                )
             if source and body.definition_id and source["definition_id"] != body.definition_id:
-                raise HTTPException(422, "La revisione sorgente non corrisponde alla definizione selezionata")
+                raise HTTPException(
+                    422,
+                    tr(
+                        "La revisione sorgente non corrisponde alla definizione selezionata",
+                        "Source revision does not match the selected definition",
+                    ),
+                )
             parameters = parameter_model.model_validate(body.parameters).model_dump(mode="json")
             if body.node_type == "http":
                 from raglab.endpoint_tools import endpoint
 
                 endpoint_id = parameters.get("endpoint_id")
                 if not endpoint_id:
-                    raise HTTPException(422, "Seleziona un endpoint HTTP prima di salvarlo")
+                    raise HTTPException(
+                        422,
+                        tr(
+                            "Seleziona un endpoint HTTP prima di salvarlo",
+                            "Select an HTTP endpoint before saving",
+                        ),
+                    )
                 current = endpoint(store, endpoint_id)
                 parameters["endpoint_manifest"] = {
                     "endpoint_id": endpoint_id,
@@ -613,9 +648,12 @@ def create_app(
     @app.put("/api/graphs/draft")
     def put_graph_draft(body: FlowgraphDraftRequest):
         if body.graph.kind != "query":
-            raise HTTPException(422, "Questo editor gestisce grafi query")
+            raise HTTPException(
+                422,
+                tr("Questo editor gestisce grafi query", "This editor only supports query graphs"),
+            )
         payload = {
-            "name": body.name.strip() or "La mia pipeline",
+            "name": body.name.strip() or tr("La mia pipeline", "My pipeline"),
             "graph": safe_graph_snapshot(body.graph.normalized()),
             "selected_version_id": body.selected_version_id or None,
             "generate": body.generate,
@@ -651,7 +689,10 @@ def create_app(
     @app.post("/api/graphs")
     def save_graph(body: SaveGraphRequest):
         if body.graph.kind != "query":
-            raise HTTPException(422, "Questo editor gestisce grafi query")
+            raise HTTPException(
+                422,
+                tr("Questo editor gestisce grafi query", "This editor only supports query graphs"),
+            )
         return store.save_graph(
             body.name.strip() or "Pipeline", safe_graph_snapshot(body.graph.normalized())
         )
@@ -660,7 +701,10 @@ def create_app(
     def rename_graph(graph_id: IndexId, body: RenameGraphRequest):
         clean = body.name.strip()
         if not clean:
-            raise HTTPException(422, "Inserisci un nome valido per la pipeline")
+            raise HTTPException(
+                422,
+                tr("Inserisci un nome valido per la pipeline", "Enter a valid pipeline name"),
+            )
         try:
             return store.rename_graph(graph_id, clean)
         except ResourceNotFoundError as error:
@@ -694,7 +738,7 @@ def create_app(
             None,
         )
         if not event:
-            raise HTTPException(404, "Nodo non presente nella run")
+            raise HTTPException(404, tr("Nodo non presente nella run", "Node not found in run"))
         return {
             "event": event,
             "input": json.loads(store.read_bytes(event["input_artifact"])),
@@ -731,7 +775,10 @@ def create_app(
 
     @app.patch("/api/indexes/{index_id}")
     def rename_index(index_id: IndexId, body: RenameIndexRequest):
-        with locks.hold("index_build", "Un'operazione sull'indice è già in corso"):
+        with locks.hold(
+            "index_build",
+            tr("Un'operazione sull'indice è già in corso", "An index operation is already running"),
+        ):
             try:
                 saved = store.set_index_name(index_id, body.name)
                 return {"id": index_id, "name": saved}
@@ -740,7 +787,10 @@ def create_app(
 
     @app.post("/api/indexes/{index_id}/activate")
     def activate(index_id: IndexId):
-        with locks.hold("index_build", "Un'operazione sull'indice è già in corso"):
+        with locks.hold(
+            "index_build",
+            tr("Un'operazione sull'indice è già in corso", "An index operation is already running"),
+        ):
             try:
                 store.activate_index(index_id)
                 return {"active_id": index_id}
@@ -751,7 +801,7 @@ def create_app(
     def delete_index(index_id: IndexId, force: bool = False):
         with locks.hold(
             ["index_build", f"chunking_preview:{index_id}", "semantic_index"],
-            "Un'operazione sull'indice è già in corso",
+            tr("Un'operazione sull'indice è già in corso", "An index operation is already running"),
         ):
             try:
                 store.delete_index(index_id, force=force)
@@ -775,7 +825,9 @@ def create_app(
             corpus = preflight(base, body.config, actual_counter, store, actual_embedder, budget)
             selected = [d for d in base.documents if d.name == body.document_name]
             if body.document_name and not selected:
-                raise ValueError("Documento non presente nell'indice")
+                raise ValueError(
+                    tr("Documento non presente nell'indice", "Document not found in the index")
+                )
             preview_index = base.model_copy(update={"documents": tuple(selected)})
             preview = preflight(preview_index, body.config, actual_counter, store, actual_embedder, budget)
             return {"corpus": corpus, "preview": preview}
@@ -786,7 +838,10 @@ def create_app(
         from raglab.chunking_service import chunk_job, preview_payload
 
         lock_key = f"chunking_preview:{body.source_index_id}" if preview else "index_build"
-        with locks.hold(lock_key, "Un'operazione sull'indice è già in corso"):
+        with locks.hold(
+            lock_key,
+            tr("Un'operazione sull'indice è già in corso", "An index operation is already running"),
+        ):
             try:
                 base = current_index(body.source_index_id)
                 actual_counter = counter or load_counter(tokenizer_dir)
@@ -874,7 +929,10 @@ def create_app(
             work,
             locks=locks,
             lock_keys=("index_build",),
-            busy_message="Un'operazione sull'indice è già in corso",
+            busy_message=tr(
+                "Un'operazione sull'indice è già in corso",
+                "An index operation is already running",
+            ),
             initial_progress={"phase": "chunking"},
         )
         return respond(handle, background=True, default_error_status=422)
@@ -932,7 +990,10 @@ def create_app(
             work,
             locks=locks,
             lock_keys=("semantic_index",),
-            busy_message="Indicizzazione semantica già in corso. Attendi il completamento.",
+            busy_message=tr(
+                "Indicizzazione semantica già in corso. Attendi il completamento.",
+                "Semantic indexing is already running. Wait for it to finish.",
+            ),
             initial_progress={"phase": "embedding"},
         )
         return respond(handle, background=background, default_error_status=503)
@@ -955,7 +1016,10 @@ def create_app(
 
     @app.delete("/api/runs/{run_id}")
     def delete_run(run_id: RunId):
-        with locks.hold(f"judge:{run_id}", "Valutazione in corso per questa run"):
+        with locks.hold(
+            f"judge:{run_id}",
+            tr("Valutazione in corso per questa run", "Evaluation is currently running for this run"),
+        ):
             try:
                 store.delete_run(run_id)
                 return {"deleted": True}
@@ -971,7 +1035,7 @@ def create_app(
         requires_index = graph_requires_index(body.graph) if body.graph is not None else True
         requires_question = graph_requires_question(body.graph) if body.graph is not None else True
         if requires_question and not body.question.strip():
-            raise HTTPException(422, "Inserisci una domanda")
+            raise HTTPException(422, tr("Inserisci una domanda", "Enter a question"))
         if requires_index:
             index = current_index(body.index_id)
         elif body.index_id:
@@ -987,24 +1051,57 @@ def create_app(
             or reference.split != "dev"
             or reference.question.strip() != body.question.strip()
         ):
-            raise HTTPException(422, "La domanda modificata non corrisponde all'esempio annotato")
+            raise HTTPException(
+                422,
+                tr(
+                    "La domanda modificata non corrisponde all'esempio annotato",
+                    "The edited question does not match the annotated example",
+                ),
+            )
         filters = {"name": body.document_name} if body.document_name else {}
         if body.mode == "hybrid" and body.candidate_k < body.top_k:
-            raise HTTPException(422, "Il numero di candidati deve essere almeno top-k")
+            raise HTTPException(
+                422,
+                tr(
+                    "Il numero di candidati deve essere almeno top-k",
+                    "Candidate count must be at least top-k",
+                ),
+            )
         if body.document_name and (
             index is None or body.document_name not in {d.name for d in index.documents}
         ):
-            raise HTTPException(422, "Documento non presente nell'indice")
+            raise HTTPException(
+                422,
+                tr("Documento non presente nell'indice", "Document not found in the index"),
+            )
         if locks.is_locked("experiment"):
-            raise HTTPException(409, "Un esperimento è già in corso. Attendi il completamento.")
+            raise HTTPException(
+                409,
+                tr(
+                    "Un esperimento è già in corso. Attendi il completamento.",
+                    "An experiment is already running. Wait for it to finish.",
+                ),
+            )
         live_job = progress_current.get()
         exec_key = f"execution:{live_job['id'] if live_job is not None else uuid4().hex}"
         lock_keys = [exec_key]
         if body.conversation_id:
             lock_keys.append(f"conversation:{body.conversation_id}")
-        with locks.hold(lock_keys, "Un'esecuzione è già in corso. Attendi il completamento."):
+        with locks.hold(
+            lock_keys,
+            tr(
+                "Un'esecuzione è già in corso. Attendi il completamento.",
+                "A run is already in progress. Wait for it to finish.",
+            ),
+        ):
             if locks.is_locked("experiment"):
-                raise HTTPException(409, "Un esperimento è già in corso. Attendi il completamento.")
+                raise HTTPException(
+                    409,
+                    tr(
+                        "Un esperimento è già in corso. Attendi il completamento.",
+                        "An experiment is already running. Wait for it to finish.",
+                    ),
+                )
             actual_counter = counter or load_counter(tokenizer_dir)
             from raglab.memory import validate_conversation
 
@@ -1019,7 +1116,13 @@ def create_app(
                 raise HTTPException(409, str(error)) from None
             if body.rewrite is not None:
                 if body.graph:
-                    raise HTTPException(422, "Con un grafo esplicito configura il nodo Rewrite nel canvas")
+                    raise HTTPException(
+                        422,
+                        tr(
+                            "Con un grafo esplicito configura il nodo Rewrite nel canvas",
+                            "With an explicit graph, configure the Rewrite node on the canvas",
+                        ),
+                    )
                 from raglab.graph_studio import add_rewrite
                 from raglab.graphs import default_graphs
 
@@ -1050,9 +1153,10 @@ def create_app(
                         task_generator=task_generator,
                         generator=generator,
                         check_credentials=True,
+                        locale=get_locale(),
                     )
                     if plan.get("requires_question") and not body.question.strip():
-                        raise ValueError("Inserisci una domanda")
+                        raise ValueError(tr("Inserisci una domanda", "Enter a question"))
                     if not plan["can_run"]:
                         raise ValueError("; ".join(plan["warnings"]))
                 except ValueError as error:
@@ -1140,8 +1244,20 @@ def create_app(
     def evaluate(run_id: RunId):
         report = saved_run(run_id)
         if report.get("status") != "completed" or not report.get("answer"):
-            raise HTTPException(422, "Serve una risposta completata per valutare la qualità")
-        with locks.hold(f"judge:{run_id}", "Valutazione già in corso per questa run"):
+            raise HTTPException(
+                422,
+                tr(
+                    "Serve una risposta completata per valutare la qualità",
+                    "A completed answer is required to evaluate quality",
+                ),
+            )
+        with locks.hold(
+            f"judge:{run_id}",
+            tr(
+                "Valutazione già in corso per questa run",
+                "Evaluation is already running for this run",
+            ),
+        ):
             existing = store.load_judgment(run_id)
             if existing:
                 return existing
@@ -1161,11 +1277,14 @@ def create_app(
         report = saved_run(run_id)
         citation = next((c for c in report["context_citations"] if c["label"] == label), None)
         if citation is None:
-            raise HTTPException(404, "Fonte non presente nella run")
+            raise HTTPException(404, tr("Fonte non presente nella run", "Source not found in run"))
         index = current_index(report["index_id"])
         doc = next((d for d in index.documents if d.id == citation["source"]["document_id"]), None)
         if doc is None:
-            raise HTTPException(404, "Documento sorgente non presente nell'indice")
+            raise HTTPException(
+                404,
+                tr("Documento sorgente non presente nell'indice", "Source document not found in index"),
+            )
         return {"citation": citation, "text": doc.text, "name": doc.name, "metadata": doc.metadata}
 
     @app.get("/api/runs/{run_id}/chunks/{chunk_id}/source")
@@ -1173,14 +1292,17 @@ def create_app(
         report = saved_run(run_id)
         hit = next((h for h in report.get("retrieved", []) if h["chunk"]["id"] == chunk_id), None)
         if hit is None:
-            raise HTTPException(404, "Chunk non presente nella run")
+            raise HTTPException(404, tr("Chunk non presente nella run", "Chunk not found in run"))
         chunk = hit["chunk"]
         index = current_index(report["index_id"])
         doc = next((d for d in index.documents if d.id == chunk["source"]["document_id"]), None)
         if doc is None:
-            raise HTTPException(404, "Documento sorgente non presente nell'indice")
+            raise HTTPException(
+                404,
+                tr("Documento sorgente non presente nell'indice", "Source document not found in index"),
+            )
         citation = {
-            "label": "Passaggio recuperato",
+            "label": tr("Passaggio recuperato", "Retrieved passage"),
             "chunk_id": chunk_id,
             "source": chunk["source"],
             "name": doc.name,
@@ -1206,7 +1328,13 @@ def create_app(
     def home():
         path = static_dir / "index.html"
         if not path.is_file():
-            raise HTTPException(503, "Frontend da compilare: eseguire bash scripts/build-ui.sh")
+            raise HTTPException(
+                503,
+                tr(
+                    "Frontend da compilare: eseguire bash scripts/build-ui.sh",
+                    "Frontend not built: run bash scripts/build-ui.sh",
+                ),
+            )
         return FileResponse(path)
 
     if (static_dir / "assets").is_dir():

@@ -15,6 +15,7 @@ from fastapi import HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
+from raglab.i18n import tr
 from raglab.models import digest
 from raglab.storage import ResourceNotFoundError, write_json
 
@@ -168,7 +169,12 @@ def _parse_yaml_frontmatter(lines: list[str]) -> dict[str, Any]:
                 break
             match = _KEY_LINE_RE.match(stripped)
             if not match:
-                raise ValueError(f"Riga frontmatter YAML non valida: {stripped[:120]}")
+                raise ValueError(
+                    tr(
+                        f"Riga frontmatter YAML non valida: {stripped[:120]}",
+                        f"Invalid YAML frontmatter line: {stripped[:120]}",
+                    )
+                )
             key, rest = match.group(1), match.group(2).strip()
             idx += 1
             if rest in {"|", "|-", ">", ">-"}:
@@ -206,7 +212,12 @@ def _parse_yaml_frontmatter(lines: list[str]) -> dict[str, Any]:
 
     parsed = parse_block(0)
     if not isinstance(parsed, dict):
-        raise ValueError("Il frontmatter YAML di SKILL.md deve essere una mappa chiave/valore")
+        raise ValueError(
+            tr(
+                "Il frontmatter YAML di SKILL.md deve essere una mappa chiave/valore",
+                "SKILL.md YAML frontmatter must be a key/value mapping",
+            )
+        )
     result.update(parsed)
     return result
 
@@ -224,14 +235,16 @@ class SkillPayload(BaseModel):
     def non_blank_text(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("Campo obbligatorio della skill vuoto")
+            raise ValueError(
+                tr("Campo obbligatorio della skill vuoto", "Required skill field is empty")
+            )
         return cleaned
 
     @field_validator("name")
     @classmethod
     def valid_skill_name(cls, value: str) -> str:
         if any(sep in value for sep in ("/", "\\", "\x00")) or ".." in value:
-            raise ValueError("Nome skill non valido")
+            raise ValueError(tr("Nome skill non valido", "Invalid skill name"))
         return value
 
 
@@ -244,11 +257,18 @@ class SkillImportRequest(BaseModel):
 def parse_skill_markdown(content: str) -> dict[str, Any]:
     """Parse a `SKILL.md` document with YAML frontmatter (`name`, `description`) + Markdown body."""
     if not isinstance(content, str):
-        raise ValueError("Il contenuto SKILL.md deve essere testuale")
+        raise ValueError(
+            tr("Il contenuto SKILL.md deve essere testuale", "SKILL.md content must be text")
+        )
     normalized = content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
     if not lines or lines[0].strip() != "---":
-        raise ValueError("Formato SKILL.md non valido: frontmatter YAML delimitato da '---' mancante")
+        raise ValueError(
+            tr(
+                "Formato SKILL.md non valido: frontmatter YAML delimitato da '---' mancante",
+                "Invalid SKILL.md format: missing opening '---' YAML frontmatter delimiter",
+            )
+        )
 
     closing_idx: int | None = None
     for index in range(1, len(lines)):
@@ -256,19 +276,39 @@ def parse_skill_markdown(content: str) -> dict[str, Any]:
             closing_idx = index
             break
     if closing_idx is None:
-        raise ValueError("Formato SKILL.md non valido: chiusura '---' del frontmatter mancante")
+        raise ValueError(
+            tr(
+                "Formato SKILL.md non valido: chiusura '---' del frontmatter mancante",
+                "Invalid SKILL.md format: missing closing '---' frontmatter delimiter",
+            )
+        )
 
     frontmatter = _parse_yaml_frontmatter(lines[1:closing_idx])
     raw_name = frontmatter.get("name")
     raw_description = frontmatter.get("description")
     if not isinstance(raw_name, str) or not raw_name.strip():
-        raise ValueError("Frontmatter SKILL.md non valido: campo obbligatorio 'name' mancante")
+        raise ValueError(
+            tr(
+                "Frontmatter SKILL.md non valido: campo obbligatorio 'name' mancante",
+                "Invalid SKILL.md frontmatter: missing required 'name' field",
+            )
+        )
     if not isinstance(raw_description, str) or not raw_description.strip():
-        raise ValueError("Frontmatter SKILL.md non valido: campo obbligatorio 'description' mancante")
+        raise ValueError(
+            tr(
+                "Frontmatter SKILL.md non valido: campo obbligatorio 'description' mancante",
+                "Invalid SKILL.md frontmatter: missing required 'description' field",
+            )
+        )
 
     instructions = "\n".join(lines[closing_idx + 1 :]).strip()
     if not instructions:
-        raise ValueError("Corpo Markdown SKILL.md vuoto: inserisci le istruzioni della skill")
+        raise ValueError(
+            tr(
+                "Corpo Markdown SKILL.md vuoto: inserisci le istruzioni della skill",
+                "SKILL.md Markdown body is empty: add the skill instructions",
+            )
+        )
 
     metadata: dict[str, Any] = {}
     nested_meta = frontmatter.get("metadata")
@@ -366,10 +406,14 @@ def directory(store) -> Path:
 
 def get_skill(store, identifier: str) -> dict[str, Any]:
     if not identifier or len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
-        raise ResourceNotFoundError("Riferimento alla skill non valido")
+        raise ResourceNotFoundError(
+            tr("Riferimento alla skill non valido", "Invalid skill reference")
+        )
     path = directory(store) / f"{identifier}.json"
     if not path.is_file():
-        raise ResourceNotFoundError("Skill non presente in questo account")
+        raise ResourceNotFoundError(
+            tr("Skill non presente in questo account", "Skill not found in this workspace")
+        )
     value = json.loads(path.read_text(encoding="utf-8"))
     if (
         not isinstance(value, dict)
@@ -378,7 +422,7 @@ def get_skill(store, identifier: str) -> dict[str, Any]:
         or not isinstance(value.get("instructions"), str)
         or value.get("id") not in {None, identifier}
     ):
-        raise ValueError("Definizione skill non valida")
+        raise ValueError(tr("Definizione skill non valida", "Invalid skill definition"))
     value.setdefault("id", identifier)
     value.setdefault("metadata", {})
     value.setdefault("filename", f"{value['name']}.SKILL.md")
@@ -428,7 +472,12 @@ def save_skill(
         item["name"].casefold() == config.name.casefold() and item["id"] != identifier
         for item in list_skills(store)
     ):
-        raise ValueError(f"Esiste già una skill con nome '{config.name}'")
+        raise ValueError(
+            tr(
+                f"Esiste già una skill con nome '{config.name}'",
+                f"A skill named '{config.name}' already exists",
+            )
+        )
     identifier = identifier or uuid4().hex
     now = datetime.now(UTC).isoformat()
     value = {
@@ -479,21 +528,42 @@ def install(app, store) -> None:
             form = await request.form()
             uploaded = form.get("file")
             if not isinstance(uploaded, UploadFile) and not hasattr(uploaded, "read"):
-                raise HTTPException(422, "Carica un file SKILL.md valido nel campo 'file'")
+                raise HTTPException(
+                    422,
+                    tr(
+                        "Carica un file SKILL.md valido nel campo 'file'",
+                        "Upload a valid SKILL.md file in the 'file' field",
+                    ),
+                )
             raw_bytes = await uploaded.read()
             if len(raw_bytes) > MAX_SKILL_BYTES:
-                raise HTTPException(422, "File SKILL.md oltre il limite di 512 KiB")
+                raise HTTPException(
+                    422,
+                    tr("File SKILL.md oltre il limite di 512 KiB", "SKILL.md file exceeds 512 KiB limit"),
+                )
             try:
                 content = raw_bytes.decode("utf-8")
             except UnicodeDecodeError:
-                raise HTTPException(422, "Il file SKILL.md deve essere codificato in UTF-8") from None
+                raise HTTPException(
+                    422,
+                    tr(
+                        "Il file SKILL.md deve essere codificato in UTF-8",
+                        "SKILL.md file must be UTF-8 encoded",
+                    ),
+                ) from None
             filename = str(getattr(uploaded, "filename", None) or form.get("filename") or "SKILL.md")
         else:
             try:
                 raw_body = await request.json()
                 req = SkillImportRequest.model_validate(raw_body)
             except (ValueError, PydanticValidationError) as error:
-                raise HTTPException(422, f"Richiesta import SKILL.md non valida: {error}") from None
+                raise HTTPException(
+                    422,
+                    tr(
+                        f"Richiesta import SKILL.md non valida: {error}",
+                        f"Invalid SKILL.md import request: {error}",
+                    ),
+                ) from None
             content = req.content
             filename = req.filename or "SKILL.md"
 

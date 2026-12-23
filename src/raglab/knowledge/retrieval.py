@@ -6,6 +6,7 @@ from collections import Counter
 import numpy as np
 
 from raglab.embeddings import document_vector, query_vector, read_vectors
+from raglab.i18n import tr
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.knowledge.traversal import adjacency, find_paths, traverse
 from raglab.knowledge.vectors import descriptor_for, vector_items
@@ -64,16 +65,33 @@ def knowledge_requirements(config):
 
 def validate_knowledge_query(graph, index, config):
     if graph.index_id != index.id or not set(graph.chunk_ids) <= {c.id for c in index.chunks}:
-        raise ValueError("Il grafo di conoscenza non corrisponde all'indice e al chunking della run")
+        raise ValueError(
+            tr(
+                "Il grafo di conoscenza non corrisponde all'indice e al chunking della run",
+                "Knowledge graph does not match the run's index and chunking configuration",
+            )
+        )
     ids = {n.id for n in graph.nodes}
     if any(key and key not in ids for key in (config.path_source, config.path_target)):
-        raise ValueError("Un estremo del percorso non esiste nella versione del grafo selezionata")
+        raise ValueError(
+            tr(
+                "Un estremo del percorso non esiste nella versione del grafo selezionata",
+                "A path endpoint does not exist in the selected graph version",
+            )
+        )
     if config.path_source and config.path_source == config.path_target:
-        raise ValueError("Scegli due estremi distinti per la ricerca dei percorsi")
+        raise ValueError(
+            tr(
+                "Scegli due estremi distinti per la ricerca dei percorsi",
+                "Select two distinct endpoints for path search",
+            )
+        )
     if config.search_mode in {"community", "hybrid"} and config.community_level not in {
         c.level for c in graph.communities
     }:
-        raise ValueError("Livello di comunità non presente nel grafo")
+        raise ValueError(
+            tr("Livello di comunità non presente nel grafo", "Community level not found in graph")
+        )
 
 
 def graph_retrieve(
@@ -107,7 +125,7 @@ def graph_retrieve(
                 "visited_edge_ids": [],
                 "paths": [],
                 "communities": [],
-                "note": "Nessuna fonte soddisfa i filtri",
+                "note": tr("Nessuna fonte soddisfa i filtri", "No sources match the filters"),
             },
         }
     nodes, neighbors = adjacency(graph, config, allowed)

@@ -14,6 +14,7 @@ from raglab.generation import (
     response_diagnostics,
 )
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.models import Hit
 
 LLM_RERANK_SYSTEM_PROMPT = (
@@ -172,7 +173,12 @@ class OpenRouterReranker:
     def rank(self, question, hits, config):
         estimate = rerank_estimate(question, hits, text_field=config.text_field)
         if len(hits) > config.max_documents or estimate > config.max_input_bytes:
-            raise ValueError("Reranking oltre il budget di documenti/byte del nodo; ridurre i candidati")
+            raise ValueError(
+                tr(
+                    "Reranking oltre il budget di documenti/byte del nodo; ridurre i candidati",
+                    "Reranking exceeds node document/byte budget; reduce candidates",
+                )
+            )
 
         if config.mode == "cross_encoder_local":
             return self._rank_cross_encoder_local(question, hits, config, estimate)
@@ -248,8 +254,12 @@ class OpenRouterReranker:
         resolved = self._resolve_client(config, for_chat=False)
         if not resolved.capabilities.rerank:
             raise ConfigurationError(
-                f"Il profilo AI '{resolved.provider_id}' non supporta l'endpoint /rerank; "
-                "usa la modalità locale llm_rerank oppure sostituisci con il nodo mmr."
+                tr(
+                    f"Il profilo AI '{resolved.provider_id}' non supporta l'endpoint /rerank; "
+                    "usa la modalità locale llm_rerank oppure sostituisci con il nodo mmr.",
+                    f"AI profile '{resolved.provider_id}' does not support the /rerank endpoint; "
+                    "use llm_rerank or replace with an MMR node.",
+                )
             )
 
         provider_kind = resolved.provider_kind
@@ -302,7 +312,11 @@ class OpenRouterReranker:
                 )
             label = "OpenRouter" if provider_kind == "openrouter" else provider_kind
             raise GenerationError(
-                f"Reranking {label} HTTP {diagnostics['http_status']}; nessun retry", diagnostics
+                tr(
+                    f"Reranking {label} HTTP {diagnostics['http_status']}; nessun retry",
+                    f"Reranking {label} HTTP {diagnostics['http_status']}; no retry",
+                ),
+                diagnostics,
             ) from None
         except (httpx.RequestError, ValueError):
             if provider_kind != "openrouter":
@@ -315,9 +329,17 @@ class OpenRouterReranker:
                     }
                 )
             label = "OpenRouter" if provider_kind == "openrouter" else provider_kind
-            raise GenerationError(f"Risposta reranking {label} non disponibile", diagnostics) from None
+            raise GenerationError(
+                tr(
+                    f"Risposta reranking {label} non disponibile",
+                    f"Reranking {label} response unavailable",
+                ),
+                diagnostics,
+            ) from None
         if not isinstance(data, dict):
-            raise GenerationError("Risposta reranking non valida", diagnostics)
+            raise GenerationError(
+                tr("Risposta reranking non valida", "Invalid reranking response"), diagnostics
+            )
         diagnostics.update(response_diagnostics(data, provider_kind=provider_kind))
         try:
             rows = data["results"]
@@ -341,7 +363,11 @@ class OpenRouterReranker:
             result = _finalize_rerank_hits(hits, scored, config)
         except (ValueError, TypeError, KeyError):
             raise GenerationError(
-                "Reranking: indici o score non validi; risultati rifiutati", diagnostics
+                tr(
+                    "Reranking: indici o score non validi; risultati rifiutati",
+                    "Reranking: invalid indexes or scores; results rejected",
+                ),
+                diagnostics,
             ) from None
         return result, diagnostics
 
@@ -356,8 +382,12 @@ class OpenRouterReranker:
             resolved = self._resolve_client(config, for_chat=True)
             if not resolved.capabilities.chat:
                 raise ConfigurationError(
-                    f"Il profilo AI '{resolved.provider_id}' non supporta la capacità Chat richiesta da "
-                    "llm_rerank; seleziona un profilo chat o usa il nodo mmr."
+                    tr(
+                        f"Il profilo AI '{resolved.provider_id}' non supporta la capacità Chat richiesta da "
+                        "llm_rerank; seleziona un profilo chat o usa il nodo mmr.",
+                        f"AI profile '{resolved.provider_id}' does not support the Chat capability required "
+                        "by llm_rerank; select a chat profile or use an MMR node.",
+                    )
                 )
             generator = OpenRouterGenerator(resolved, transport=self.transport)
             resolved_id = resolved.provider_id
@@ -389,6 +419,10 @@ class OpenRouterReranker:
             result = _finalize_rerank_hits(hits, scored, config)
         except (ValueError, TypeError, KeyError, json.JSONDecodeError):
             raise GenerationError(
-                "Reranking LLM: indici o score JSON non validi; risultati rifiutati", diagnostics
+                tr(
+                    "Reranking LLM: indici o score JSON non validi; risultati rifiutati",
+                    "LLM Reranking: invalid JSON indexes or scores; results rejected",
+                ),
+                diagnostics,
             ) from None
         return result, diagnostics

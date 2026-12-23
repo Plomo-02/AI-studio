@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pypdf import PdfReader
 
+from raglab.i18n import tr
 from raglab.models import Document, TextUnit, digest
 
 PARSER_VERSION = "canonical-v2"
@@ -20,7 +21,12 @@ def canonicalize(text: str) -> str:
 
 def parse_bytes(name: str, raw: bytes, metadata: dict[str, str] | None = None) -> Document:
     if len(raw) > MAX_FILE_BYTES:
-        raise ValueError(f"File oltre il limite di 20 MiB: {name}")
+        raise ValueError(
+            tr(
+                f"File oltre il limite di 20 MiB: {name}",
+                f"File exceeds the 20 MiB limit: {name}",
+            )
+        )
     suffix = Path(name).suffix.lower()
     units = []
     if suffix == ".md":
@@ -51,7 +57,9 @@ def parse_bytes(name: str, raw: bytes, metadata: dict[str, str] | None = None) -
         fmt = "pdf"
         reader = PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
-            raise ValueError(f"PDF cifrato non supportato: {name}")
+            raise ValueError(
+                tr(f"PDF cifrato non supportato: {name}", f"Encrypted PDF is not supported: {name}")
+            )
         text = ""
         for number, page in enumerate(reader.pages, 1):
             extracted = canonicalize(page.extract_text() or "")
@@ -72,10 +80,18 @@ def parse_bytes(name: str, raw: bytes, metadata: dict[str, str] | None = None) -
         )
     else:
         raise ValueError(
-            f"Formato non supportato: {suffix}; usare .md, .pdf, .docx, .xlsx, .csv, .pptx o .html"
+            tr(
+                f"Formato non supportato: {suffix}; usare .md, .pdf, .docx, .xlsx, .csv, .pptx o .html",
+                f"Unsupported format: {suffix}; use .md, .pdf, .docx, .xlsx, .csv, .pptx, or .html",
+            )
         )
     if not text.strip():
-        raise ValueError(f"Nessun testo estraibile: {name}; OCR non implementato")
+        raise ValueError(
+            tr(
+                f"Nessun testo estraibile: {name}; OCR non implementato",
+                f"No extractable text: {name}; OCR not enabled",
+            )
+        )
     raw_hash = digest(raw)
     canonical_hash = digest(text.encode("utf-8"))
     metadata = metadata or {}
@@ -95,5 +111,10 @@ def parse_bytes(name: str, raw: bytes, metadata: dict[str, str] | None = None) -
 
 def parse_file(path: Path, name: str | None = None, metadata: dict[str, str] | None = None) -> Document:
     if path.stat().st_size > MAX_FILE_BYTES:
-        raise ValueError(f"File oltre il limite di 20 MiB: {path.name}")
+        raise ValueError(
+            tr(
+                f"File oltre il limite di 20 MiB: {path.name}",
+                f"File exceeds the 20 MiB limit: {path.name}",
+            )
+        )
     return parse_bytes(name or path.name, path.read_bytes(), metadata)

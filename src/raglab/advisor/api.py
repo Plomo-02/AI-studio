@@ -3,6 +3,7 @@
 import json
 import threading
 from contextvars import copy_context
+from typing import Literal
 
 from fastapi import HTTPException
 from fastapi.responses import Response
@@ -11,12 +12,13 @@ from langgraph.types import Command
 from pydantic import Field
 
 from raglab.advisor.compiler import compile_pipeline_design, save_verified, verify_snapshot
-from raglab.advisor.models import LABELS, AdvisorRequest
+from raglab.advisor.models import AdvisorRequest, get_role_labels
 from raglab.advisor.runtime import Context
 from raglab.advisor.storage import BudgetExceeded, Repository
 from raglab.advisor.tools import definitions
 from raglab.advisor.workflow import build
 from raglab.generation import LLMConfig
+from raglab.i18n import tr
 from raglab.models import Contract, digest
 from raglab.observability import traced
 from raglab.runtime import settings
@@ -52,7 +54,7 @@ class Manager:
     def launch(self, identifier, *, answer=None, constructing=None):
         with self.guard:
             if identifier in self.threads and self.threads[identifier].is_alive():
-                raise ValueError("Consulenza gia in esecuzione")
+                raise ValueError(tr("Consulenza già in esecuzione", "Consultation already running"))
             self.repo.update(identifier, status="pending", cancel=False)
             captured = copy_context()
 
@@ -123,16 +125,26 @@ class Manager:
 
     def construct(self, context, candidate_id):
         if context.body.mode == "design":
-            raise ValueError("Valuta prima il progetto teorico; la conversione in Flowgraph e separata")
+            raise ValueError(
+                tr(
+                    "Valuta prima il progetto teorico; la conversione in Flowgraph è separata",
+                    "Review the conceptual design first; Flowgraph conversion is a separate step",
+                )
+            )
         job = self.repo.get(context.identifier)
         report = job["report"]
         if not report.get("ready"):
-            raise ValueError("La proposta deve superare critica e verifica prima della costruzione")
+            raise ValueError(
+                tr(
+                    "La proposta deve superare critica e verifica prima della costruzione",
+                    "The proposal must pass critique and verification before building",
+                )
+            )
         candidates = report.get("bundle", {}).get("candidates", [])
         candidate = next((c for c in candidates if c["id"] == candidate_id), None)
         valid = next((v for v in report.get("validation", []) if v["id"] == candidate_id), {})
         if candidate is None or not valid.get("structural") or valid.get("capability_gaps"):
-            raise ValueError("Candidato non verificato")
+            raise ValueError(tr("Candidato non verificato", "Unverified candidate"))
         result = save_verified(candidate, context, report["snapshot"])
         report["built"] = {**report.get("built", {}), candidate_id: result}
         report.pop("build_pending", None)
@@ -158,7 +170,8 @@ def install(app, store, active, counter, **providers):
             raise HTTPException(404, str(error)) from None
 
     @app.get("/api/advisor/catalog")
-    def catalog():
+    def catalog(locale: Literal["en", "it"] | None = None):
+        role_labels = get_role_labels(locale)
         return {
             "engine": "langgraph",
             "default_model_policy": AdvisorRequest.model_fields["model_policy"]
@@ -171,7 +184,7 @@ def install(app, store, active, counter, **providers):
                     "tools": definitions(role),
                     "design_tools": definitions(role, "design"),
                 }
-                for role, label in LABELS.items()
+                for role, label in role_labels.items()
             ],
             "default_limits": {
                 "max_api_calls": 64,
@@ -179,7 +192,11 @@ def install(app, store, active, counter, **providers):
                 "max_tool_calls": 64,
                 "max_rounds": 2,
             },
-            "probabilities": "Stime soggettive non calibrate; distinte dalle misure",
+            "probabilities": tr(
+                "Stime soggettive non calibrate; distinte dalle misure",
+                "Uncalibrated subjective estimates; distinct from measured metrics",
+                locale,
+            ),
         }
 
     @app.get("/api/advisor/jobs")
@@ -230,14 +247,29 @@ def install(app, store, active, counter, **providers):
     def resume(identifier: str, body: ResumeRequest):
         value = job(identifier)
         if value["status"] in {"running", "building", "pending", "completed", "incomplete"}:
-            raise HTTPException(409, "Questa consulenza non e riprendibile nello stato corrente")
+            raise HTTPException(
+                409,
+                tr(
+                    "Questa consulenza non è riprendibile nello stato corrente",
+                    "This consultation cannot be resumed in its current state",
+                ),
+            )
         if value["status"] == "waiting_input" and not body.answer:
-            raise HTTPException(422, "Rispondi alle domande dell'analista")
+            raise HTTPException(
+                422,
+                tr("Rispondi alle domande dell'analista", "Answer the analyst's questions"),
+            )
         request = value["request"]
         for field in ("max_api_calls", "max_estimated_tokens", "max_query_calls", "max_query_tokens"):
             if getattr(body, field) is not None:
                 if getattr(body, field) < request[field]:
-                    raise HTTPException(422, "In ripresa i limiti possono soltanto aumentare")
+                    raise HTTPException(
+                        422,
+                        tr(
+                            "In ripresa i limiti possono soltanto aumentare",
+                            "Limits can only be increased when resuming",
+                        ),
+                    )
                 request[field] = getattr(body, field)
         manager.repo.update(identifier, request=request)
         if body.retry_uncertain:
@@ -252,18 +284,27 @@ def install(app, store, active, counter, **providers):
     def construct(identifier: str, body: BuildRequest):
         value = job(identifier)
         if value["request"]["mode"] == "design":
-            raise HTTPException(409, "Il progetto teorico non e ancora un Flowgraph compilato")
+            raise HTTPException(
+                409,
+                tr(
+                    "Il progetto teorico non è ancora un Flowgraph compilato",
+                    "The conceptual design has not been compiled into a Flowgraph yet",
+                ),
+            )
         if value["status"] != "completed" or not value["report"].get("ready"):
-            raise HTTPException(409, "Attendi una proposta verificata")
+            raise HTTPException(409, tr("Attendi una proposta verificata", "Wait for a verified proposal"))
         if body.candidate_id not in {
             c["id"] for c in value["report"].get("bundle", {}).get("candidates", [])
         }:
-            raise HTTPException(422, "Candidato non presente nella proposta")
+            raise HTTPException(
+                422,
+                tr("Candidato non presente nella proposta", "Candidate not found in proposal"),
+            )
         validation = next(
             (v for v in value["report"].get("validation", []) if v["id"] == body.candidate_id), {}
         )
         if not validation.get("structural") or validation.get("capability_gaps"):
-            raise HTTPException(422, "Candidato non verificato")
+            raise HTTPException(422, tr("Candidato non verificato", "Unverified candidate"))
         if body.prepare_resources:
             manager.repo.update(identifier, request={**value["request"], "prepare_resources": True})
         manager.repo.update(identifier, report={**value["report"], "build_pending": body.candidate_id})
@@ -278,7 +319,10 @@ def install(app, store, active, counter, **providers):
         value = job(identifier)
         report = value["report"]
         if not report.get("pipeline_design"):
-            raise HTTPException(409, "Progetto teorico non ancora disponibile")
+            raise HTTPException(
+                409,
+                tr("Progetto teorico non ancora disponibile", "Conceptual design not available yet"),
+            )
         return Response(
             json.dumps(
                 {
@@ -292,7 +336,10 @@ def install(app, store, active, counter, **providers):
             ),
             media_type="application/json",
             headers={
-                "Content-Disposition": f'attachment; filename="progetto-pipeline-{identifier[:8]}.json"'
+                "Content-Disposition": (
+                    f'attachment; filename="{tr("progetto-pipeline", "pipeline-design")}'
+                    f'-{identifier[:8]}.json"'
+                )
             },
         )
 
@@ -302,16 +349,39 @@ def install(app, store, active, counter, **providers):
             value = job(identifier)
             report = value["report"]
             if value["request"]["mode"] != "design" or value["status"] != "completed":
-                raise HTTPException(409, "Attendi il completamento del progetto teorico")
+                raise HTTPException(
+                    409,
+                    tr(
+                        "Attendi il completamento del progetto teorico",
+                        "Wait for the conceptual design to complete",
+                    ),
+                )
             if report.get("design_review", {}).get("verdict") != "coherent":
-                raise HTTPException(409, "Il progetto deve superare la revisione teorica")
+                raise HTTPException(
+                    409,
+                    tr(
+                        "Il progetto deve superare la revisione teorica",
+                        "The design must pass conceptual review first",
+                    ),
+                )
             if digest(report.get("pipeline_design")) != report.get("design_hash"):
-                raise HTTPException(409, "Il progetto non coincide con l'impronta revisionata")
+                raise HTTPException(
+                    409,
+                    tr(
+                        "Il progetto non coincide con l'impronta revisionata",
+                        "Design does not match the reviewed hash",
+                    ),
+                )
             try:
                 context = manager.context(identifier)
                 verify_snapshot(report["snapshot"], context.body, context.store)
                 if report["snapshot"]["embedding_hash"] != context.embedding_config.semantic_hash():
-                    raise ValueError("Configurazione embedding modificata: avvia una nuova consulenza")
+                    raise ValueError(
+                        tr(
+                            "Configurazione embedding modificata: avvia una nuova consulenza",
+                            "Embedding configuration changed: start a new consultation",
+                        )
+                    )
                 compiled = compile_pipeline_design(
                     report["pipeline_design"],
                     report.get("reports", {}),
@@ -336,7 +406,7 @@ def install(app, store, active, counter, **providers):
         value = job(identifier)
         compiled = value["report"].get("compilation")
         if not compiled:
-            raise HTTPException(409, "Progetto non ancora compilato")
+            raise HTTPException(409, tr("Progetto non ancora compilato", "Design has not been compiled yet"))
         return Response(
             json.dumps(compiled, ensure_ascii=False, indent=2),
             media_type="application/json",
@@ -354,7 +424,11 @@ def install(app, store, active, counter, **providers):
         return Response(
             json.dumps(value, ensure_ascii=False, indent=2),
             media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="consulente-{identifier[:8]}.json"'},
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="{tr("consulente", "advisor")}-{identifier[:8]}.json"'
+                )
+            },
         )
 
     return manager

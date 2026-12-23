@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import Field, model_validator
 
 from raglab.evaluation import load_questions
+from raglab.i18n import tr
 from raglab.models import Contract, Question, SourceRange, digest
 from raglab.storage import write_json
 
@@ -32,9 +33,14 @@ class Item(Contract):
     @model_validator(mode="after")
     def negative(self):
         if not self.answerable and (self.evidence_sets or self.sources):
-            raise ValueError("Una domanda non rispondibile non può avere evidenze attese")
+            raise ValueError(
+                tr(
+                    "Una domanda non rispondibile non può avere evidenze attese",
+                    "An unanswerable question cannot have expected evidence",
+                )
+            )
         if not self.question.strip():
-            raise ValueError("Inserisci il testo della domanda")
+            raise ValueError(tr("Inserisci il testo della domanda", "Enter the question text"))
         return self
 
     def reference(self):
@@ -74,7 +80,7 @@ def validate_items(items, index):
         base = doc.name.replace("\\", "/").split("/")[-1]
         by_basename.setdefault(base, []).append(doc)
     if len({item.id for item in items}) != len(items):
-        raise ValueError("Gli ID delle domande devono essere univoci")
+        raise ValueError(tr("Gli ID delle domande devono essere univoci", "Question IDs must be unique"))
     result = []
     for item in items:
         groups = item.evidence_sets
@@ -89,26 +95,49 @@ def validate_items(items, index):
                         document = matches[0]
                     elif len(matches) > 1:
                         raise ValueError(
-                            f"{item.id}: nome documento ambiguo; specifica il percorso completo"
+                            tr(
+                                f"{item.id}: nome documento ambiguo; specifica il percorso completo",
+                                f"{item.id}: ambiguous document name; specify the full path",
+                            )
                         )
                 if document is None:
-                    raise ValueError(f"{item.id}: documento non presente nell’indice")
+                    raise ValueError(
+                        tr(
+                            f"{item.id}: documento non presente nell’indice",
+                            f"{item.id}: document not found in the index",
+                        )
+                    )
                 start = document.text.find(source.quote)
                 if start < 0:
-                    raise ValueError(f"{item.id}: il passaggio citato non è presente nel documento")
+                    raise ValueError(
+                        tr(
+                            f"{item.id}: il passaggio citato non è presente nel documento",
+                            f"{item.id}: quoted passage not found in the document",
+                        )
+                    )
                 if document.text.find(source.quote, start + 1) >= 0:
-                    raise ValueError(f"{item.id}: passaggio ambiguo; incolla un estratto più lungo")
+                    raise ValueError(
+                        tr(
+                            f"{item.id}: passaggio ambiguo; incolla un estratto più lungo",
+                            f"{item.id}: ambiguous passage; paste a longer excerpt",
+                        )
+                    )
                 ranges.append(
                     SourceRange(document_id=document.id, start=start, end=start + len(source.quote))
                 )
             groups = (*groups, tuple(ranges))
         for group in groups:
             if not group:
-                raise ValueError(f"{item.id}: gruppo di evidenze vuoto")
+                raise ValueError(tr(f"{item.id}: gruppo di evidenze vuoto", f"{item.id}: empty evidence set"))
             for evidence in group:
                 document = documents.get(evidence.document_id)
                 if document is None or evidence.end > len(document.text):
-                    raise ValueError(f"{item.id}: evidenza non valida o corpus diverso")
+                    raise ValueError(
+                        tr(
+                            f"{item.id}: evidenza non valida o corpus diverso",
+                            f"{item.id}: invalid evidence or mismatched corpus",
+                        )
+                    )
         result.append(item.model_copy(update={"evidence_sets": groups, "sources": []}))
     return result
 
@@ -130,10 +159,12 @@ def save(store, request):
 
 def load(store, identifier, index=None):
     if len(identifier) != 64 or any(c not in "0123456789abcdef" for c in identifier):
-        raise ValueError("Dataset non valido")
+        raise ValueError(tr("Dataset non valido", "Invalid dataset ID"))
     path = directory(store) / f"{identifier}.json"
     if not path.is_file():
-        raise ValueError("Dataset non presente in questo account")
+        raise ValueError(
+            tr("Dataset non presente in questo account", "Dataset not found in this workspace")
+        )
     value = json.loads(path.read_text(encoding="utf-8"))
     if index is not None:
         validate_items([Item.model_validate(q) for q in value["questions"]], index)
@@ -143,7 +174,7 @@ def load(store, identifier, index=None):
 def rename_dataset(store, identifier: str, name: str):
     clean = name.strip()
     if not clean:
-        raise ValueError("Inserisci un nome valido per il dataset")
+        raise ValueError(tr("Inserisci un nome valido per il dataset", "Enter a valid dataset name"))
     value = load(store, identifier)
     value["name"] = clean
     write_json(directory(store) / f"{identifier}.json", value)
@@ -181,7 +212,10 @@ def inspect_dataset(store, identifier, index_id=None):
             current = None
     error = None
     if current is None:
-        error = "Indice di riferimento non disponibile: carica o seleziona un indice attivo."
+        error = tr(
+            "Indice di riferimento non disponibile: carica o seleziona un indice attivo.",
+            "Reference index unavailable: upload or select an active index.",
+        )
     else:
         try:
             validate_items([Item.model_validate(q) for q in value["questions"]], current)
@@ -224,13 +258,23 @@ def import_rows(body):
         value = json.loads(body.content)
         rows = value.get("questions") if isinstance(value, dict) else value
         if not isinstance(rows, list):
-            raise ValueError("Il JSON deve contenere un elenco questions")
+            raise ValueError(
+                tr(
+                    "Il JSON deve contenere un elenco questions",
+                    "JSON must contain a questions list",
+                )
+            )
     else:
         rows = list(csv.DictReader(io.StringIO(body.content.lstrip("\ufeff"))))
         for row in rows:
             raw = row.pop("answerable", "true").strip().lower()
             if raw not in {"true", "false", "1", "0"}:
-                raise ValueError("answerable nel CSV deve essere true o false")
+                raise ValueError(
+                    tr(
+                        "answerable nel CSV deve essere true o false",
+                        "CSV answerable column must be true or false",
+                    )
+                )
             row["answerable"] = raw in {"true", "1"}
             document, quote = row.pop("document_name", ""), row.pop("quote", "")
             if document or quote:
@@ -267,14 +311,19 @@ def install(app, store, questions_path):
             return save(
                 store,
                 DatasetRequest(
-                    name="FastAPI · domande annotate",
+                    name=tr("FastAPI · domande annotate", "FastAPI · annotated questions"),
                     index_id=index.id,
                     questions=[Item.model_validate(q.model_dump()) for q in questions],
                 ),
             )
         except (ValueError, OSError) as error:
             raise HTTPException(
-                422, "Il dataset FastAPI non è compatibile con questo corpus: " + str(error)
+                422,
+                tr(
+                    "Il dataset FastAPI non è compatibile con questo corpus: ",
+                    "FastAPI dataset is incompatible with this corpus: ",
+                )
+                + str(error),
             ) from None
 
     @app.get("/api/datasets/{identifier}")
@@ -295,7 +344,9 @@ def install(app, store, questions_path):
     def rename(identifier: str, body: RenameDatasetRequest):
         clean = body.name.strip()
         if not clean:
-            raise HTTPException(422, "Inserisci un nome valido per il dataset")
+            raise HTTPException(
+                422, tr("Inserisci un nome valido per il dataset", "Enter a valid dataset name")
+            )
         try:
             return rename_dataset(store, identifier, clean)
         except ValueError as error:

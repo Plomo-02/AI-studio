@@ -933,8 +933,8 @@ function App() {
                       run.index_id !== index.id && (
                         <p className="run-version-note">
                           {tr(
-                            `Questa esecuzione usa la versione ${run.index_id.slice(0, 8)} (${chunkingLabel(run.chunk_config.strategy)}). La prossima domanda userà l’indice attivo.`,
-                            `This run uses version ${run.index_id.slice(0, 8)} (${chunkingLabel(run.chunk_config.strategy)}). The next question will use the active index.`,
+                            `Questa esecuzione usa la versione ${run.index_id.slice(0, 8)} (${chunkingLabel(run.chunk_config.strategy, 'it')}). La prossima domanda userà l’indice attivo.`,
+                            `This run uses version ${run.index_id.slice(0, 8)} (${chunkingLabel(run.chunk_config.strategy, 'en')}). The next question will use the active index.`,
                           )}
                         </p>
                       )
@@ -1049,7 +1049,7 @@ function App() {
                               {status?.semantic?.ready
                                 ? tr('Indice semantico pronto', 'Semantic index ready')
                                 : indexing
-                                  ? `${tr('Preparazione degli embedding…', 'Preparing embeddings…')} ${formatJobProgress(semanticJob)}`
+                                  ? `${tr('Preparazione degli embedding…', 'Preparing embeddings…')} ${formatJobProgress(semanticJob, locale)}`
                                   : tr('Prepara l’indice semantico', 'Prepare semantic index')}
                             </strong>
                             <small>

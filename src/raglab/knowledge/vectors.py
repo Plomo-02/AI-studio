@@ -7,6 +7,7 @@ import numpy as np
 
 from raglab.embeddings import cache_key, normalized, read_vectors, vector_bytes
 from raglab.generation import ConfigurationError
+from raglab.i18n import tr
 from raglab.models import digest
 from raglab.pipeline import Ledger, TrackedEmbedder
 from raglab.storage import write_json
@@ -27,7 +28,12 @@ def vector_plan(graph, store, config, max_calls=50, max_tokens=500000):
     for text in missing:
         length = len(text.encode("utf-8")) + 8
         if length > min(config.max_input_bytes, config.max_batch_bytes):
-            raise ValueError("Un nodo GraphRAG supera il limite di input embedding")
+            raise ValueError(
+                tr(
+                    "Un nodo GraphRAG supera il limite di input embedding",
+                    "A GraphRAG node exceeds the embedding input limit",
+                )
+            )
         if current and (len(current) >= config.batch_size or size + length > config.max_batch_bytes):
             batches.append(current)
             current, size = [], 0
@@ -72,7 +78,12 @@ def prepare_vectors(
     if plan["ready"]:
         return {**store.load_vector_index(graph.id, embedder.config.semantic_hash()), "reused": True}
     if not plan["within_budget"]:
-        raise ValueError("Embedding del grafo oltre il budget: nessuna richiesta avviata")
+        raise ValueError(
+            tr(
+                "Embedding del grafo oltre il budget: nessuna richiesta avviata",
+                "Graph embeddings exceed budget: no requests started",
+            )
+        )
     job_id = uuid4().hex
     ledger = Ledger(store, job_id, max_calls, max_tokens)
     tracked = TrackedEmbedder(embedder, ledger)
@@ -85,7 +96,12 @@ def prepare_vectors(
             if cancel_check is not None:
                 cancel_check()
             if time.monotonic() - started > max_seconds:
-                raise ValueError("Tempo massimo embedding raggiunto; cache parziale conservata")
+                raise ValueError(
+                    tr(
+                        "Tempo massimo embedding raggiunto; cache parziale conservata",
+                        "Embedding timeout reached; partial cache preserved",
+                    )
+                )
             vectors, diagnostics = tracked.embed(batch)
             for text, vector in zip(batch, vectors, strict=True):
                 store.cache_embedding(
@@ -139,5 +155,10 @@ def prepare_vectors(
 def descriptor_for(graph, store, embedding_config):
     descriptor = store.load_vector_index(graph.id, embedding_config.semantic_hash())
     if not descriptor or descriptor["item_ids"] != [key for key, _ in vector_items(graph)]:
-        raise ConfigurationError("Embedding dei nodi GraphRAG non pronti: preparali nella scheda GraphRAG")
+        raise ConfigurationError(
+            tr(
+                "Embedding dei nodi GraphRAG non pronti: preparali nella scheda GraphRAG",
+                "GraphRAG node embeddings are not ready: build them in the Knowledge tab",
+            )
+        )
     return descriptor

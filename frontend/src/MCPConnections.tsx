@@ -66,7 +66,7 @@ export function MCPConnections({
   allowLocalExecution?: boolean;
   mode?: 'node' | 'registry';
 }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   const [connections, setConnections] = useState<Connection[]>([]);
   const [catalog, setCatalog] = useState<Provider[]>([]);
   const [tools, setTools] = useState<Tool[]>([]);
@@ -92,7 +92,7 @@ export function MCPConnections({
     let active = true;
     Promise.all([
       integrationApi<Connection[]>('/api/mcp/connections'),
-      integrationApi<Provider[]>('/api/mcp/catalog'),
+      integrationApi<Provider[]>(`/api/mcp/catalog?locale=${locale}`),
     ])
       .then(([rows, providers]) => {
         if (active) {
@@ -112,7 +112,7 @@ export function MCPConnections({
       active = false;
       window.removeEventListener('focus', refresh);
     };
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     setTools([]);
@@ -181,7 +181,7 @@ export function MCPConnections({
       payload.args = parseStdioArgs(form.argsText);
       payload.cwd = form.cwd.trim();
       if (!editingId || envTouched) {
-        payload.env = parseEnvJson(form.envText);
+        payload.env = parseEnvJson(form.envText, locale);
       }
     } else {
       payload.url = form.url.trim();

@@ -330,7 +330,7 @@ def test_missing_declared_output_is_traced_at_the_producing_node(lab):
     index, store, _, _ = lab
     graph = template_graph(index.chunk_config)
     trace = []
-    with pytest.raises(ValueError, match="uscite dichiarate"):
+    with pytest.raises(ValueError, match="declared outputs"):
         execute_graph(graph, {"index_ref": lambda inputs, params: {}}, store, trace)
     assert trace[-1]["node_id"] == "index" and trace[-1]["status"] == "failed"
 

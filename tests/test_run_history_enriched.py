@@ -169,7 +169,7 @@ def test_runs_history_handles_cancelled_interrupted_and_corrupt_runs_safely(web_
     interrupted = by_id[no_artifact_id]
     assert interrupted["status"] == "interrupted"
     assert interrupted["started_at"]
-    assert interrupted["question"] == "Esecuzione interrotta"
+    assert interrupted["question"] == "Interrupted run"
     assert interrupted["model"] is None
     assert interrupted["cost_reported_usd"] is None
     assert interrupted["cost_partial"] is False
@@ -188,12 +188,12 @@ def test_runs_history_handles_cancelled_interrupted_and_corrupt_runs_safely(web_
     corrupt = by_id[corrupt_id]
     assert corrupt["status"] == "failed"
     assert corrupt["started_at"]
-    assert corrupt["question"] == "Esecuzione interrotta"
+    assert corrupt["question"] == "Interrupted run"
 
     missing_blob = by_id[missing_blob_id]
     assert missing_blob["status"] == "failed"
     assert missing_blob["started_at"]
-    assert missing_blob["question"] == "Esecuzione interrotta"
+    assert missing_blob["question"] == "Interrupted run"
 
 
 def test_recent_runs_default_limit_is_50(web_lab):

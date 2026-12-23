@@ -356,7 +356,10 @@ export function ExperimentPanel({
     return () => {
       cancelled = true;
     };
-  }, [indexId, graphTopologyKey, smartBudget]);
+  }, [indexId, graphTopologyKey, smartBudget, locale]);
+  useEffect(() => {
+    setPlan(null);
+  }, [locale]);
 
   const passthroughNodes = useMemo(() => passthroughNodesForGraph(graph), [graph]);
   const candidateGraphs = useMemo<SavedGraphCandidateInput[]>(() => {

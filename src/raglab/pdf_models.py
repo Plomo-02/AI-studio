@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from raglab.i18n import tr
 from raglab.models import Contract
 from raglab.pipeline_models import ModelName, ProviderId
 
@@ -114,13 +115,18 @@ def markdown_elements(text):
 def adapt_output(content: str, adapter: str, _depth=0) -> list[Element]:
     """Adattatori espliciti; nessun recupero euristico di JSON corrotto."""
     if _depth > 8:
-        raise ValueError("Parser: troppi livelli di contenitori JSON")
+        raise ValueError(
+            tr(
+                "Parser: troppi livelli di contenitori JSON",
+                "Parser: too many nested JSON container levels",
+            )
+        )
     value = content.strip()
     if value.startswith("```") and value.endswith("```"):
         value = re.sub(r"^```(?:json|markdown|md|text)?\s*\n", "", value, count=1)[:-3].strip()
     if adapter in {"text", "markdown"}:
         if not value:
-            raise ValueError("Parser: risposta vuota")
+            raise ValueError(tr("Parser: risposta vuota", "Parser: empty response"))
         return (
             markdown_elements(value)
             if adapter == "markdown"
@@ -131,31 +137,50 @@ def adapt_output(content: str, adapter: str, _depth=0) -> list[Element]:
     except (ValueError, TypeError):
         if adapter == "auto" and value and not value.startswith(("{", "[")):
             return markdown_elements(value)
-        raise ValueError("Parser: JSON non valido; scegliere un adattatore compatibile") from None
+        raise ValueError(
+            tr(
+                "Parser: JSON non valido; scegliere un adattatore compatibile",
+                "Parser: invalid JSON; select a compatible adapter",
+            )
+        ) from None
     if isinstance(raw, dict):
         if "elements" in raw:
             raw = raw["elements"]
         elif "pages" in raw and isinstance(raw["pages"], list):
             if len(raw["pages"]) != 1:
-                raise ValueError("Il parser deve restituire una sola pagina per richiesta")
+                raise ValueError(
+                    tr(
+                        "Il parser deve restituire una sola pagina per richiesta",
+                        "Parser must return a single page per request",
+                    )
+                )
             return adapt_output(json.dumps(raw["pages"][0]), "json", _depth + 1)
         elif isinstance(raw.get("markdown"), str):
             return adapt_output(raw["markdown"], "markdown", _depth + 1)
         elif isinstance(raw.get("text"), str):
             raw = [{"kind": "text", "text": raw.get("markdown", raw.get("text"))}]
         else:
-            raise ValueError("Parser: schema JSON non riconosciuto")
+            raise ValueError(
+                tr("Parser: schema JSON non riconosciuto", "Parser: unrecognized JSON schema")
+            )
     if not isinstance(raw, list) or len(raw) > 500:
-        raise ValueError("Parser: elenco di elementi non valido")
+        raise ValueError(
+            tr("Parser: elenco di elementi non valido", "Parser: invalid list of elements")
+        )
     result = []
     for item in raw:
         if not isinstance(item, dict):
-            raise ValueError("Parser: elemento non strutturato")
+            raise ValueError(tr("Parser: elemento non strutturato", "Parser: unstructured element"))
         if not any(
             key in item
             for key in ("kind", "type", "text", "description", "rows", "elements", "pages", "markdown")
         ):
-            raise ValueError("Parser: campi dell'elemento non riconosciuti")
+            raise ValueError(
+                tr(
+                    "Parser: campi dell'elemento non riconosciuti",
+                    "Parser: unrecognized element fields",
+                )
+            )
         if any(key in item for key in ("elements", "pages", "markdown")) and not any(
             key in item for key in ("kind", "type", "text", "description", "rows")
         ):
@@ -167,9 +192,11 @@ def adapt_output(content: str, adapter: str, _depth=0) -> list[Element]:
         if rows and (
             not isinstance(rows, (list, tuple)) or any(not isinstance(r, (list, tuple)) for r in rows)
         ):
-            raise ValueError("Parser: righe tabella non valide")
+            raise ValueError(tr("Parser: righe tabella non valide", "Parser: invalid table rows"))
         if rows and sum(len(r) for r in rows) > 50000:
-            raise ValueError("Parser: tabella oltre il limite")
+            raise ValueError(
+                tr("Parser: tabella oltre il limite", "Parser: table exceeds limit")
+            )
         element = Element(
             kind=kind,
             text=item.get("text", item.get("description", "")),

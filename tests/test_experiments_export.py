@@ -68,9 +68,9 @@ def test_dataset_quotes_are_bound_to_canonical_documents(lab):
 @pytest.mark.parametrize(
     "sources,reason",
     [
-        ([{"document_name": "missing.md", "quote": "missing"}], "documento"),
-        ([{"document_name": "errors.md", "quote": "not in document"}], "passaggio"),
-        ([{"document_name": "errors.md", "quote": "HTTP"}], "ambiguo"),
+        ([{"document_name": "missing.md", "quote": "missing"}], "document"),
+        ([{"document_name": "errors.md", "quote": "not in document"}], "quoted passage"),
+        ([{"document_name": "errors.md", "quote": "HTTP"}], "ambiguous"),
     ],
 )
 def test_dataset_rejects_wrong_or_ambiguous_annotations(lab, sources, reason):
@@ -144,11 +144,11 @@ def test_fixed_evaluation_k_and_invalid_candidates_never_win(lab):
 def test_grid_limits_and_dev_split_are_required(lab):
     _, store, _, _ = lab
     body = request_for(lab)
-    with pytest.raises(ValueError, match="combinazioni"):
+    with pytest.raises(ValueError, match="combinations"):
         plan(body.model_copy(update={"max_variants": 2}), store, EmbeddingConfig())
-    with pytest.raises(ValueError, match="due volte"):
+    with pytest.raises(ValueError, match="twice"):
         plan(body.model_copy(update={"axes": [body.axes[0], body.axes[0]]}), store, EmbeddingConfig())
-    with pytest.raises(ValueError, match="fino a"):
+    with pytest.raises(ValueError, match="runs estimated"):
         plan(body.model_copy(update={"max_runs": 1}), store, EmbeddingConfig())
 
 
@@ -345,7 +345,7 @@ def test_token_budget_is_shared_across_independent_ledgers(lab):
     token = current_budget.set(RequestBudget(10, 5000))
     try:
         Ledger(store, "first").call("model", 3000, lambda: (performed.append("first"), {}))
-        with pytest.raises(ConfigurationError, match="complessivo"):
+        with pytest.raises(ConfigurationError, match="budget"):
             Ledger(store, "second").call("judge", 3000, lambda: (performed.append("second"), {}))
         assert performed == ["first"]
         assert current_budget.get().tokens == 3000
@@ -385,7 +385,7 @@ def test_correctness_requires_reference_answers(lab):
         DatasetRequest(name="Questions only", index_id=index.id, questions=[Item(id="q", question="Q")]),
     )
     body = agent_request(lab).model_copy(update={"dataset_id": dataset["id"]})
-    with pytest.raises(ValueError, match="riferimento"):
+    with pytest.raises(ValueError, match="reference"):
         plan(body, store, EmbeddingConfig())
 
 

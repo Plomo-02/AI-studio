@@ -55,19 +55,19 @@ def test_pdf_keeps_page_numbers_and_rejects_empty_pdf(counter):
     writer.add_blank_page(width=100, height=100)
     output = io.BytesIO()
     writer.write(output)
-    with pytest.raises(ValueError, match="Nessun testo"):
+    with pytest.raises(ValueError, match="No extractable text"):
         parse_bytes("scan.pdf", output.getvalue())
 
 
 def test_unsupported_and_encrypted_documents():
-    with pytest.raises(ValueError, match="Formato"):
+    with pytest.raises(ValueError, match="Unsupported format"):
         parse_bytes("file.exe", b"abc")
     writer = PdfWriter()
     writer.add_blank_page(width=100, height=100)
     writer.encrypt("secret")
     output = io.BytesIO()
     writer.write(output)
-    with pytest.raises(ValueError, match="cifrato"):
+    with pytest.raises(ValueError, match="encrypted"):
         parse_bytes("encrypted.pdf", output.getvalue())
 
 

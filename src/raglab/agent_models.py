@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import Field, field_validator, model_validator
 
 from raglab.agent_prompts import AgentContextKey
+from raglab.i18n import tr
 from raglab.models import Contract
 from raglab.pipeline_models import MemoryConfig, ModelName, ProviderId
 
@@ -15,7 +16,12 @@ def _validate_unique_hex_ids(value: list[str] | tuple[str, ...]) -> list[str]:
     if len(value) != len(set(value)) or any(
         len(item) != 32 or any(c not in "0123456789abcdef" for c in item) for item in value
     ):
-        raise ValueError("I riferimenti ai tool devono essere ID univoci di 32 caratteri esadecimali")
+        raise ValueError(
+            tr(
+                "I riferimenti ai tool devono essere ID univoci di 32 caratteri esadecimali",
+                "Tool references must be unique 32-character hexadecimal IDs",
+            )
+        )
     return list(value)
 
 
@@ -121,19 +127,38 @@ class AgentConfig(Contract):
     @model_validator(mode="after")
     def candidate_budget(self) -> "AgentConfig":
         if self.retrieval_mode == "hybrid" and self.candidate_k < self.top_k:
-            raise ValueError("candidate_k deve essere almeno top_k per la ricerca ibrida")
+            raise ValueError(
+                tr(
+                    "candidate_k deve essere almeno top_k per la ricerca ibrida",
+                    "candidate_k must be at least top_k for hybrid search",
+                )
+            )
         names = [item.name for item in self.output_fields]
         reserved = {"answer", "query", "evidence", "data", "diagnostics"}
         if len(names) != len(set(names)) or set(names) & reserved:
-            raise ValueError("I nomi dei campi di output devono essere univoci e non riservati")
+            raise ValueError(
+                tr(
+                    "I nomi dei campi di output devono essere univoci e non riservati",
+                    "Output field names must be unique and not reserved",
+                )
+            )
         if self.strategy_graph is None:
             if self.strategy_inputs or self.strategy_outputs:
-                raise ValueError("I binding richiedono una strategy_graph")
+                raise ValueError(
+                    tr("I binding richiedono una strategy_graph", "Bindings require a strategy_graph")
+                )
         else:
             if "answer" not in self.strategy_outputs:
-                raise ValueError("La strategia deve associare l'uscita answer")
+                raise ValueError(
+                    tr("La strategia deve associare l'uscita answer", "Strategy must map the answer output")
+                )
             if not set(names).issubset(self.strategy_outputs):
-                raise ValueError("La strategia deve associare tutte le uscite dichiarate")
+                raise ValueError(
+                    tr(
+                        "La strategia deve associare tutte le uscite dichiarate",
+                        "Strategy must map all declared outputs",
+                    )
+                )
         return self
 
 
@@ -238,12 +263,27 @@ class PythonNodeConfig(Contract):
         try:
             tree = ast.parse(self.code)
         except SyntaxError as error:
-            raise ValueError(f"Errore di sintassi Python alla riga {error.lineno}: {error.msg}") from None
+            raise ValueError(
+                tr(
+                    f"Errore di sintassi Python alla riga {error.lineno}: {error.msg}",
+                    f"Python syntax error at line {error.lineno}: {error.msg}",
+                )
+            ) from None
         if not any(isinstance(item, ast.FunctionDef) and item.name == "run" for item in tree.body):
-            raise ValueError("Lo script deve definire def run(args, context)")
+            raise ValueError(
+                tr(
+                    "Lo script deve definire def run(args, context)",
+                    "The script must define def run(args, context)",
+                )
+            )
         for name in self.bindings:
             if not name or not name[0].isalpha() or not all(char.isalnum() or char == "_" for char in name):
-                raise ValueError("I nomi degli argomenti devono essere identificatori Python semplici")
+                raise ValueError(
+                    tr(
+                        "I nomi degli argomenti devono essere identificatori Python semplici",
+                        "Argument names must be simple Python identifiers",
+                    )
+                )
         _validate_draft2020_schema(self.output_schema)
         return self
 
@@ -275,7 +315,12 @@ class HttpNodeConfig(Contract):
         from raglab.python_tools import _validate_draft2020_schema
 
         if self.endpoint_manifest and self.endpoint_manifest.endpoint_id != self.endpoint_id:
-            raise ValueError("Il manifest HTTP deve riferirsi all'endpoint selezionato")
+            raise ValueError(
+                tr(
+                    "Il manifest HTTP deve riferirsi all'endpoint selezionato",
+                    "The HTTP manifest must refer to the selected endpoint",
+                )
+            )
         _validate_draft2020_schema(self.output_schema)
         return self
 
@@ -333,10 +378,15 @@ def attach_validated_agent_outputs(
     try:
         Draft202012Validator(schema, registry=Registry()).validate(data)
     except Exception as error:
-        details = getattr(error, "message", "output non valido")
+        details = getattr(error, "message", tr("output non valido", "invalid output"))
         path = next(iter(getattr(error, "path", ())), None)
         field = str(path) if path is not None else next(iter(properties), "data")
-        raise ValueError(f"{node_id}.{field}: output agent non valido ({details})") from None
+        raise ValueError(
+            tr(
+                f"{node_id}.{field}: output agent non valido ({details})",
+                f"{node_id}.{field}: invalid agent output ({details})",
+            )
+        ) from None
     return {**result, "data": data, **data}
 NEW_PARAMETERS = {
     **dict.fromkeys(AGENTS, AgentConfig),
@@ -454,7 +504,12 @@ def output_node(graph):
     if getattr(graph, "result_node", None):
         selected = next((n for n in graph.nodes if n.id == graph.result_node), None)
         if selected is None or selected.type not in QUERY or "answer" not in QUERY[selected.type][1]:
-            raise ValueError("Seleziona un nodo con uscita risposta come risultato della pipeline")
+            raise ValueError(
+                tr(
+                    "Seleziona un nodo con uscita risposta come risultato della pipeline",
+                    "Select a node with an answer output as the pipeline result",
+                )
+            )
         return selected
     candidates = [
         n
@@ -463,6 +518,9 @@ def output_node(graph):
     ]
     if len(candidates) != 1:
         raise ValueError(
-            "Collega i risultati a una sola uscita finale; usa Seleziona risposta per riunire più rami"
+            tr(
+                "Collega i risultati a una sola uscita finale; usa Seleziona risposta per riunire più rami",
+                "Connect results to a single final output; use Answer Merge to combine multiple branches",
+            )
         )
     return candidates[0]

@@ -65,6 +65,32 @@ LABELS = {
     "critic": "Critico trasversale",
     "verifier": "Verificatore indipendente",
 }
+LABELS_EN = {
+    "analyst": "Project Analyst",
+    "coordinator": "Operations Coordinator",
+    "documents": "Documents, Parsing & OCR",
+    "chunking": "Chunking & Indexes",
+    "graph_rag": "GraphRAG Specialist",
+    "classic_rag": "Lexical & Vector Search",
+    "rag_supervisor": "RAG Supervisor",
+    "query": "Query Preparation",
+    "context": "Results & Context",
+    "architecture": "Agentic Architectures",
+    "prompt": "Prompts & Models",
+    "tools": "Tools & MCP",
+    "memory": "Pipeline Memory",
+    "assembler": "Pipeline Assembler",
+    "critic": "Cross-Domain Critic",
+    "verifier": "Independent Verifier",
+}
+
+
+def get_role_labels(locale: str | None = None) -> dict[str, str]:
+    """Return advisor role labels localized for the requested or current UI locale."""
+    from raglab.i18n import get_locale, normalize_locale
+
+    resolved = normalize_locale(locale) if locale is not None else get_locale()
+    return dict(LABELS if resolved == "it" else LABELS_EN)
 
 
 class AdvisorModelPolicy(Contract):

@@ -3,6 +3,7 @@
 from contextvars import ContextVar
 
 from raglab.generation import ConfigurationError
+from raglab.i18n import tr
 
 current_budget = ContextVar("raglab_request_budget", default=None)
 
@@ -14,7 +15,9 @@ class RequestBudget:
 
     def reserve(self, estimate):
         if self.calls + 1 > self.max_calls or self.tokens + estimate > self.max_tokens:
-            raise ConfigurationError("Budget complessivo dell’esperimento raggiunto")
+            raise ConfigurationError(
+                tr("Budget complessivo dell’esperimento raggiunto", "Experiment budget reached")
+            )
         self.calls += 1
         self.tokens += estimate
 

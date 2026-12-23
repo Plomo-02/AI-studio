@@ -15,6 +15,7 @@ from referencing.exceptions import Unresolvable
 from raglab.agent_tools import Connection
 from raglab.generation import GenerationError
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.secrets import SecretStore
 from raglab.storage import write_json
 from raglab.url_credentials import public_url, restore_url_credentials, url_secrets
@@ -42,7 +43,12 @@ class EndpointTool(BaseModel):
     @classmethod
     def unique_namespace(cls, value):
         if value in {"search", "read_document", "calculator"} or value.startswith("mcp_"):
-            raise ValueError("Nome riservato: scegli un nome diverso per il tool")
+            raise ValueError(
+                tr(
+                    "Nome riservato: scegli un nome diverso per il tool",
+                    "Reserved name: choose a different tool name",
+                )
+            )
         return value
 
     @field_validator("url")
@@ -51,27 +57,42 @@ class EndpointTool(BaseModel):
         try:
             return Connection.valid_url(value)
         except ValueError:
-            raise ValueError("Inserisci un endpoint HTTP/HTTPS senza credenziali nell'URL") from None
+            raise ValueError(
+                tr(
+                    "Inserisci un endpoint HTTP/HTTPS senza credenziali nell'URL",
+                    "Enter an HTTP/HTTPS endpoint without credentials in the URL",
+                )
+            ) from None
 
     @field_validator("input_schema")
     @classmethod
     def valid_schema(cls, value):
         if len(json.dumps(value, allow_nan=False).encode()) > 16384 or value.get("type") != "object":
-            raise ValueError("Lo schema deve descrivere un oggetto JSON, entro 16 KiB")
+            raise ValueError(
+                tr(
+                    "Lo schema deve descrivere un oggetto JSON, entro 16 KiB",
+                    "Schema must describe a JSON object within 16 KiB",
+                )
+            )
         if value.get("$schema", "https://json-schema.org/draft/2020-12/schema") != (
             "https://json-schema.org/draft/2020-12/schema"
         ):
-            raise ValueError("Usa JSON Schema draft 2020-12")
+            raise ValueError(tr("Usa JSON Schema draft 2020-12", "Use JSON Schema draft 2020-12"))
 
         def walk(item, depth=0):
             if depth > 40:
-                raise ValueError("Schema troppo annidato")
+                raise ValueError(tr("Schema troppo annidato", "Schema is nested too deeply"))
             if isinstance(item, dict):
                 for key, child in item.items():
                     if key in {"$ref", "$dynamicRef"} and (
                         not isinstance(child, str) or not child.startswith("#")
                     ):
-                        raise ValueError("I riferimenti dello schema devono essere locali (#/$defs/...)")
+                        raise ValueError(
+                            tr(
+                                "I riferimenti dello schema devono essere locali (#/$defs/...)",
+                                "Schema references must be local (#/$defs/...)",
+                            )
+                        )
                     walk(child, depth + 1)
             elif isinstance(item, list):
                 for child in item:
@@ -81,7 +102,9 @@ class EndpointTool(BaseModel):
         try:
             Draft202012Validator.check_schema(value)
         except SchemaError as error:
-            raise ValueError("Schema parametri non valido: " + error.message[:500]) from None
+            raise ValueError(
+                tr("Schema parametri non valido: ", "Invalid parameter schema: ") + error.message[:500]
+            ) from None
         return value
 
 
@@ -93,10 +116,17 @@ def directory(store):
 
 def endpoint(store, identifier, *, private=False):
     if not identifier or len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
-        raise ValueError("Riferimento al tool personalizzato non valido")
+        raise ValueError(
+            tr("Riferimento al tool personalizzato non valido", "Invalid custom HTTP tool reference")
+        )
     path = directory(store) / f"{identifier}.json"
     if not path.is_file():
-        raise ValueError("Tool personalizzato non presente in questo account")
+        raise ValueError(
+            tr(
+                "Tool personalizzato non presente in questo account",
+                "Custom HTTP tool not found in this workspace",
+            )
+        )
     value = json.loads(path.read_text(encoding="utf-8"))
     if (
         not isinstance(value, dict)
@@ -105,7 +135,7 @@ def endpoint(store, identifier, *, private=False):
         or not isinstance(value.get("input_schema"), dict)
         or value.get("id") not in {None, identifier}
     ):
-        raise ValueError("Tool personalizzato non valido")
+        raise ValueError(tr("Tool personalizzato non valido", "Invalid custom HTTP tool"))
     value.setdefault("id", identifier)
     secret = value.pop("secret", "")
     url_secret = value.pop("url_secret", "")
@@ -117,7 +147,12 @@ def endpoint(store, identifier, *, private=False):
             if url_secret:
                 value["url"] = secrets.decrypt(url_secret)
         except (InvalidToken, ValueError, UnicodeError):
-            raise ValueError("Credenziale del tool HTTP non leggibile in questo workspace") from None
+            raise ValueError(
+                tr(
+                    "Credenziale del tool HTTP non leggibile in questo workspace",
+                    "HTTP tool credential cannot be read in this workspace",
+                )
+            ) from None
     else:
         value["url"] = public_url(value["url"])
     return value
@@ -139,7 +174,9 @@ def list_endpoints(store):
 def save_endpoint(store, config, identifier=None):
     previous = endpoint(store, identifier, private=True) if identifier else {}
     if any(t["name"] == config.name and t["id"] != identifier for t in list_endpoints(store)):
-        raise ValueError("Esiste già un tool con questo nome")
+        raise ValueError(
+            tr("Esiste già un tool con questo nome", "A tool with this name already exists")
+        )
     identifier = identifier or uuid4().hex
     path = directory(store)
     secret_store = SecretStore(path / "master.key")
@@ -165,13 +202,20 @@ def save_endpoint(store, config, identifier=None):
 def validate_arguments(tool, arguments):
     try:
         if not isinstance(arguments, dict) or len(json.dumps(arguments, allow_nan=False).encode()) > MAX_BODY:
-            raise ValueError("I parametri devono essere un oggetto JSON entro 64 KiB")
+            raise ValueError(
+                tr(
+                    "I parametri devono essere un oggetto JSON entro 64 KiB",
+                    "Parameters must be a JSON object within 64 KiB",
+                )
+            )
         Draft202012Validator(tool["input_schema"], registry=Registry()).validate(arguments)
     except ValidationError as error:
-        location = ".".join(map(str, error.absolute_path)) or "parametri"
+        location = ".".join(map(str, error.absolute_path)) or tr("parametri", "parameters")
         raise ValueError(f"{tool['name']}: {location}: {error.message[:500]}") from None
     except (ValueError, TypeError, RecursionError, Unresolvable) as error:
-        raise ValueError("Parametri del tool non validi: " + str(error)[:500]) from None
+        raise ValueError(
+            tr("Parametri del tool non validi: ", "Invalid tool parameters: ") + str(error)[:500]
+        ) from None
 
 
 def call_endpoint(tool, arguments, *, ledger=None, transport=None):
@@ -192,7 +236,12 @@ def call_endpoint(tool, arguments, *, ledger=None, transport=None):
                     for chunk in response.iter_bytes():
                         size += len(chunk)
                         if size > MAX_RESPONSE:
-                            raise ValueError("Risposta del tool oltre il limite di 256 KiB")
+                            raise ValueError(
+                                tr(
+                                    "Risposta del tool oltre il limite di 256 KiB",
+                                    "Tool response exceeds 256 KiB limit",
+                                )
+                            )
                         chunks.append(chunk)
                     body = b"".join(chunks)
                     content_type = response.headers.get("content-type", "").split(";")[0].strip()
@@ -209,12 +258,18 @@ def call_endpoint(tool, arguments, *, ledger=None, transport=None):
                         for secret in credentials
                     ):
                         raise ValueError(
-                            "La risposta dell'endpoint conteneva una credenziale ed è stata bloccata"
+                            tr(
+                                "La risposta dell'endpoint conteneva una credenziale ed è stata bloccata",
+                                "Endpoint response contained a credential and was blocked",
+                            )
                         )
                     return result, {"requests_attempted": 1, "cost": 0.0, "usage": {"total_tokens": 0}}
         except (httpx.HTTPError, ValueError, UnicodeError) as error:
             message = (
-                f"Endpoint {tool['name']} non raggiungibile ({type(error).__name__})"
+                tr(
+                    f"Endpoint {tool['name']} non raggiungibile ({type(error).__name__})",
+                    f"Endpoint {tool['name']} unreachable ({type(error).__name__})",
+                )
                 if isinstance(error, httpx.HTTPError)
                 else str(error)[:1000]
             )
@@ -251,14 +306,26 @@ def resolve_endpoint_revision(store, identifier, revision_id):
         or not isinstance(manifest, dict)
         or manifest.get("endpoint_id") != identifier
     ):
-        raise ValueError("La revisione HTTP non corrisponde all'endpoint selezionato")
+        raise ValueError(
+            tr(
+                "La revisione HTTP non corrisponde all'endpoint selezionato",
+                "HTTP revision does not match the selected endpoint",
+            )
+        )
     try:
         pinned = HttpEndpointManifest.model_validate(manifest)
     except ValueError:
-        raise ValueError("Manifest della revisione HTTP non valido") from None
+        raise ValueError(
+            tr("Manifest della revisione HTTP non valido", "Invalid HTTP revision manifest")
+        ) from None
     if not same_endpoint_origin(tool["url"], pinned.url):
         raise ValueError(
-            "Origine endpoint cambiata dalla revisione; aggiorna la revisione prima di inviare la credenziale"
+            tr(
+                "Origine endpoint cambiata dalla revisione; aggiorna la revisione prima di "
+                "inviare la credenziale",
+                "Endpoint origin changed since the revision; update the revision before "
+                "sending credentials",
+            )
         )
     revision_url = restore_url_credentials(public_url(pinned.url), tool["url"])
     return {

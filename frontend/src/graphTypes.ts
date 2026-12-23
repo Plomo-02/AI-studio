@@ -1,3 +1,5 @@
+import type { Locale } from './uiPreferences';
+
 export type GraphNode = { id: string; type: string; parameters: Record<string, unknown>; library_definition_id?: string; library_revision_id?: string; library_source_revision_id?: string };
 export type GraphEdge = { source: string; source_port: string; target: string; target_port: string };
 export type Graph = { schema_version: 1; kind: 'query'; result_node?: string; nodes: GraphNode[]; edges: GraphEdge[]; layout: Record<string, { x: number; y: number; reverse?: boolean }> };
@@ -175,14 +177,21 @@ export function isValidNodeId(id: string): boolean {
   return NODE_ID_PATTERN.test(id);
 }
 
-export function renameNodeId(graph: Graph, oldId: string, newId: string): Graph {
+export function renameNodeId(graph: Graph, oldId: string, newId: string, locale: Locale = 'en'): Graph {
+  const it = locale === 'it';
   if (!isValidNodeId(newId)) {
-    throw new Error('ID nodo non valido: usa 1-80 caratteri tra lettere, numeri, "_" e "-".');
+    throw new Error(
+      it
+        ? 'ID nodo non valido: usa 1-80 caratteri tra lettere, numeri, "_" e "-".'
+        : 'Invalid node ID: use 1-80 characters (letters, digits, "_", and "-").',
+    );
   }
   if (oldId === newId) return graph;
   if (!graph.nodes.some(n => n.id === oldId)) return graph;
   if (graph.nodes.some(n => n.id === newId)) {
-    throw new Error(`Esiste già un nodo con ID "${newId}".`);
+    throw new Error(
+      it ? `Esiste già un nodo con ID "${newId}".` : `A node with ID "${newId}" already exists.`,
+    );
   }
 
   const layout = { ...graph.layout };
@@ -278,20 +287,26 @@ export function normalizeGraph(graph: Graph): Graph {
   const mmr = new Set(graph.nodes.filter(n => n.type === 'mmr').map(n => n.id));
   return { ...graph, edges: graph.edges.filter(e => !(mmr.has(e.target) && e.target_port === 'query')) };
 }
-export function insertOptional(graph: Graph, kind: string, definition: NodeDefinition): Graph {
+export function insertOptional(
+  graph: Graph,
+  kind: string,
+  definition: NodeDefinition,
+  locale: Locale = 'en',
+): Graph {
+  const it = locale === 'it';
   if (graph.nodes.some(n => n.type === kind)) return graph;
   const id = kind;
   const node = { id, type: kind, parameters: { ...definition.defaults } };
   const retrieve = graph.nodes.find(n => ['retrieve', 'graph_retrieve'].includes(n.type));
   const query = graph.nodes.find(n => n.type === 'query');
   const context = graph.nodes.find(n => n.type === 'context');
-  if (!retrieve || !query || !context || graph.nodes.filter(n => ['retrieve', 'graph_retrieve'].includes(n.type)).length !== 1 || graph.nodes.filter(n => n.type === 'context').length !== 1) throw new Error('Ripristina un template per inserire automaticamente i nodi.');
+  if (!retrieve || !query || !context || graph.nodes.filter(n => ['retrieve', 'graph_retrieve'].includes(n.type)).length !== 1 || graph.nodes.filter(n => n.type === 'context').length !== 1) throw new Error(it ? 'Ripristina un template per inserire automaticamente i nodi.' : 'Restore a template to insert nodes automatically.');
   if (kind === 'graph_retrieve') return arranged({ ...graph, nodes: graph.nodes.map(n => n.id === retrieve.id ? { ...n, type: kind, parameters: { ...definition.defaults } } : n) });
   let edges = [...graph.edges];
   if (kind === 'rewrite') {
     const target = graph.nodes.find(n => n.type === 'multi_query') ?? graph.nodes.find(n => n.type === 'hyde') ?? graph.nodes.find(n => n.type === 'graph_agent') ?? retrieve;
     const input = edges.find(e => e.target === target.id && e.target_port === 'query');
-    if (!input) throw new Error('Collega prima la domanda alla pipeline.');
+    if (!input) throw new Error(it ? 'Collega prima la domanda alla pipeline.' : 'Connect the question to the pipeline first.');
     edges = edges.filter(e => e !== input).map(e => e.source === query.id && e.source_port === 'query' && ['generate', 'rerank'].includes(graph.nodes.find(n => n.id === e.target)?.type ?? '') ? { ...e, source: id } : e);
     edges.push({ ...input, target: id }, { source: id, source_port: 'query', target: target.id, target_port: 'query' });
   } else if (kind === 'graph_agent') {
@@ -299,20 +314,20 @@ export function insertOptional(graph: Graph, kind: string, definition: NodeDefin
       graph = { ...graph, nodes: graph.nodes.map(n => n.id === retrieve.id ? { ...n, type: 'graph_retrieve', parameters: { mode: 'graph', search_mode: 'local', seed_mode: 'lexical', top_k: 10 } } : n) };
     }
     const index = graph.nodes.find(n => n.id === graph.edges.find(e => e.target === retrieve.id && e.target_port === 'index')?.source);
-    if (!index) throw new Error('Collega un indice a GraphRAG.');
+    if (!index) throw new Error(it ? 'Collega un indice a GraphRAG.' : 'Connect an index to GraphRAG.');
     const input = edges.find(e => e.target === retrieve.id && e.target_port === 'query');
-    if (!input) throw new Error('Collega prima la query di GraphRAG.');
+    if (!input) throw new Error(it ? 'Collega prima la query di GraphRAG.' : 'Connect the GraphRAG query first.');
     edges = edges.filter(e => e !== input);
     edges.push({ ...input, target: id }, { source: index.id, source_port: 'index', target: id, target_port: 'index' }, { source: id, source_port: 'query', target: retrieve.id, target_port: 'query' }, { source: id, source_port: 'plan', target: retrieve.id, target_port: 'plan' });
   } else if (['multi_query', 'hyde'].includes(kind)) {
     const target = kind === 'multi_query' ? graph.nodes.find(n => n.type === 'hyde') ?? graph.nodes.find(n => n.type === 'graph_agent') ?? retrieve : graph.nodes.find(n => n.type === 'graph_agent') ?? retrieve;
     const input = edges.find(e => e.target === target.id && e.target_port === 'query');
-    if (!input) throw new Error('Collega prima l’ingresso query del retrieval.');
+    if (!input) throw new Error(it ? 'Collega prima l’ingresso query del retrieval.' : 'Connect the retrieval query input first.');
     edges = edges.filter(e => e !== input);
     edges.push({ ...input, target: id }, { source: id, source_port: 'query', target: target.id, target_port: 'query' });
   } else {
     const input = edges.find(e => e.target === context.id && e.target_port === 'evidence');
-    if (!input) throw new Error('Collega prima le evidenze al contesto.');
+    if (!input) throw new Error(it ? 'Collega prima le evidenze al contesto.' : 'Connect evidence to the context node first.');
     edges = edges.filter(e => e !== input);
     edges.push({ ...input, target: id }, { source: id, source_port: 'evidence', target: context.id, target_port: 'evidence' });
     if (kind === 'rerank') {

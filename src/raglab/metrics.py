@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 
 from raglab.evaluation import covered_fraction, evidence_metrics
+from raglab.i18n import tr
 from raglab.models import Hit, IndexSnapshot, Question, SourceRange
 
 
@@ -17,7 +18,10 @@ def retrieval_quality(
         return {
             **empty,
             "available": False,
-            "reason": "Servono evidenze annotate per una domanda rispondibile.",
+            "reason": tr(
+                "Servono evidenze annotate per una domanda rispondibile.",
+                "Annotated evidence is required for an answerable question.",
+            ),
         }
     k = k if k is not None else len(hits)
     hits = hits[:k]

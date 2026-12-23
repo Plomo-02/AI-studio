@@ -75,7 +75,7 @@ export function AgentFields({
   onRegistryChange?: () => void;
   allowLocalExecution?: boolean;
 }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   const [modalKind, setModalKind] = useState<InlineResourceKind | null>(null);
   const userPromptRef = useRef<HTMLTextAreaElement>(null);
   const promptVariables = useMemo(
@@ -170,8 +170,8 @@ export function AgentFields({
   );
 
   const effectiveSummary = useMemo(
-    () => computeEffectiveAgentTools(value, connectedExternalTools, catalogs),
-    [value, connectedExternalTools, catalogs],
+    () => computeEffectiveAgentTools(value, connectedExternalTools, catalogs, locale),
+    [value, connectedExternalTools, catalogs, locale],
   );
 
   const skillCatalogMap = useMemo(
@@ -1166,7 +1166,7 @@ export function ToolFields({
   onRegistryChange?: () => void;
   allowLocalExecution?: boolean;
 }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   if (kind === 'mcp_tools') {
     return (
       <MCPConnections

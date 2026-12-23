@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, f
 
 from raglab.config import effective_platform_config
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.models import Contract
 from raglab.runtime import api_key as runtime_api_key
 from raglab.runtime import option
@@ -78,23 +79,43 @@ def _validate_relative_path(value: str) -> str:
         or "?" in cleaned
         or "#" in cleaned
     ):
-        raise ValueError("Il path dell'endpoint non è valido")
+        raise ValueError(tr("Il path dell'endpoint non è valido", "Invalid endpoint path"))
     return cleaned if cleaned.startswith("/") else "/" + cleaned
 
 
 def _validate_custom_headers(headers: dict[str, str]) -> dict[str, str]:
     if len(headers) > 20:
-        raise ValueError("Massimo 20 header personalizzati per profilo")
+        raise ValueError(
+            tr(
+                "Massimo 20 header personalizzati per profilo",
+                "Maximum 20 custom headers per profile",
+            )
+        )
     cleaned: dict[str, str] = {}
     for key, val in headers.items():
         if not isinstance(key, str) or not isinstance(val, str):
-            raise ValueError("Chiave e valore degli header devono essere stringhe")
+            raise ValueError(
+                tr(
+                    "Chiave e valore degli header devono essere stringhe",
+                    "Header keys and values must be strings",
+                )
+            )
         k = key.strip()
         v = val.strip()
         if not k or len(k) > 120 or len(v) > 4096:
-            raise ValueError("Header HTTP personalizzato vuoto o troppo lungo")
+            raise ValueError(
+                tr(
+                    "Header HTTP personalizzato vuoto o troppo lungo",
+                    "Custom HTTP header is empty or too long",
+                )
+            )
         if any(ch in k for ch in "\r\n\x00:") or any(ch in v for ch in "\r\n\x00"):
-            raise ValueError("Gli header HTTP non possono contenere caratteri di controllo o a capo")
+            raise ValueError(
+                tr(
+                    "Gli header HTTP non possono contenere caratteri di controllo o a capo",
+                    "HTTP headers cannot contain control characters or newlines",
+                )
+            )
         cleaned[k] = v
     return cleaned
 
@@ -105,11 +126,20 @@ def _check_ip_allowed(
     if ip.is_loopback:
         return
     if ip.is_unspecified or ip.is_multicast or ip.is_link_local:
-        raise ValueError("Indirizzo di rete non consentito per motivi di sicurezza")
+        raise ValueError(
+            tr(
+                "Indirizzo di rete non consentito per motivi di sicurezza",
+                "Network address is not allowed for security reasons",
+            )
+        )
     if ip.is_private or ip.is_reserved or not ip.is_global:
         if not allow_private_hosts:
             raise ValueError(
-                "Gli host privati/LAN richiedono opt-in esplicito (RAG_ALLOW_PRIVATE_PROVIDER_HOSTS=true)"
+                tr(
+                    "Gli host privati/LAN richiedono opt-in esplicito "
+                    "(RAG_ALLOW_PRIVATE_PROVIDER_HOSTS=true)",
+                    "Private/LAN hosts require explicit opt-in (RAG_ALLOW_PRIVATE_PROVIDER_HOSTS=true)",
+                )
             )
 
 
@@ -131,7 +161,10 @@ def validate_provider_url(url: str, *, allow_private_hosts: bool | None = None) 
         or parsed.query
     ):
         raise ValueError(
-            "Inserisci un URL HTTP/HTTPS valido senza credenziali, query string o frammenti"
+            tr(
+                "Inserisci un URL HTTP/HTTPS valido senza credenziali, query string o frammenti",
+                "Enter a valid HTTP/HTTPS URL without credentials, query string, or fragments",
+            )
         )
     host = parsed.hostname.lower().rstrip(".")
     if host == "localhost" or host.endswith(".localhost"):
@@ -148,7 +181,10 @@ def validate_provider_url(url: str, *, allow_private_hosts: bool | None = None) 
 
     if (host.endswith((".local", ".internal")) or "." not in host) and not allow_private:
         raise ValueError(
-            "Gli host privati/LAN richiedono opt-in esplicito (RAG_ALLOW_PRIVATE_PROVIDER_HOSTS=true)"
+            tr(
+                "Gli host privati/LAN richiedono opt-in esplicito (RAG_ALLOW_PRIVATE_PROVIDER_HOSTS=true)",
+                "Private/LAN hosts require explicit opt-in (RAG_ALLOW_PRIVATE_PROVIDER_HOSTS=true)",
+            )
         )
 
     try:
@@ -192,7 +228,9 @@ class AIProviderProfile(BaseModel):
     def _clean_name(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("Il nome del profilo non può essere vuoto")
+            raise ValueError(
+                tr("Il nome del profilo non può essere vuoto", "Profile name cannot be empty")
+            )
         return cleaned
 
     @field_validator("base_url")
@@ -209,7 +247,10 @@ class AIProviderProfile(BaseModel):
             or parsed.query
         ):
             raise ValueError(
-                "Inserisci un URL HTTP/HTTPS valido senza credenziali, query string o frammenti"
+                tr(
+                    "Inserisci un URL HTTP/HTTPS valido senza credenziali, query string o frammenti",
+                    "Enter a valid HTTP/HTTPS URL without credentials, query string, or fragments",
+                )
             )
         return cleaned
 
@@ -274,7 +315,7 @@ class RoleDefaults(BaseModel):
         if not cleaned:
             return None
         if not _PROVIDER_ID_RE.fullmatch(cleaned):
-            raise ValueError("Identificatore profilo AI non valido")
+            raise ValueError(tr("Identificatore profilo AI non valido", "Invalid AI profile identifier"))
         return cleaned
 
     @field_validator("generation_model", "embedding_model", "vision_model", "rerank_model")
@@ -286,7 +327,9 @@ class RoleDefaults(BaseModel):
         if not cleaned:
             return None
         if any(ch.isspace() for ch in cleaned):
-            raise ValueError("Il nome modello non può contenere spazi")
+            raise ValueError(
+                tr("Il nome modello non può contenere spazi", "Model name cannot contain spaces")
+            )
         return cleaned
 
 
@@ -321,7 +364,12 @@ class WorkspaceAISettings(BaseModel):
             or "{" in value.replace("{}", "")
             or "}" in value.replace("{}", "")
         ):
-            raise ValueError("Il template embedding deve contenere un solo segnaposto {}")
+            raise ValueError(
+                tr(
+                    "Il template embedding deve contenere un solo segnaposto {}",
+                    "Embedding template must contain a single {} placeholder",
+                )
+            )
         return value
 
 
@@ -378,17 +426,22 @@ def _secret_store(store) -> SecretStore:
 
 def _check_provider_id(provider_id: str) -> str:
     if not provider_id or not _PROVIDER_ID_RE.fullmatch(provider_id):
-        raise ValueError("Identificatore profilo AI non valido")
+        raise ValueError(tr("Identificatore profilo AI non valido", "Invalid AI profile identifier"))
     return provider_id
 
 
 def _load_stored_profile(store, provider_id: str, *, private: bool = False) -> AIProviderProfile:
     path = _providers_dir(store) / f"{provider_id}.json"
     if not path.is_file():
-        raise ValueError(f"Profilo AI non presente in questo workspace: {provider_id}")
+        raise ValueError(
+            tr(
+                f"Profilo AI non presente in questo workspace: {provider_id}",
+                f"AI profile not found in this workspace: {provider_id}",
+            )
+        )
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
-        raise ValueError("Profilo AI non valido")
+        raise ValueError(tr("Profilo AI non valido", "Invalid AI profile"))
 
     secrets = _secret_store(store) if private else None
     enc_key = raw.pop("encrypted_api_key", "")
@@ -535,10 +588,17 @@ def save_provider(
     pid = profile.id.strip() if profile.id else uuid4().hex
     _check_provider_id(pid)
     if pid == BUILTIN_OPENROUTER_ID:
-        raise ValueError("L'ID 'openrouter' è riservato al profilo integrato")
+        raise ValueError(
+            tr(
+                "L'ID 'openrouter' è riservato al profilo integrato",
+                "The 'openrouter' ID is reserved for the built-in profile",
+            )
+        )
     validated_url = validate_provider_url(profile.base_url, allow_private_hosts=allow_private_hosts)
     if any(p.name.casefold() == profile.name.casefold() and p.id != pid for p in list_providers(store)):
-        raise ValueError("Esiste già un profilo AI con questo nome")
+        raise ValueError(
+            tr("Esiste già un profilo AI con questo nome", "An AI profile with this name already exists")
+        )
     clean = profile.model_copy(update={"id": pid, "base_url": validated_url, "builtin": False})
     return _persist_profile(store, clean)
 
@@ -559,7 +619,12 @@ def update_provider(
     if current.id == BUILTIN_OPENROUTER_ID:
         for locked_field in ("kind", "base_url"):
             if locked_field in updates and updates[locked_field] != getattr(current, locked_field):
-                raise ValueError("Tipo e URL base del profilo OpenRouter integrato non sono modificabili")
+                raise ValueError(
+                    tr(
+                        "Tipo e URL base del profilo OpenRouter integrato non sono modificabili",
+                        "Type and base URL of the built-in OpenRouter profile cannot be modified",
+                    )
+                )
 
     if "base_url" in updates and updates["base_url"] is not None:
         updates["base_url"] = validate_provider_url(
@@ -574,7 +639,9 @@ def update_provider(
             p.name.casefold() == candidate_name.casefold() and p.id != current.id
             for p in list_providers(store)
         ):
-            raise ValueError("Esiste già un profilo AI con questo nome")
+            raise ValueError(
+                tr("Esiste già un profilo AI con questo nome", "An AI profile with this name already exists")
+            )
         updates["name"] = candidate_name
 
     if clear_api_key:
@@ -610,10 +677,20 @@ def delete_provider(store, provider_id: str) -> None:
     """Delete a custom workspace provider profile and clear role references to it."""
     _check_provider_id(provider_id)
     if provider_id == BUILTIN_OPENROUTER_ID:
-        raise ValueError("Il profilo OpenRouter predefinito non può essere eliminato")
+        raise ValueError(
+            tr(
+                "Il profilo OpenRouter predefinito non può essere eliminato",
+                "The default OpenRouter profile cannot be deleted",
+            )
+        )
     path = _providers_dir(store) / f"{provider_id}.json"
     if not path.is_file():
-        raise ValueError(f"Profilo AI non presente in questo workspace: {provider_id}")
+        raise ValueError(
+            tr(
+                f"Profilo AI non presente in questo workspace: {provider_id}",
+                f"AI profile not found in this workspace: {provider_id}",
+            )
+        )
     path.unlink()
 
     roles = load_roles(store)
@@ -1005,7 +1082,12 @@ def discover_models(
 
     if discovered_items is None:
         detail = f" ({type(last_error).__name__})" if last_error is not None else ""
-        raise ValueError(f"Impossibile caricare i modelli dal provider {profile.name}{detail}")
+        raise ValueError(
+            tr(
+                f"Impossibile caricare i modelli dal provider {profile.name}{detail}",
+                f"Could not load models from provider {profile.name}{detail}",
+            )
+        )
 
     models = _normalize_discovered_models(discovered_items)
     if models:
@@ -1054,7 +1136,12 @@ def resolve_provider_profile(
     target_id = provider_id or getattr(roles, role_field) or BUILTIN_OPENROUTER_ID
     if store is None:
         if target_id != BUILTIN_OPENROUTER_ID:
-            raise ValueError(f"Profilo AI non disponibile senza workspace: {target_id}")
+            raise ValueError(
+                tr(
+                    f"Profilo AI non disponibile senza workspace: {target_id}",
+                    f"AI profile unavailable without a workspace: {target_id}",
+                )
+            )
         return builtin_openrouter_profile(None, private=True)
     return get_provider(store, target_id, private=True)
 
@@ -1089,7 +1176,12 @@ def _pick_default_model(
     for item in profile.models_cache:
         if isinstance(item, dict) and item.get("id"):
             return str(item["id"])
-    raise ValueError(f"Specifica un modello per il profilo {profile.name}")
+    raise ValueError(
+        tr(
+            f"Specifica un modello per il profilo {profile.name}",
+            f"Specify a model for profile {profile.name}",
+        )
+    )
 
 
 def resolve_client_config(
@@ -1176,7 +1268,12 @@ def resolve_client_config(
     if not key_val and profile.kind == "openrouter":
         key_val = runtime_api_key()
     if profile.kind == "openrouter" and not key_val:
-        raise ConfigurationError("OpenRouter non configurato: OPENROUTER_API_KEY")
+        raise ConfigurationError(
+            tr(
+                "OpenRouter non configurato: OPENROUTER_API_KEY",
+                "OpenRouter is not configured: OPENROUTER_API_KEY",
+            )
+        )
 
     try:
         effective_model = model or _pick_default_model(profile, role, roles)
@@ -1321,7 +1418,13 @@ def install(app, store) -> None:
                 provider_id != BUILTIN_OPENROUTER_ID
                 and not (_providers_dir(store) / f"{provider_id}.json").is_file()
             ):
-                raise HTTPException(404, f"Profilo AI non trovato: {provider_id}")
+                raise HTTPException(
+                    404,
+                    tr(
+                        f"Profilo AI non trovato: {provider_id}",
+                        f"AI profile not found: {provider_id}",
+                    ),
+                )
             saved = update_provider(store, provider_id, body, allow_private_hosts=_allow_private())
             return public_profile(saved)
         except HTTPException:
@@ -1334,9 +1437,21 @@ def install(app, store) -> None:
         try:
             _check_provider_id(provider_id)
             if provider_id == BUILTIN_OPENROUTER_ID:
-                raise HTTPException(422, "Il profilo OpenRouter predefinito non può essere eliminato")
+                raise HTTPException(
+                    422,
+                    tr(
+                        "Il profilo OpenRouter predefinito non può essere eliminato",
+                        "The default OpenRouter profile cannot be deleted",
+                    ),
+                )
             if not (_providers_dir(store) / f"{provider_id}.json").is_file():
-                raise HTTPException(404, f"Profilo AI non trovato: {provider_id}")
+                raise HTTPException(
+                    404,
+                    tr(
+                        f"Profilo AI non trovato: {provider_id}",
+                        f"AI profile not found: {provider_id}",
+                    ),
+                )
             delete_provider(store, provider_id)
             return {"deleted": True}
         except HTTPException:
@@ -1352,7 +1467,13 @@ def install(app, store) -> None:
                 provider_id != BUILTIN_OPENROUTER_ID
                 and not (_providers_dir(store) / f"{provider_id}.json").is_file()
             ):
-                raise HTTPException(404, f"Profilo AI non trovato: {provider_id}")
+                raise HTTPException(
+                    404,
+                    tr(
+                        f"Profilo AI non trovato: {provider_id}",
+                        f"AI profile not found: {provider_id}",
+                    ),
+                )
             profile = get_provider(store, provider_id, private=True)
             validate_provider_url(profile.base_url, allow_private_hosts=_allow_private())
         except HTTPException:
@@ -1393,7 +1514,7 @@ def install(app, store) -> None:
         locale = body.locale if body is not None else "en"
         transport = getattr(app.state, "provider_transport", None)
         probe = AIProviderProfile(
-            name="Ollama Locale",
+            name="Local Ollama" if locale == "en" else "Ollama Locale",
             kind="ollama",
             base_url="http://127.0.0.1:11434/v1",
             capabilities=ProviderCapabilities(chat=True, embeddings=True, vision=True),
@@ -1503,7 +1624,7 @@ def install(app, store) -> None:
         last_err: Exception | None = None
         for url in candidate_urls:
             probe = AIProviderProfile(
-                name="vLLM Locale",
+                name="Local vLLM" if locale == "en" else "vLLM Locale",
                 kind="openai_compatible",
                 base_url=url,
                 timeout_seconds=3.0 if not requested_url else 10.0,
@@ -1540,7 +1661,7 @@ def install(app, store) -> None:
                 if item.kind == "openai_compatible"
                 and (
                     item.base_url.rstrip("/") == detected_url.rstrip("/")
-                    or item.name.casefold() == "vllm locale"
+                    or item.name.casefold() in {"vllm locale", "local vllm"}
                 )
             ),
             None,
@@ -1549,7 +1670,7 @@ def install(app, store) -> None:
             saved = save_provider(
                 store,
                 AIProviderProfile(
-                    name="vLLM Locale",
+                    name="Local vLLM" if locale == "en" else "vLLM Locale",
                     kind="openai_compatible",
                     base_url=detected_url,
                     capabilities=caps,

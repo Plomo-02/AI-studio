@@ -126,7 +126,7 @@ class DeployPreviewRequest(Contract):
     include_corpus: bool = True
     enable_ingest: bool = True
     include_tokenizer: bool = True
-    locale: Literal["it", "en"] = "it"
+    locale: Literal["it", "en"] = "en"
 
 
 class DockerBundleRequest(DeployPreviewRequest):
@@ -140,7 +140,7 @@ class PythonBundleRequest(Contract):
     service_name: str | None = Field(default=None, max_length=64)
     port: int = Field(default=8080, ge=1024, le=65535)
     enable_ingest: bool = True
-    locale: Literal["it", "en"] = "it"
+    locale: Literal["it", "en"] = "en"
 
 
 def _tr(locale: str, it_text: str, en_text: str) -> str:
@@ -221,7 +221,7 @@ def analyze_graph_for_deploy(
     enable_ingest: bool = True,
     include_tokenizer: bool = True,
     tokenizer_dir: Path | None = None,
-    locale: str = "it",
+    locale: str = "en",
 ) -> dict[str, Any]:
     """Validate, normalize, and collect every resource referenced by a query Flowgraph."""
     normalized = graph.normalized()
@@ -1622,7 +1622,7 @@ def generate_standalone_python(
     port: int = 8080,
     index_id: str | None = None,
     enable_ingest: bool = True,
-    locale: str = "it",
+    locale: str = "en",
 ) -> dict[str, Any]:
     """Compile a query Flowgraph into readable, zero-raglab standalone Python files."""
     normalized = graph.normalized()

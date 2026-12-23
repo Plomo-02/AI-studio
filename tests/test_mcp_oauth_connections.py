@@ -117,7 +117,7 @@ def test_cross_site_oauth_callback_completes_pkce_in_single_workspace(lab, monke
         headers={"Referer": "https://auth.test/", "Sec-Fetch-Site": "cross-site"},
     )
     assert callback.status_code == 200, callback.text
-    assert "Connessione autorizzata" in callback.text
+    assert "Connection authorized" in callback.text
 
     # State is strictly one-time
     replay = client.get(f"/api/mcp/oauth/callback?state={state}&code=auth-code-123")
@@ -205,7 +205,7 @@ def test_oauth_authorize_preserves_specific_configuration_and_provider_errors(la
     res = client.post(f"/api/mcp/connections/{gmail['id']}/authorize")
     assert res.status_code == 422
     assert "Client ID" in res.json()["detail"]
-    assert "inseriscilo" in res.json()["detail"]
+    assert "enter it" in res.json()["detail"]
 
     # 2. Missing PKCE S256
     transport_no_pkce = _mock_oauth_transport(
@@ -237,7 +237,7 @@ def test_oauth_authorize_preserves_specific_configuration_and_provider_errors(la
     )
     res = client.post(f"/api/mcp/connections/{gmail['id']}/authorize")
     assert res.status_code == 422
-    assert "risorsa" in res.json()["detail"].lower()
+    assert "resource" in res.json()["detail"].lower()
 
     # 4. Non-HTTPS metadata URL
     transport_http = _mock_oauth_transport(

@@ -4,8 +4,11 @@ import { api } from './api';
 import { useUIPreferences } from './uiPreferences';
 
 export function DatasetEditor({ indexId, documentNames, disabled, onSaved, importDraft }: { indexId: string; documentNames: string[]; disabled: boolean; onSaved: (id: string) => Promise<void> | void; importDraft?: { name: string; content: string; revision: number } | null }) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   const [datasetName, setDatasetName] = useState(() => tr('Il mio dataset', 'My dataset')), [format, setFormat] = useState('json'), [content, setContent] = useState('');
+  useEffect(() => {
+    setDatasetName(prev => (prev === 'Il mio dataset' || prev === 'My dataset' ? tr('Il mio dataset', 'My dataset') : prev));
+  }, [locale]);
   const [draftRows, setDraftRows] = useState<Record<string, unknown>[]>([]), [draftQuestion, setDraftQuestion] = useState(''), [draftAnswer, setDraftAnswer] = useState(''), [draftQuote, setDraftQuote] = useState(''), [draftDocument, setDraftDocument] = useState(documentNames[0] ?? ''), [draftSplit, setDraftSplit] = useState('dev'), [draftAnswerable, setDraftAnswerable] = useState(true);
   const [busy, setBusy] = useState(''), [error, setError] = useState('');
   const details = useRef<HTMLDetailsElement>(null);

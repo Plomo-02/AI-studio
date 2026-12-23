@@ -9,6 +9,7 @@ import numpy as np
 
 from raglab.embeddings import OpenRouterEmbedder, read_vectors
 from raglab.generation import ConfigurationError, GenerationError, LLMConfig, OpenRouterGenerator
+from raglab.i18n import tr
 from raglab.models import Hit
 from raglab.pipeline_models import (
     HyDEConfig,
@@ -46,7 +47,12 @@ class Ledger:
 
         checkpoint()
         if self.reserved_calls + 1 > self.max_calls or self.reserved_tokens + estimate > self.max_tokens:
-            raise ConfigurationError("Budget della pipeline raggiunto prima della prossima richiesta remota")
+            raise ConfigurationError(
+                tr(
+                    "Budget della pipeline raggiunto prima della prossima richiesta remota",
+                    "Pipeline budget reached before the next remote request",
+                )
+            )
         from raglab.budgets import current_budget
 
         if current_budget.get() is not None:
@@ -212,7 +218,13 @@ def multi_query(bundle: QueryBundle, params, ledger, generator=None):
         queries = list(dict.fromkeys(queries))
         result = bundle.model_copy(update={"searches": tuple(SearchInput(query=q) for q in queries)})
     except (ValueError, KeyError, TypeError):
-        raise GenerationError("Multi-query: JSON non valido; varianti rifiutate", diagnostics) from None
+        raise GenerationError(
+            tr(
+                "Multi-query: JSON non valido; varianti rifiutate",
+                "Multi-query: invalid JSON; variants rejected",
+            ),
+            diagnostics,
+        ) from None
     return result, {
         "queries": queries,
         "generated_count": len(values),
@@ -260,7 +272,11 @@ def hypothetical_documents(bundle: QueryBundle, params, ledger, generator=None):
         )
     except (ValueError, KeyError, TypeError):
         raise GenerationError(
-            "HyDE: documenti ipotetici non validi; risposta rifiutata", diagnostics
+            tr(
+                "HyDE: documenti ipotetici non validi; risposta rifiutata",
+                "HyDE: invalid hypothetical documents; response rejected",
+            ),
+            diagnostics,
         ) from None
     return result, {
         "hypothetical_documents": by_index,
@@ -278,7 +294,9 @@ def fuse_queries(rankings, config):
         for rank, hit in enumerate(ranking, 1):
             key = hit.chunk.id
             if key in seen:
-                raise ValueError("Una query contiene risultati duplicati")
+                raise ValueError(
+                    tr("Una query contiene risultati duplicati", "A query contains duplicate results")
+                )
             seen.add(key)
             chunks[key] = hit.chunk
             scores[key] = scores.get(key, 0) + 1 / (config.rrf_k + rank)
@@ -294,7 +312,10 @@ def dense_descriptor(index, store, embedding_config):
     descriptor = store.load_vector_index(index.id, embedding_config.semantic_hash())
     if descriptor is None or descriptor["chunk_ids"] != [c.id for c in index.chunks]:
         raise ConfigurationError(
-            "La pipeline richiede gli embedding dell'indice attivo: preparali nel Playground"
+            tr(
+                "La pipeline richiede gli embedding dell'indice attivo: preparali nel Playground",
+                "This pipeline requires embeddings for the active index: prepare them in the Playground",
+            )
         )
     return descriptor
 

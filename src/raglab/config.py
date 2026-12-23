@@ -7,6 +7,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from raglab.i18n import tr
+
 DEFAULT_ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
 
 
@@ -28,7 +30,7 @@ def _parse_csv(raw: str | None) -> tuple[str, ...]:
 def _normalize_origin(value: str) -> str:
     parsed = urlsplit(value.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError(f"Origine non valida: {value!r}")
+        raise ValueError(tr(f"Origine non valida: {value!r}", f"Invalid origin: {value!r}"))
     host = parsed.hostname.lower()
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
@@ -44,7 +46,7 @@ def _parse_bool(raw: str | None) -> bool | None:
         return True
     if normalized in {"0", "false", "no", "off"}:
         return False
-    raise ValueError(f"Valore booleano non valido: {raw!r}")
+    raise ValueError(tr(f"Valore booleano non valido: {raw!r}", f"Invalid boolean value: {raw!r}"))
 
 
 @dataclass(frozen=True)
@@ -72,7 +74,11 @@ class PlatformConfig:
                 or parsed.fragment
             ):
                 raise ValueError(
-                    "RAGLAB_PUBLIC_BASE_URL deve essere un URL HTTP/HTTPS valido senza query o credenziali"
+                    tr(
+                        "RAGLAB_PUBLIC_BASE_URL deve essere un URL HTTP/HTTPS valido "
+                        "senza query o credenziali",
+                        "RAGLAB_PUBLIC_BASE_URL must be a valid HTTP/HTTPS URL without query or credentials",
+                    )
                 )
             public_base_url = raw_public
 
@@ -152,6 +158,10 @@ def require_local_execution(
     """Raise LocalExecutionDisabledError when local subprocess execution is opted out."""
     if not is_local_execution_enabled(explicit, app_state=app_state):
         raise LocalExecutionDisabledError(
-            f"Esecuzione locale disabilitata per {feature_label}: "
-            "imposta RAG_ALLOW_LOCAL_EXECUTION=1 per consentirla."
+            tr(
+                f"Esecuzione locale disabilitata per {feature_label}: "
+                "imposta RAG_ALLOW_LOCAL_EXECUTION=1 per consentirla.",
+                f"Local execution is disabled for {feature_label}: "
+                "set RAG_ALLOW_LOCAL_EXECUTION=1 to enable it.",
+            )
         )

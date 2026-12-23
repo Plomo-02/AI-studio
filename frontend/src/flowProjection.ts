@@ -1,9 +1,10 @@
 import type { Edge } from '@xyflow/react';
 import { ApiError } from './api';
-import { displayEdges, flowEdgeId, stateLabels } from './GraphFlow';
+import { displayEdges, flowEdgeId, getStateLabel } from './GraphFlow';
 import { graphSemanticSignature, type Graph, type GraphPlan, type GraphPlanError } from './graphTypes';
 import type { LiveEvent } from './LiveTrace';
 import type { Run } from './types';
+import type { Locale } from './uiPreferences';
 
 export type LiveNodeStatus =
   | 'running'
@@ -167,13 +168,14 @@ export function projectLiveEdges(params: {
   running: boolean;
   displayedRun: Run | null | undefined;
   plan: GraphPlan | null;
+  locale?: Locale;
 }): ProjectedEdge[] {
-  const { edges, nodeStates, running, displayedRun, plan } = params;
+  const { edges, nodeStates, running, displayedRun, plan, locale = 'en' } = params;
   const validPlan = plan && plan.valid !== false ? plan : null;
 
   if (!running) {
     const runEdgeMap = new Map((displayedRun?.flow?.edges ?? []).map(e => [flowEdgeId(e), e]));
-    return displayEdges(edges, displayedRun, validPlan).map(edge => {
+    return displayEdges(edges, displayedRun, validPlan, locale).map(edge => {
       const flowStatus = runEdgeMap.get(edge.id)?.status;
       const liveState: LiveEdgeState =
         flowStatus === 'passed'
@@ -197,7 +199,7 @@ export function projectLiveEdges(params: {
         active: false,
         liveState: 'excluded',
         className: 'flow-edge-excluded',
-        ariaLabel: `${edge.source} → ${edge.target} · ${stateLabels.excluded}`,
+        ariaLabel: `${edge.source} → ${edge.target} · ${getStateLabel('excluded', locale)}`,
         style: { ...edge.style, opacity: 0.28, strokeDasharray: '5 5', strokeWidth: 1.6 },
       };
     }
@@ -217,7 +219,7 @@ export function projectLiveEdges(params: {
         active: false,
         liveState: 'skipped',
         className: 'flow-edge-inactive',
-        ariaLabel: `${edge.source} → ${edge.target} · ${stateLabels.skipped}`,
+        ariaLabel: `${edge.source} → ${edge.target} · ${getStateLabel('skipped', locale)}`,
         style: { ...edge.style, opacity: 0.28, strokeDasharray: '5 5', strokeWidth: 1.6 },
       };
     }
@@ -229,7 +231,7 @@ export function projectLiveEdges(params: {
         active: false,
         liveState: 'failed',
         className: 'flow-edge-live-failed',
-        ariaLabel: `${edge.source} → ${edge.target} · ${stateLabels.failed}`,
+        ariaLabel: `${edge.source} → ${edge.target} · ${getStateLabel('failed', locale)}`,
         style: { ...edge.style, opacity: 0.75, strokeWidth: 2 },
       };
     }
@@ -242,7 +244,7 @@ export function projectLiveEdges(params: {
           active: false,
           liveState: 'failed',
           className: 'flow-edge-live-failed',
-          ariaLabel: `${edge.source} → ${edge.target} · ${stateLabels.failed}`,
+          ariaLabel: `${edge.source} → ${edge.target} · ${getStateLabel('failed', locale)}`,
           style: { ...edge.style, opacity: 0.9, strokeWidth: 2.2 },
         };
       }
@@ -253,7 +255,7 @@ export function projectLiveEdges(params: {
           active: false,
           liveState: 'inactive',
           className: 'flow-edge-inactive',
-          ariaLabel: `${edge.source} → ${edge.target} · Interrotto`,
+          ariaLabel: `${edge.source} → ${edge.target} · ${getStateLabel('cancelled', locale)}`,
           style: { ...edge.style, opacity: 0.45, strokeWidth: 1.8 },
         };
       }
@@ -264,7 +266,7 @@ export function projectLiveEdges(params: {
         active: isActivelyFeeding,
         liveState: 'traversed',
         className: isActivelyFeeding ? 'flow-edge-live-active' : 'flow-edge-live-traversed',
-        ariaLabel: `${edge.source} → ${edge.target} · ${isActivelyFeeding ? 'Flusso attivo' : stateLabels.passed}`,
+        ariaLabel: `${edge.source} → ${edge.target} · ${isActivelyFeeding ? (locale === 'it' ? 'Flusso attivo' : 'Active flow') : getStateLabel('passed', locale)}`,
         style: { ...edge.style, opacity: 1, strokeDasharray: undefined, strokeWidth: isActivelyFeeding ? 2.8 : 2.4 },
       };
     }

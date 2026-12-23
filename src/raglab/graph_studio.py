@@ -11,6 +11,7 @@ from raglab.graphs import (
     node_requires_llm,
     validate_provider_capabilities,
 )
+from raglab.i18n import tr
 from raglab.knowledge.agent import GraphAgentConfig, capabilities
 from raglab.knowledge.models import GraphRetrievalConfig
 from raglab.knowledge.retrieval import knowledge_requirements, validate_knowledge_query
@@ -484,7 +485,7 @@ def template_graph(chunk_config, name="baseline"):
         graph.validate_graph()
         return graph
     if name not in {"diverse", "advanced"}:
-        raise ValueError("Template non disponibile")
+        raise ValueError(tr("Template non disponibile", "Template not available"))
     advanced = name == "advanced"
     nodes = [Node(id="query", type="query"), Node(id="index", type="index_ref")]
     if advanced:

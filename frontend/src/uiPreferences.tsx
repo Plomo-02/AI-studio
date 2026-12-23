@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Globe, Moon, Sun } from 'lucide-react';
 
 export type ThemeMode = 'light' | 'dark';
@@ -68,23 +68,37 @@ function persistUIPreference(patch: Partial<{ theme: ThemeMode; locale: Locale }
 
 export function UIPreferencesProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>(readStoredTheme);
-  const [locale, setLocale] = useState<Locale>(readStoredLocale);
+  const [locale, setLocale] = useState<Locale>(() => {
+    const initial = readStoredLocale();
+    if (typeof document !== 'undefined') document.documentElement.lang = initial;
+    return initial;
+  });
+
+  if (typeof document !== 'undefined' && document.documentElement.lang !== locale) {
+    document.documentElement.lang = locale;
+  }
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     writeStorage(THEME_STORAGE_KEY, theme);
   }, [theme]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.lang = locale;
     writeStorage(LOCALE_STORAGE_KEY, locale);
   }, [locale]);
+
+  const setLocaleMode = (next: Locale) => {
+    if (typeof document !== 'undefined') document.documentElement.lang = next;
+    writeStorage(LOCALE_STORAGE_KEY, next);
+    setLocale(next);
+  };
 
   const value: UIPreferencesContextValue = {
     theme,
     locale,
     setThemeMode: setTheme,
-    setLocaleMode: setLocale,
+    setLocaleMode,
     toggleTheme: () => {
       setTheme(prev => {
         const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
@@ -95,6 +109,8 @@ export function UIPreferencesProvider({ children }: { children: ReactNode }) {
     toggleLocale: () => {
       setLocale(prev => {
         const next: Locale = prev === 'en' ? 'it' : 'en';
+        if (typeof document !== 'undefined') document.documentElement.lang = next;
+        writeStorage(LOCALE_STORAGE_KEY, next);
         persistUIPreference({ locale: next });
         return next;
       });

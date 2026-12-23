@@ -22,6 +22,7 @@ from raglab.engine import execute_graph
 from raglab.generation import ConfigurationError, GenerationError, OpenRouterGenerator
 from raglab.graph_revisions import GraphDependencies, resolve_graph_dependencies, safe_node_parameters
 from raglab.graphs import Graph, node_ports
+from raglab.i18n import tr
 from raglab.models import Answer, IndexSnapshot, RetrievalConfig, digest
 from raglab.pipeline import (
     Ledger,
@@ -101,7 +102,12 @@ def combined_index(references, base, store):
     ref_tok_hash = base.tokenizer_hash if base is not None else ordered[0].tokenizer_hash
     for index in ordered:
         if index.tokenizer_hash != ref_tok_hash:
-            raise ValueError("Gli indici collegati devono usare lo stesso tokenizer")
+            raise ValueError(
+                tr(
+                    "Gli indici collegati devono usare lo stesso tokenizer",
+                    "Connected indexes must use the same tokenizer",
+                )
+            )
         documents.update((d.id, d) for d in index.documents)
         chunks.update((c.id, c) for c in index.chunks)
     result = IndexSnapshot(
@@ -285,7 +291,12 @@ def execution_plan(
         if node.library_definition_id or node.library_revision_id:
             try:
                 if not node.library_definition_id or not node.library_revision_id:
-                    raise ValueError("Metadati della revisione libreria incompleti")
+                    raise ValueError(
+                        tr(
+                            "Metadati della revisione libreria incompleti",
+                            "Library revision metadata is incomplete",
+                        )
+                    )
                 saved_revision = store.load_node_definition(node.library_revision_id)
                 saved_parameters = safe_node_parameters(saved_revision.get("parameters", {}))
                 effective_parameters = safe_node_parameters(node.parameters)
@@ -301,7 +312,12 @@ def execution_plan(
                     or saved_revision["node_type"] != node.type
                     or saved_parameters != effective_parameters
                 ):
-                    raise ValueError("La revisione libreria non corrisponde alla configurazione del nodo")
+                    raise ValueError(
+                        tr(
+                            "La revisione libreria non corrisponde alla configurazione del nodo",
+                            "Library revision does not match the node configuration",
+                        )
+                    )
             except ValueError as error:
                 ready = False
                 warnings.append(f"{node.id}: {error}")
@@ -356,7 +372,11 @@ def execution_plan(
                     tool = dependencies.endpoints.get((*dependency_scope, node.id))
                     if not isinstance(tool, dict):
                         raise ValueError(
-                            tool or "Configurazione endpoint HTTP non disponibile all'avvio della run"
+                            tool
+                            or tr(
+                                "Configurazione endpoint HTTP non disponibile all'avvio della run",
+                                "HTTP endpoint configuration unavailable at run start",
+                            )
                         )
                 schema = tool["input_schema"]
                 properties = schema.get("properties", {})
@@ -364,7 +384,10 @@ def execution_plan(
                 unknown = set(configured.bindings) - properties.keys()
                 if missing or (unknown and schema.get("additionalProperties") is False):
                     raise ValueError(
-                        "Binding argomenti non compatibili con endpoint: "
+                        tr(
+                            "Binding argomenti non compatibili con endpoint: ",
+                            "Argument bindings incompatible with endpoint: ",
+                        )
                         + ", ".join(sorted(missing | unknown))
                     )
             except (ValueError, OSError) as error:
@@ -429,7 +452,12 @@ def execution_plan(
                     if dependencies is None:
                         get_skill(store, ref.skill_id)
                     elif dependencies.skills.get(ref.skill_id) is None:
-                        raise ValueError(f"Skill non trovata: {ref.skill_id}")
+                        raise ValueError(
+                            tr(
+                                f"Skill non trovata: {ref.skill_id}",
+                                f"Skill not found: {ref.skill_id}",
+                            )
+                        )
                 except ValueError as error:
                     if not conditional_scope and node.id not in conditional_nodes:
                         ready = False
@@ -1177,7 +1205,12 @@ def query(
                 path_key, plan["knowledge_graphs"].get(node.id)
             )
             if inputs["plan"]["knowledge_graph_id"] != expected_graph_id:
-                raise ValueError("Il piano appartiene a un altro grafo di conoscenza")
+                raise ValueError(
+                    tr(
+                        "Il piano appartiene a un altro grafo di conoscenza",
+                        "Plan belongs to a different knowledge graph",
+                    )
+                )
         rankings, details = [], []
         for item in inputs["query"].searches:
             extra = (
@@ -1520,7 +1553,10 @@ def query(
                 "original": current_question,
                 "query": current_question,
                 "error": str(error),
-                "reason": "Memoria o rewrite non disponibili: uso della domanda originale.",
+                "reason": tr(
+                    "Memoria o rewrite non disponibili: uso della domanda originale.",
+                    "Memory or rewrite unavailable: using original question.",
+                ),
             }
             report["rewrite"].update(value)
             bundle = inputs["query"]
@@ -1585,7 +1621,13 @@ def query(
             ctx["text"] = (ctx.get("text", "") + "\n\nStructured input:\n" + data_text).strip()
         node_views[active_key()] = (ctx, ctx.get("evidence", []), ctx.get("evidence_meta", {}))
         if not generate:
-            return {"answer": None, "diagnostics": {"bypassed": True, "reason": "Generazione disattivata"}}
+            return {
+                "answer": None,
+                "diagnostics": {
+                    "bypassed": True,
+                    "reason": tr("Generazione disattivata", "Generation disabled"),
+                },
+            }
 
         effective_require_sources = (
             True
@@ -1617,10 +1659,14 @@ def query(
 
         if effective_require_sources and not ctx["citations"]:
             answer = Answer(
-                text="Non ho trovato evidenze sufficienti nei documenti selezionati.", abstained=True
+                text=tr(
+                    "Non ho trovato evidenze sufficienti nei documenti selezionati.",
+                    "I could not find sufficient evidence in the selected documents.",
+                ),
+                abstained=True,
             )
             model_called = False
-            reason = "Astensione locale: nessuna evidenza"
+            reason = tr("Astensione locale: nessuna evidenza", "Local abstention: no evidence")
         elif effective_require_sources:
             actual = _resolve_actual(fallback_to_task=False)
             grounded_context = ctx["text"]
@@ -1659,7 +1705,7 @@ def query(
                 "raw_content": result.raw_content,
             }
             model_called = True
-            reason = "Risposta generata"
+            reason = tr("Risposta generata", "Answer generated")
         else:
             actual = _resolve_actual(fallback_to_task=True)
             prev_text = previous.text if previous is not None else None
@@ -1726,7 +1772,7 @@ def query(
                 "raw_content": result.raw_content,
             }
             model_called = True
-            reason = "Risposta diretta generata"
+            reason = tr("Risposta diretta generata", "Direct answer generated")
 
         context.clear()
         context.update(ctx)
@@ -1755,7 +1801,7 @@ def query(
                 "diagnostics": {
                     "selected_input": selected_port,
                     "bypassed": bool(not answer and selected_port),
-                    "reason": "Selezione risposta disponibile",
+                    "reason": tr("Selezione risposta disponibile", "Selected available answer"),
                 },
             }
         if kind == "tools_merge":
@@ -1782,7 +1828,12 @@ def query(
             question_text = inputs["query"].effective
             estimate = rerank_estimate(question_text, hits, text_field=configured.text_field)
             if len(hits) > configured.max_documents or estimate > configured.max_input_bytes:
-                raise ConfigurationError("Reranking oltre il limite di documenti o byte del nodo")
+                raise ConfigurationError(
+                    tr(
+                        "Reranking oltre il limite di documenti o byte del nodo",
+                        "Reranking exceeds node document or byte limit",
+                    )
+                )
             hits, _ = ledger.call(
                 "rerank",
                 estimate,
@@ -1873,7 +1924,13 @@ def query(
 
         tool = resolved_http_tools.get(tuple(ledger.configuration_node_path))
         if not isinstance(tool, dict):
-            raise ValueError(tool or "Configurazione endpoint HTTP non disponibile all'avvio della run")
+            raise ValueError(
+                tool
+                or tr(
+                    "Configurazione endpoint HTTP non disponibile all'avvio della run",
+                    "HTTP endpoint configuration unavailable at run start",
+                )
+            )
         arguments = bound_arguments(params.get("bindings") or {}, inputs)
         result = call_endpoint(tool, arguments, ledger=ledger)
         data = validate_json_output(
@@ -1924,11 +1981,21 @@ def query(
         **dict.fromkeys(AGENTS, agent),
         "tools": lambda i, p: {
             "tools": [{"kind": "local", **ToolsConfig.model_validate(p).model_dump()}],
-            "diagnostics": {"reason": "Elenco strumenti pronto; le chiamate avvengono nel nodo agente"},
+            "diagnostics": {
+                "reason": tr(
+                    "Elenco strumenti pronto; le chiamate avvengono nel nodo agente",
+                    "Tool list ready; calls execute in the agent node",
+                )
+            },
         },
         "mcp_tools": lambda i, p: {
             "tools": [{"kind": "mcp", **MCPToolsConfig.model_validate(p).model_dump()}],
-            "diagnostics": {"reason": "Riferimento MCP pronto; connessione e chiamate avvengono nell’agente"},
+            "diagnostics": {
+                "reason": tr(
+                    "Riferimento MCP pronto; connessione e chiamate avvengono nell’agente",
+                    "MCP reference ready; connection and calls execute in the agent node",
+                )
+            },
         },
         "tools_merge": merge,
         "evidence_merge": merge,
@@ -1962,7 +2029,13 @@ def query(
             report["quality_k"] = meta.get("quality_k", len(chosen_hits))
             retrieval.update(meta.get("retrieval", {}))
         elif not answer:
-            status, report["error"] = "no_result", "Il nodo risultato non è stato raggiunto dal ramo attivo."
+            status, report["error"] = (
+                "no_result",
+                tr(
+                    "Il nodo risultato non è stato raggiunto dal ramo attivo.",
+                    "Result node was not reached by the active branch.",
+                ),
+            )
             context.clear()
             retrieved.clear()
     except ExecutionCancelledError as error:

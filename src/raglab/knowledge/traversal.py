@@ -4,6 +4,8 @@ import heapq
 import math
 from collections import deque
 
+from raglab.i18n import tr
+
 
 def adjacency(graph, config, allowed_chunks):
     nodes = {
@@ -152,10 +154,18 @@ def find_paths(nodes, neighbors, seeds, config):
             "visited_node_ids": [],
             "visited_edge_ids": [],
             "truncated": False,
-            "note": "Servono due nodi di ingresso o estremi espliciti",
+            "note": tr(
+                "Servono due nodi di ingresso o estremi espliciti",
+                "Two seed nodes or explicit endpoints are required",
+            ),
         }
     if source not in nodes or target not in nodes:
-        raise ValueError("Un estremo del percorso non è presente nel grafo filtrato")
+        raise ValueError(
+            tr(
+                "Un estremo del percorso non è presente nel grafo filtrato",
+                "A path endpoint is not present in the filtered graph",
+            )
+        )
     heap = [(0.0, (source,), ())]
     results, edge_paths, seen, examined = [], [], {source}, 0
     considered_edges, visited, limited = set(), [], False

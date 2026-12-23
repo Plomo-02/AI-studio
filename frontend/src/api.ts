@@ -137,23 +137,26 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   const { body, signal, headers, responseType = 'json', fallbackMessage } = options;
   const method: HttpMethod = options.method ?? (body === undefined ? 'GET' : 'POST');
   const init: RequestInit = { method, signal };
+  const requestHeaders = new Headers(headers);
+  const merged: Record<string, string> = {};
+  requestHeaders.forEach((value, key) => {
+    merged[key] = value;
+  });
+  if (!requestHeaders.has('X-UI-Locale')) {
+    merged['X-UI-Locale'] = isItalianUi() ? 'it' : 'en';
+  }
 
   if (body instanceof FormData) {
-    if (headers) init.headers = headers;
+    init.headers = merged;
     init.body = body;
   } else if (body !== undefined) {
-    const requestHeaders = new Headers(headers);
-    const merged: Record<string, string> = {};
-    requestHeaders.forEach((value, key) => {
-      merged[key] = value;
-    });
     if (!requestHeaders.has('Content-Type')) {
       merged['Content-Type'] = 'application/json';
     }
     init.headers = merged;
     init.body = JSON.stringify(body);
-  } else if (headers) {
-    init.headers = headers;
+  } else {
+    init.headers = merged;
   }
 
   let response: Response;

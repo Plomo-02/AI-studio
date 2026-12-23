@@ -17,6 +17,7 @@ from raglab.generation import (
 )
 from raglab.graph_revisions import GraphDependencies
 from raglab.graphs import Graph, default_graphs
+from raglab.i18n import tr
 from raglab.models import (
     Answer,
     ChunkConfig,
@@ -331,26 +332,40 @@ def query(
     if graph is not None:
         graph = graph.normalized()
         if graph.kind != "query":
-            raise ValueError("Serve un grafo query")
+            raise ValueError(tr("Serve un grafo query", "A query graph is required"))
         graph.validate_graph()
         requires_index = graph_requires_index(graph)
         requires_question = graph_requires_question(graph)
         if requires_question and not question.strip():
-            raise ValueError("Domanda vuota")
+            raise ValueError(tr("Domanda vuota", "Question is empty"))
         if requires_index and index is None:
-            raise ValueError("Nessun indice attivo nel workspace")
+            raise ValueError(
+                tr("Nessun indice attivo nel workspace", "No active index in this workspace")
+            )
         if index is not None and counter.file_hash != index.tokenizer_hash:
-            raise ValueError("Tokenizer diverso da quello usato per l'indice")
+            raise ValueError(
+                tr(
+                    "Tokenizer diverso da quello usato per l'indice",
+                    "Tokenizer does not match the one used for the index",
+                )
+            )
     else:
         if not question.strip():
-            raise ValueError("Domanda vuota")
+            raise ValueError(tr("Domanda vuota", "Question is empty"))
         if index is None:
-            raise ValueError("Nessun indice attivo nel workspace")
+            raise ValueError(
+                tr("Nessun indice attivo nel workspace", "No active index in this workspace")
+            )
         if counter.file_hash != index.tokenizer_hash:
-            raise ValueError("Tokenizer diverso da quello usato per l'indice")
+            raise ValueError(
+                tr(
+                    "Tokenizer diverso da quello usato per l'indice",
+                    "Tokenizer does not match the one used for the index",
+                )
+            )
         graph = default_graphs(index.chunk_config, config)[1].normalized()
         if graph.kind != "query":
-            raise ValueError("Serve un grafo query")
+            raise ValueError(tr("Serve un grafo query", "A query graph is required"))
         graph.validate_graph()
     from raglab.agent_models import is_composable
 
@@ -445,7 +460,7 @@ def query(
         "execution_mode": "live",
         "answer": None,
         "cost": None,
-        "cost_note": "Generazione non eseguita",
+        "cost_note": tr("Generazione non eseguita", "Generation not executed"),
         "usage": None,
         "generation_enabled": generate,
         "runtime_versions": {
@@ -462,7 +477,12 @@ def query(
         )
         if inputs.get("plan"):
             if inputs["plan"]["knowledge_graph_id"] != frozen_knowledge.id:
-                raise ValueError("Il piano dell'agente appartiene a un altro grafo")
+                raise ValueError(
+                    tr(
+                        "Il piano dell'agente appartiene a un altro grafo",
+                        "The agent plan belongs to a different graph",
+                    )
+                )
             configured = GraphRetrievalConfig.model_validate(inputs["plan"]["configuration"])
         retrieval["configuration"] = configured.model_dump(mode="json")
         bundle = inputs["query"]
@@ -550,7 +570,10 @@ def query(
                 "status": "fallback_original",
                 "original": question,
                 "query": question,
-                "reason": "Memoria o rewrite non disponibili: uso della domanda originale.",
+                "reason": tr(
+                    "Memoria o rewrite non disponibili: uso della domanda originale.",
+                    "Memory or rewrite unavailable: using the original question.",
+                ),
                 "error": str(error),
             }
             report["rewrite"].update(result)
@@ -618,7 +641,10 @@ def query(
             estimate = rerank_estimate(ranking_question, hits, text_field=configured.text_field)
             if len(hits) > configured.max_documents or estimate > configured.max_input_bytes:
                 raise ConfigurationError(
-                    "Reranking oltre il budget del nodo; riduci i candidati o modifica il limite"
+                    tr(
+                        "Reranking oltre il budget del nodo; riduci i candidati o modifica il limite",
+                        "Reranking exceeds node budget; reduce candidates or raise the limit",
+                    )
                 )
             actual = reranker or OpenRouterReranker(store=store)
             hits, diagnostics = ledger.call(
@@ -655,11 +681,21 @@ def query(
         configured = GenerateConfig.model_validate(gen_params)
         answer_question = inputs["query"].effective
         if not generate:
-            return {"answer": None, "diagnostics": {"bypassed": True, "reason": "Generazione disattivata"}}
+            return {
+                "answer": None,
+                "diagnostics": {
+                    "bypassed": True,
+                    "reason": tr("Generazione disattivata", "Generation disabled"),
+                },
+            }
         # Un contesto vuoto porta ad astensione deterministica, senza chiamare il modello.
         if not inputs["context"]["citations"]:
             answer = Answer(
-                text="Non ho trovato evidenze sufficienti nei documenti selezionati.", abstained=True
+                text=tr(
+                    "Non ho trovato evidenze sufficienti nei documenti selezionati.",
+                    "I did not find sufficient evidence in the selected documents.",
+                ),
+                abstained=True,
             )
         else:
             actual_generator = generator

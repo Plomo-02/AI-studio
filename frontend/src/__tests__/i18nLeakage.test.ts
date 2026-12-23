@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { projectLiveEdges } from '../flowProjection';
+import { insertOptional, renameNodeId, type Graph, type NodeDefinition } from '../graphTypes';
+import { assertJobCompleted, formatJobProgress } from '../jobs';
 import { getMemoryLabels } from '../memoryTypes';
 import { getObjectives } from '../MetricsGuide';
 import { getSectionMetadata } from '../navigation';
@@ -9,6 +12,8 @@ import {
   type AIProviderProfile,
 } from '../providerCapabilities';
 import { computeMetricDeltas, diffRunConfigs } from '../runDiff';
+import { activeStrategyLevel, createStrategySession, enterStrategy } from '../strategyNavigation';
+import { computeEffectiveAgentTools, parseEnvJson, summarizeAgentBadges } from '../toolHelpers';
 import type { Run } from '../types';
 import { readStoredLocale, translateText } from '../uiPreferences';
 
@@ -120,5 +125,84 @@ describe('UI i18n defaults and localized helper copy', () => {
 
     const deltasIt = computeMetricDeltas(runA, runB, 'it');
     expect(deltasIt.map(item => item.label)).toContain('Latenza totale');
+  });
+
+  it('defaults getSectionMetadata, jobs, toolHelpers, flowProjection, graphTypes, and strategyNavigation to en', () => {
+    expect(getSectionMetadata('documents').railLabel).toBe('Documents');
+    expect(getSectionMetadata('documents', 'it').railLabel).toBe('Documenti');
+
+    expect(() =>
+      assertJobCompleted({ job_id: 'j1', kind: 'index', status: 'failed' }),
+    ).toThrow('Operation did not complete.');
+    expect(
+      formatJobProgress({
+        job_id: 'j1',
+        kind: 'chunk',
+        status: 'running',
+        progress: { phase: 'semantic_chunking', processed: 2, total: 5 },
+      }),
+    ).toContain('semantic chunking');
+    expect(
+      formatJobProgress(
+        {
+          job_id: 'j1',
+          kind: 'chunk',
+          status: 'running',
+          progress: { phase: 'semantic_chunking', processed: 2, total: 5 },
+        },
+        'it',
+      ),
+    ).toContain('chunking semantico');
+
+    expect(() => parseEnvJson('[]')).toThrow('Environment variables must be');
+    expect(() => parseEnvJson('[]', 'it')).toThrow('Le variabili ambiente');
+    const effEn = computeEffectiveAgentTools({
+      inline_mcp_connections: [
+        { connection_id: 'a'.repeat(32), tools_selection: 'subset', allowed_tools: ['x'], allow_writes: true },
+      ],
+    });
+    expect(effEn.items[0].detail).toContain('1 selected');
+    expect(effEn.items[0].detail).toContain('writes enabled');
+    expect(summarizeAgentBadges({ skills: [{ skill_id: 's1', mode: 'on_demand' }] })[0].title).toBe(
+      '1 attached skill',
+    );
+
+    const liveEdges = projectLiveEdges({
+      edges: [{ id: 'a.out-b.in', source: 'a', target: 'b', sourceHandle: 'out', targetHandle: 'in' }],
+      nodeStates: {
+        a: { status: 'completed' },
+        b: { status: 'running' },
+      },
+      running: true,
+      displayedRun: null,
+      plan: null,
+    });
+    expect(liveEdges[0].ariaLabel).toContain('Active flow');
+
+    const emptyGraph: Graph = { schema_version: 1, kind: 'query', nodes: [], edges: [], layout: {} };
+    expect(() => renameNodeId(emptyGraph, 'a', 'bad id')).toThrow('Invalid node ID');
+    expect(() => renameNodeId(emptyGraph, 'a', 'bad id', 'it')).toThrow('ID nodo non valido');
+    const dummyDef: NodeDefinition = {
+      type: 'rerank',
+      label: 'Rerank',
+      description: '',
+      cost: 'low',
+      inputs: {},
+      outputs: {},
+      defaults: {},
+      optional: true,
+    };
+    expect(() => insertOptional(emptyGraph, 'rerank', dummyDef)).toThrow('Restore a template');
+
+    const emptySession = { levels: [], cachedLevels: {} };
+    expect(() => activeStrategyLevel(emptySession)).toThrow('no active level');
+    const validSession = createStrategySession(
+      { schema_version: 1, kind: 'query', nodes: [{ id: 'q', type: 'query', parameters: {} }], edges: [], layout: {} },
+      'q',
+      { x: 0, y: 0, zoom: 1 },
+    );
+    expect(() => enterStrategy(validSession, 'q', { x: 0, y: 0, zoom: 1 })).toThrow(
+      'does not support an inner strategy',
+    );
   });
 });

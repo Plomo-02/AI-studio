@@ -312,7 +312,7 @@ def test_all_mcp_tools_end_to_end(tmp_path: Path, counter):
     outside.write_text("# Fuori allowlist\n", encoding="utf-8")
     res, ing_bad = _call_tool(server, "ingest_sources", {"paths": [str(outside)]})
     assert res["isError"] is True
-    assert "consentito" in ing_bad["error"].lower()
+    assert "outside allowed" in ing_bad["error"].lower()
 
     # 9. --read-only disables mutating tools
     ro_server = AIStudioMCPServer(
@@ -445,7 +445,7 @@ def test_http_mcp_transport_security_and_sessions(tmp_path: Path, counter, monke
     )
     assert ing_resp.status_code == 200
     assert ing_resp.json()["result"]["isError"] is True
-    assert "non è abilitata" in ing_resp.json()["result"]["content"][0]["text"]
+    assert "is not enabled" in ing_resp.json()["result"]["content"][0]["text"]
 
     # RAG search works over HTTP
     search_resp = client.post(

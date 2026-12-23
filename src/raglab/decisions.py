@@ -12,6 +12,7 @@ from raglab.agent_models import DecisionConfig
 from raglab.agent_tools import Connection
 from raglab.generation import GenerationError
 from raglab.http_client import pooled_client
+from raglab.i18n import tr
 from raglab.secrets import SecretStore
 from raglab.storage import write_json
 
@@ -28,10 +29,20 @@ def directory(store):
 
 def connection(store, identifier, private=False):
     if not identifier or len(identifier) != 32 or any(c not in "0123456789abcdef" for c in identifier):
-        raise ValueError("Scegli una connessione Jev o Laya nelle impostazioni del nodo")
+        raise ValueError(
+            tr(
+                "Scegli una connessione Jev o Laya nelle impostazioni del nodo",
+                "Select a Jev or Laya connection in node settings",
+            )
+        )
     path = directory(store) / f"{identifier}.json"
     if not path.is_file():
-        raise ValueError("Connessione decision model assente in questo account")
+        raise ValueError(
+            tr(
+                "Connessione decision model assente in questo account",
+                "Decision model connection not found in this workspace",
+            )
+        )
     value = json.loads(path.read_text(encoding="utf-8"))
     if (
         not isinstance(value, dict)
@@ -41,7 +52,9 @@ def connection(store, identifier, private=False):
         or not isinstance(value.get("secret"), str)
         or value.get("id") not in {None, identifier}
     ):
-        raise ValueError("Connessione decision model non valida")
+        raise ValueError(
+            tr("Connessione decision model non valida", "Invalid decision model connection")
+        )
     value.setdefault("id", identifier)
     secret = value.pop("secret")
     if private:
@@ -79,7 +92,12 @@ def decide(inputs, params, store, ledger, *, transport=None):
     config = DecisionConfig.model_validate(params)
     remote = connection(store, config.connection_id, private=True)
     if remote["provider"] != config.mode:
-        raise ValueError("La connessione selezionata appartiene a un altro decision model")
+        raise ValueError(
+            tr(
+                "La connessione selezionata appartiene a un altro decision model",
+                "Selected connection belongs to a different decision model",
+            )
+        )
     question = {"type": config.question_type, "instructions": config.prompt}
     if config.question_type == "choice":
         question["criteria"] = {"a": config.route_a, "b": config.route_b}
@@ -104,16 +122,20 @@ def decide(inputs, params, store, ledger, *, transport=None):
                     for chunk in response.iter_bytes():
                         data.extend(chunk)
                         if len(data) > 1024 * 1024:
-                            raise ValueError("Risposta decision model oltre 1 MiB")
+                            raise ValueError(
+            tr("Risposta decision model oltre 1 MiB", "Decision model response exceeds 1 MiB")
+        )
             value = json.loads(data)
             answer = value["answers"]["route"]
             if answer.get("type", config.question_type) != config.question_type:
-                raise ValueError("Tipo di decisione diverso dalla domanda")
+                raise ValueError(
+            tr("Tipo di decisione diverso dalla domanda", "Decision type does not match the request")
+        )
             if config.question_type == "choice":
                 route = answer["choice"]
                 confidence = answer["confidence"]
                 if route not in {"a", "b"}:
-                    raise ValueError("Scelta fuori dalle opzioni A/B")
+                    raise ValueError(tr("Scelta fuori dalle opzioni A/B", "Choice outside A/B options"))
             else:
                 probability = answer["noul" if config.question_type == "noul" else "score"]
                 if (
@@ -121,7 +143,7 @@ def decide(inputs, params, store, ledger, *, transport=None):
                     or not math.isfinite(probability)
                     or not 0 <= probability <= 1
                 ):
-                    raise ValueError("Punteggio della decisione non valido")
+                    raise ValueError(tr("Punteggio della decisione non valido", "Invalid decision score"))
                 route = "a" if probability >= config.threshold else "b"
                 confidence = (
                     max(probability, 1 - probability)
@@ -133,7 +155,7 @@ def decide(inputs, params, store, ledger, *, transport=None):
                 or not math.isfinite(confidence)
                 or not 0 <= confidence <= 1
             ):
-                raise ValueError("Confidenza non valida")
+                raise ValueError(tr("Confidenza non valida", "Invalid confidence value"))
             fallback = confidence < config.confidence_threshold
             result = {
                 "provider": config.mode,
@@ -156,9 +178,12 @@ def decide(inputs, params, store, ledger, *, transport=None):
             }
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             message = (
-                f"{config.mode.title()}: endpoint non raggiungibile o accesso rifiutato"
+                tr(
+                    f"{config.mode.title()}: endpoint non raggiungibile o accesso rifiutato",
+                    f"{config.mode.title()}: endpoint unreachable or access denied",
+                )
                 if isinstance(error, httpx.HTTPError)
-                else f"Decisione non valida: {error}"
+                else tr(f"Decisione non valida: {error}", f"Invalid decision: {error}")
             )
             raise GenerationError(message, {"requests_attempted": 1, "cost": None}) from None
 

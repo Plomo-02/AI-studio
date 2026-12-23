@@ -12,6 +12,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from raglab.i18n import tr
+
 try:
     import fcntl as _fcntl
 except ImportError:  # pragma: no cover - Windows fallback
@@ -221,7 +223,7 @@ class ResourceLockRegistry:
     def hold(
         self,
         key: str | Iterable[str],
-        detail: str = "Un'operazione su questa risorsa è già in corso",
+        detail: str | None = None,
         *,
         raise_http: bool = True,
     ) -> Iterator[None]:
@@ -230,6 +232,11 @@ class ResourceLockRegistry:
         Raises `HTTPException(409, detail)` when `raise_http=True` (default for
         FastAPI endpoints) or `ResourceBusyError(detail)` otherwise.
         """
+        if detail is None:
+            detail = tr(
+                "Un'operazione su questa risorsa è già in corso",
+                "An operation on this resource is already running",
+            )
         keys = [key] if isinstance(key, str) else list(key)
         acquired = self.try_acquire_many(keys)
         if acquired is None:

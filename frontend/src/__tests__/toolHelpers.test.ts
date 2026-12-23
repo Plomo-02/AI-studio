@@ -137,6 +137,9 @@ describe('toolHelpers', () => {
       source: 'skill',
     });
     expect(summarizeAgentBadges({ skills: [{ skill_id: 'sk_od', mode: 'on_demand' }] })).toEqual([
+      { kind: 'skill', label: '1 skill', title: '1 attached skill' },
+    ]);
+    expect(summarizeAgentBadges({ skills: [{ skill_id: 'sk_od', mode: 'on_demand' }] }, [], 'it')).toEqual([
       { kind: 'skill', label: '1 skill', title: '1 skill collegata' },
     ]);
   });

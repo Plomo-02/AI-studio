@@ -354,7 +354,7 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
   const p = { ...data.definition.defaults, ...data.parameters };
   const isAgent = ['agent', 'react_agent', 'self_rag', 'reflection_agent', 'agent_loop'].includes(data.kind);
   const summary = summarizeNode(data, p, isAgent, tr);
-  const configBadges = isAgent ? (data.configBadges ?? summarizeAgentBadges(p)) : [];
+  const configBadges = isAgent ? (data.configBadges ?? summarizeAgentBadges(p, [], locale)) : [];
   const portCount = Math.max(
     Object.keys(data.definition.inputs).length,
     Object.keys(data.definition.outputs).length,

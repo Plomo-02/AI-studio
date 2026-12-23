@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from raglab.graphs import Graph, node_ports
+from raglab.i18n import tr
 from raglab.observability import traced
 from raglab.progress import ExecutionCancelledError
 from raglab.storage import Store
@@ -112,7 +113,10 @@ def execute_graph(
             ):
                 outputs[node_id] = {
                     **dict.fromkeys(ports),
-                    "diagnostics": {"skipped": True, "reason": "Input non attivo: " + ", ".join(inactive)},
+                    "diagnostics": {
+                        "skipped": True,
+                        "reason": tr("Input non attivo: ", "Inactive input: ") + ", ".join(inactive),
+                    },
                 }
             else:
                 outputs[node_id] = invoke_node(
@@ -124,7 +128,12 @@ def execute_graph(
                     trace_params=_trace_parameters(node),
                 )
             if not isinstance(outputs[node_id], dict) or any(p not in outputs[node_id] for p in ports):
-                raise ValueError(f"Il nodo {node_id} non ha prodotto tutte le uscite dichiarate")
+                raise ValueError(
+                    tr(
+                        f"Il nodo {node_id} non ha prodotto tutte le uscite dichiarate",
+                        f"Node {node_id} did not produce all declared outputs",
+                    )
+                )
             if "diagnostics" in outputs[node_id]:
                 event["diagnostics"] = serializable(outputs[node_id]["diagnostics"])
             details = event.get("diagnostics", {})
