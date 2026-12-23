@@ -19,9 +19,10 @@ Questo documento traccia le evoluzioni strategiche rimandate rispetto al rilasci
 
 ---
 
-## 3. Estensione Parametri di Generazione (`GenerateConfig`)
+## 3. Estensione Parametri di Generazione (`GenerateConfig`) *(Implementato)*
 
-- **Obiettivo:** Valutare e introdurre campi opzionali retrocompatibili sul nodo di generazione (come `temperature` e `system_prompt` personalizzabile) previa verifica della compatibilità con tutti i grafi salvati, i dialetti dei provider locali e il sottosistema Advisor.
+- **Stato:** Implementato in `src/raglab/pipeline_models.py` (`prompt`, `temperature`, `require_sources`), `src/raglab/composable.py` e `frontend/src/GraphStudio.tsx`.
+- **Nota:** `prompt` (istruzioni di sistema/ruolo per il nodo Risposta), `temperature` opzionale (`0.0–2.0`) e `require_sources` (`auto`/`true`/`false`) sono già configurabili direttamente nell'inspector del nodo **Generate Answer (LLM)**.
 
 ---
 
