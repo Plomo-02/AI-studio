@@ -18,3 +18,10 @@
 .golden-evidence blockquote strong { font-size: 12px; color: var(--studio-ink); }
 .golden-footnote { margin: 20px 0 0; }
 @media (max-width: 600px) { .golden-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .golden-summary > div { padding: 13px; } .golden-question { padding: 13px; } .golden-question header { flex-wrap: wrap; gap: 8px; } }
+
+.golden-draft-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.golden-draft-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 10px; border-radius: 8px; border: 1px solid var(--studio-line);
+  background: var(--surface-subtle); font-size: 12px;
+}

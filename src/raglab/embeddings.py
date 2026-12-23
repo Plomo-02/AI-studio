@@ -41,8 +41,8 @@ class EmbeddingConfig(Contract):
     max_input_bytes: int = 32000
     max_batch_bytes: int = 24000
     batch_size: int = Field(default=16, ge=1, le=64)
-    max_index_calls: int = Field(default=50, ge=1, le=100)
-    max_index_token_estimate: int = Field(default=500000, ge=1)
+    max_index_calls: int = Field(default=500, ge=1, le=10000)
+    max_index_token_estimate: int = Field(default=5_000_000, ge=1)
     price_per_million_snapshot: float | None = 0.01
     price_date: str = "2026-10-29"
 
@@ -93,6 +93,10 @@ class EmbeddingConfig(Contract):
             )
             raw_tokens = option("RAG_EMBEDDING_MAX_TOKENS", "").strip()
             max_tokens = int(raw_tokens) if raw_tokens else 512
+            raw_max_calls = option("RAG_EMBEDDING_MAX_INDEX_CALLS", "").strip()
+            max_index_calls = int(raw_max_calls) if raw_max_calls else 500
+            raw_max_index_tokens = option("RAG_EMBEDDING_MAX_INDEX_TOKENS", "").strip()
+            max_index_token_estimate = int(raw_max_index_tokens) if raw_max_index_tokens else 5_000_000
             late_mode = (option("RAG_LATE_CHUNKING_MODE", "off") or "off").strip().lower()
             return cls(
                 model=model,
@@ -103,6 +107,8 @@ class EmbeddingConfig(Contract):
                 base_url=option("RAG_EMBEDDING_BASE_URL", "").strip() or None,
                 dimensions=dimensions,
                 max_embedding_tokens=max_tokens,
+                max_index_calls=max_index_calls,
+                max_index_token_estimate=max_index_token_estimate,
                 late_chunking_mode=late_mode,
                 query_template=QUERY_TEMPLATE if model == "qwen/qwen3-embedding-8b" else "{}",
                 price_per_million_snapshot=0.01 if model == "qwen/qwen3-embedding-8b" else None,
@@ -225,6 +231,10 @@ def resolve_embedding_config(
             updates["send_dimensions"] = ai_cfg.embedding_send_dimensions
             if ai_cfg.embedding_query_template is not None:
                 updates["query_template"] = ai_cfg.embedding_query_template
+            if ai_cfg.embedding_max_calls is not None:
+                updates["max_index_calls"] = ai_cfg.embedding_max_calls
+            if ai_cfg.embedding_max_tokens is not None:
+                updates["max_index_token_estimate"] = ai_cfg.embedding_max_tokens
         if dimensions is not None:
             updates["dimensions"] = dimensions
         if max_embedding_tokens is not None:
@@ -242,8 +252,21 @@ def resolve_embedding_config(
     ):
         return _apply_ai_overrides(EmbeddingConfig.from_env())
 
+    roles_for_pick = (
+        roles.model_copy(update={"embedding_model": None})
+        if (
+            provider_id is not None
+            and roles.embedding_provider_id
+            and provider_id != roles.embedding_provider_id
+        )
+        else roles
+    )
     try:
-        effective_model = model or roles.embedding_model or _pick_default_model(profile, "embedding", roles)
+        effective_model = (
+            model
+            or roles_for_pick.embedding_model
+            or _pick_default_model(profile, "embedding", roles_for_pick)
+        )
     except ValueError as err:
         raise ConfigurationError(str(err)) from None
 
@@ -272,6 +295,20 @@ def resolve_embedding_config(
         if late_chunking_mode is not None
         else ((option("RAG_LATE_CHUNKING_MODE", "off") or "off").strip().lower())
     )
+    raw_env_max_calls = option("RAG_EMBEDDING_MAX_INDEX_CALLS", "").strip()
+    env_max_calls = int(raw_env_max_calls) if raw_env_max_calls else None
+    raw_env_max_index_tokens = option("RAG_EMBEDDING_MAX_INDEX_TOKENS", "").strip()
+    env_max_index_tokens = int(raw_env_max_index_tokens) if raw_env_max_index_tokens else None
+    effective_max_calls = (
+        ai_cfg.embedding_max_calls
+        if ai_cfg is not None and ai_cfg.embedding_max_calls is not None
+        else (env_max_calls or 500)
+    )
+    effective_max_index_tokens = (
+        ai_cfg.embedding_max_tokens
+        if ai_cfg is not None and ai_cfg.embedding_max_tokens is not None
+        else (env_max_index_tokens or 5_000_000)
+    )
     cfg = EmbeddingConfig(
         model=effective_model,
         provider=("deepinfra/us" if effective_model == "qwen/qwen3-embedding-8b" else "")
@@ -281,6 +318,8 @@ def resolve_embedding_config(
         base_url=profile.base_url,
         dimensions=effective_dims,
         max_embedding_tokens=effective_tokens,
+        max_index_calls=effective_max_calls,
+        max_index_token_estimate=effective_max_index_tokens,
         late_chunking_mode=effective_mode,
         query_template=(
             ai_cfg.embedding_query_template
@@ -480,14 +519,18 @@ class OpenRouterEmbedder:
             if len(items) != len(texts) or sorted(item["index"] for item in items) != list(range(len(texts))):
                 raise ValueError("Indici degli embedding mancanti o duplicati")
             if data.get("model") is not None:
-                allowed_models = {self.config.model.casefold()}
-                if "/" in self.config.model:
-                    allowed_models.add(self.config.model.split("/", 1)[1].casefold())
-                returned_model = str(data["model"]).casefold()
-                if (
-                    returned_model not in allowed_models
-                    and returned_model.split(":", 1)[0] not in allowed_models
-                ):
+                def _model_aliases(raw_name: str) -> set[str]:
+                    folded = raw_name.strip().casefold()
+                    aliases = {folded, folded.split(":", 1)[0]}
+                    if "/" in folded:
+                        tail = folded.rsplit("/", 1)[-1]
+                        aliases.add(tail)
+                        aliases.add(tail.split(":", 1)[0])
+                    return {a for a in aliases if a}
+
+                allowed_models = _model_aliases(self.config.model)
+                returned_aliases = _model_aliases(str(data["model"]))
+                if not (allowed_models & returned_aliases):
                     raise ValueError("Modello restituito incompatibile")
             raw_vectors = np.array([item["embedding"] for item in sorted(items, key=lambda i: i["index"])])
             if self.config.dimensions is None:

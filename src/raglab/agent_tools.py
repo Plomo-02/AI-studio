@@ -794,7 +794,10 @@ def install(app, store):
                 require_local_execution("connessioni MCP stdio", app_state=request.app.state)
             except LocalExecutionDisabledError as error:
                 raise HTTPException(403, str(error)) from None
-        return save_connection(store, config)
+        try:
+            return save_connection(store, config)
+        except (ValueError, OSError) as error:
+            raise HTTPException(422, str(error)) from None
 
     @app.put("/api/mcp/connections/{identifier}")
     def update(identifier: str, config: Connection, request: Request):

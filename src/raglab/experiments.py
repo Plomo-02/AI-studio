@@ -35,6 +35,12 @@ from raglab.providers import (
     resolve_provider_profile,
 )
 from raglab.service import query
+from raglab.smart_search import (
+    SMART_BUDGETS,
+    SmartSearchOptimizer,
+    build_search_space,
+    extract_baseline_config,
+)
 from raglab.storage import write_json
 
 OBJECTIVES = {
@@ -93,7 +99,8 @@ class Constraints(Contract):
 
 class SearchRequest(Contract):
     name: str = Field(default="Confronto parametri", min_length=1, max_length=100)
-    mode: Literal["single_graph", "multi_graph"] = "single_graph"
+    mode: Literal["single_graph", "multi_graph", "smart_search"] = "single_graph"
+    smart_budget: Literal["fast", "balanced", "thorough"] = "balanced"
     index_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     dataset_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     graph: Graph
@@ -233,6 +240,257 @@ def _multi_graph_variants(body, store):
             candidate["error"] = str(error)
         result.append(candidate)
     return result
+
+
+def _materialize_smart_candidate(
+    variant_id: str,
+    label: str,
+    base_graph: Graph,
+    config: dict[str, Any],
+    dimensions: list[Any],
+    base_index,
+    *,
+    phase: str = "tpe",
+) -> dict[str, Any]:
+    raw = base_graph.normalized().model_dump(mode="json")
+    nodes_by_id = {n["id"]: n for n in raw["nodes"]}
+    changes: list[dict[str, Any]] = []
+    chunking_overrides: dict[str, dict[str, Any]] = {}
+    disabled_ids: list[str] = []
+    for dim in dimensions:
+        if dim.kind == "toggle" and config.get(dim.key) is False:
+            disabled_ids.append(dim.node_id)
+    disabled_set = set(disabled_ids)
+
+    for dim in dimensions:
+        val = config.get(dim.key)
+        if dim.kind == "toggle":
+            if val is False:
+                changes.append({"node_id": dim.node_id, "field": "__enabled__", "value": False})
+            continue
+        if dim.node_id in disabled_set:
+            continue
+        node = nodes_by_id.get(dim.node_id)
+        if node is None:
+            continue
+        if dim.field == "chunking.max_tokens":
+            base_cfg = base_index.chunk_config.model_dump(mode="json")
+            next_max = int(val)
+            base_cfg["max_tokens"] = next_max
+            base_cfg["overlap"] = min(int(base_cfg.get("overlap", 48)), max(0, next_max - 1))
+            base_cfg["parent_tokens"] = max(int(base_cfg.get("parent_tokens", 1536)), next_max)
+            base_cfg["semantic_min_tokens"] = min(int(base_cfg.get("semantic_min_tokens", 64)), next_max)
+            chunking_overrides[dim.node_id] = base_cfg
+            changes.append({"node_id": dim.node_id, "field": dim.field, "value": val})
+        else:
+            set_path(node["parameters"], dim.field, val)
+            changes.append({"node_id": dim.node_id, "field": dim.field, "value": val})
+
+    for node in raw["nodes"]:
+        if node["type"] == "retrieve":
+            top_k = node["parameters"].get("top_k")
+            cand_k = node["parameters"].get("candidate_k")
+            if isinstance(top_k, (int, float)) and isinstance(cand_k, (int, float)) and cand_k < top_k:
+                node["parameters"]["candidate_k"] = int(top_k)
+                changes.append(
+                    {"node_id": node["id"], "field": "candidate_k", "value": int(top_k)}
+                )
+
+    error = None
+    for node_id in disabled_ids:
+        try:
+            raw = bypass_node(raw, node_id)
+        except ValueError as err:
+            error = str(err)
+            break
+
+    if error is None:
+        try:
+            Graph.model_validate(raw).validate_graph()
+        except Exception as err:
+            error = str(err)
+
+    return {
+        "id": variant_id,
+        "label": label,
+        "graph": raw,
+        "changes": changes,
+        "chunking": chunking_overrides,
+        "phase": phase,
+        "error": error,
+    }
+
+
+def _run_smart_search(
+    *,
+    body: SearchRequest,
+    baseline_candidate: dict[str, Any],
+    dev: list[Item],
+    store,
+    embedding_config,
+    report: dict[str, Any],
+    trial,
+    prepare_chunking,
+    update,
+) -> None:
+    base_index = store.load_index(body.index_id)
+    space = build_search_space(body.graph, base_index, store, embedding_config)
+    effective_index = (
+        store.load_index(space["effective_index_id"])
+        if space.get("effective_index_id") and space["effective_index_id"] != base_index.id
+        else base_index
+    )
+    dimensions = space["dimensions"]
+    budget_cfg = SMART_BUDGETS[body.smart_budget]
+    stage1_questions = list(dev[: max(1, min(budget_cfg["stage1_questions"], len(dev)))])
+    stage1_q_ids = {q.id for q in stage1_questions}
+    remaining_questions = [q for q in dev if q.id not in stage1_q_ids]
+    effective_trials = min(budget_cfg["trials"], max(0, space["space_size"] - 1))
+    finalists_limit = min(budget_cfg["finalists"], 1 + effective_trials)
+
+    optimizer = SmartSearchOptimizer(dimensions, budget=effective_trials, seed=42)
+    baseline_cfg = extract_baseline_config(body.graph, dimensions, effective_index)
+    optimizer.mark_seen(baseline_cfg)
+    config_by_id: dict[str, dict[str, Any]] = {"baseline": baseline_cfg}
+    candidate_by_id: dict[str, dict[str, Any]] = {"baseline": baseline_candidate}
+
+    def eval_subset(candidate: dict[str, Any], subset: list[Item], *, stage: int):
+        record = {
+            **copy.deepcopy(candidate),
+            "rows": [],
+            "stage": stage,
+            "pruned": False,
+        }
+        report["variants"].append(record)
+        if candidate.get("error"):
+            record["summary"] = aggregate([], body.objective, len(subset))
+            update(report)
+            return record
+        try:
+            prepare_chunking(candidate, record)
+            for question in subset:
+                row = trial(
+                    candidate,
+                    question,
+                    "dev",
+                    trial_objective=body.objective,
+                    trial_generate=body.objective in JUDGED,
+                )
+                record["rows"].append(row)
+                record["summary"] = aggregate(record["rows"], body.objective, len(subset))
+                update(report)
+                checkpoint()
+                if row.get("error") and "Budget complessivo" in row["error"]:
+                    raise ConfigurationError(row["error"])
+        except ConfigurationError:
+            raise
+        except ExecutionCancelledError:
+            raise
+        except (ValueError, OSError, RuntimeError) as error:
+            record["error"] = str(error)
+        record["summary"] = aggregate(record["rows"], body.objective, len(subset))
+        update(report)
+        return record
+
+    base_rec = eval_subset(baseline_candidate, stage1_questions, stage=1)
+    if base_rec["summary"]["score"] is not None:
+        optimizer.tell(baseline_cfg, base_rec["summary"]["score"])
+
+    for step_idx in range(1, effective_trials + 1):
+        checkpoint()
+        cfg = optimizer.ask()
+        if cfg is None:
+            break
+        phase_name = "warmup" if step_idx <= optimizer.warmup_count else "tpe"
+        variant_id = f"s-{step_idx}"
+        label = f"Warmup {step_idx}" if phase_name == "warmup" else f"TPE {step_idx}"
+        cand = _materialize_smart_candidate(
+            variant_id, label, body.graph, cfg, dimensions, effective_index, phase=phase_name
+        )
+        config_by_id[variant_id] = cfg
+        candidate_by_id[variant_id] = cand
+        rec = eval_subset(cand, stage1_questions, stage=1)
+        if rec["summary"]["score"] is not None:
+            optimizer.tell(cfg, rec["summary"]["score"])
+
+    s1_ranked = sorted(
+        [
+            v
+            for v in report["variants"]
+            if not v.get("error") and v["summary"]["score"] is not None
+        ],
+        key=lambda v: (
+            not v["summary"].get("complete", False),
+            v["summary"].get("error_rate", 1.0),
+            -v["summary"]["score"],
+            v["id"] != "baseline",
+            v["id"],
+        ),
+    )
+    finalist_ids = [v["id"] for v in s1_ranked[:finalists_limit]]
+    baseline_rec = next((v for v in report["variants"] if v["id"] == "baseline"), None)
+    if (
+        baseline_rec is not None
+        and not baseline_rec.get("error")
+        and baseline_rec["summary"]["score"] is not None
+        and "baseline" not in finalist_ids
+    ):
+        finalist_ids.append("baseline")
+    finalist_set = set(finalist_ids)
+
+    for record in report["variants"]:
+        if record["id"] not in finalist_set:
+            if not record.get("error"):
+                record["pruned"] = True
+                record["prune_reason"] = "Scartata nel Successive Halving (Fase 1)"
+                record["stage1_score"] = record["summary"]["score"]
+            update(report)
+            continue
+        record["stage"] = 2
+        record["pruned"] = False
+        record["stage1_score"] = record["summary"]["score"]
+        if remaining_questions:
+            cand = candidate_by_id[record["id"]]
+            try:
+                for question in remaining_questions:
+                    row = trial(
+                        cand,
+                        question,
+                        "dev",
+                        trial_objective=body.objective,
+                        trial_generate=body.objective in JUDGED,
+                    )
+                    record["rows"].append(row)
+                    record["summary"] = aggregate(record["rows"], body.objective, len(dev))
+                    update(report)
+                    checkpoint()
+                    if row.get("error") and "Budget complessivo" in row["error"]:
+                        raise ConfigurationError(row["error"])
+            except ConfigurationError:
+                raise
+            except (ValueError, OSError, RuntimeError) as error:
+                record["error"] = str(error)
+        record["summary"] = aggregate(record["rows"], body.objective, len(dev))
+        update(report)
+
+    promoted = [
+        v for v in report["variants"]
+        if v.get("stage") == 2 and not v.get("error") and v["summary"]["score"] is not None
+    ]
+    if promoted and budget_cfg["zoom_neighbors"] > 0:
+        best_promoted = max(promoted, key=lambda v: (v["summary"]["score"], v["id"] == "baseline"))
+        best_cfg = config_by_id.get(best_promoted["id"])
+        if best_cfg:
+            neighbors = optimizer.zoom_neighbors(best_cfg, max_neighbors=budget_cfg["zoom_neighbors"])
+            for z_idx, z_cfg in enumerate(neighbors, 1):
+                checkpoint()
+                z_id = f"z-{z_idx}"
+                z_cand = _materialize_smart_candidate(
+                    z_id, f"Zoom {z_idx}", body.graph, z_cfg, dimensions, base_index, phase="zoom"
+                )
+                config_by_id[z_id] = z_cfg
+                candidate_by_id[z_id] = z_cand
+                eval_subset(z_cand, list(dev), stage=2)
 
 
 def _count_grid_combinations(
@@ -400,8 +658,10 @@ def suggest_search(body: SuggestRequest, store, embedding_config) -> dict:
     if first_index is not None:
         if (
             is_pure_bm25
+            and not dense_ready
             and body.preset in {"balanced", "thorough"}
             and base.chunk_config.strategy != "semantic"
+            and getattr(base.chunk_config, "contextual_mode", "none") != "llm"
         ):
             cur_tok = base.chunk_config.max_tokens
             tok_vals = sorted({max(8, cur_tok // 2), cur_tok, min(2048, cur_tok * 2)})
@@ -921,6 +1181,141 @@ def plan(
         not q.expected_answer and q.answerable for q in [*dev, *test]
     ):
         raise ValueError("La correttezza richiede una risposta di riferimento per ogni domanda rispondibile")
+    if body.mode == "smart_search":
+        if body.graph.kind != "query":
+            raise ValueError("Gli esperimenti richiedono un grafo di tipo query")
+        space = build_search_space(body.graph, base, store, embedding_config)
+        dimensions = space["dimensions"]
+        effective_base = (
+            store.load_index(space["effective_index_id"])
+            if space.get("effective_index_id") and space["effective_index_id"] != base.id
+            else base
+        )
+        budget_cfg = SMART_BUDGETS[body.smart_budget]
+        stage1_q = min(budget_cfg["stage1_questions"], len(dev))
+        effective_trials = min(budget_cfg["trials"], max(0, space["space_size"] - 1))
+        warmup_count = (
+            min(effective_trials, max(8, min(effective_trials // 3, 2 * len(dimensions))))
+            if dimensions and effective_trials > 0
+            else 0
+        )
+        finalists = min(budget_cfg["finalists"], 1 + effective_trials)
+        zoom_neighbors = budget_cfg["zoom_neighbors"] if dimensions else 0
+        estimated_runs = (
+            (1 + effective_trials) * stage1_q
+            + finalists * max(0, len(dev) - stage1_q)
+            + zoom_neighbors * len(dev)
+            + (2 * len(test) if body.validate_test and test else 0)
+        )
+        baseline_candidate = {
+            "id": "baseline",
+            "label": "Configurazione attuale",
+            "graph": body.graph.normalized().model_dump(mode="json"),
+            "changes": [],
+            "chunking": {},
+            "phase": "baseline",
+            "error": None,
+        }
+        warnings: list[str] = []
+        if not dimensions:
+            warnings.append("Nessun parametro ottimizzabile trovato sui nodi attivi del canvas.")
+        if space.get("pinned_index_mismatch"):
+            warnings.append(
+                f"Il nodo Indice è fissato a {str(space['pinned_index_id'])[:8]}, "
+                f"diverso dall'indice attivo {base.id[:8]}."
+            )
+        if len(dev) < 8:
+            warnings.append("Poche domande dev (<8): i risultati potrebbero essere instabili.")
+        if not test:
+            warnings.append("Nessuna domanda test separata: la verifica holdout sarà saltata.")
+        base_calls_per_q = 0
+        baseline_error: str | None = None
+        try:
+            estimate = execution_plan(
+                body.graph,
+                effective_base,
+                store,
+                embedding_config,
+                generate=body.objective in JUDGED,
+                max_api_calls=body.per_query_calls,
+                task_generator=task_generator,
+            )
+            if not estimate["can_run"]:
+                baseline_error = "; ".join(estimate.get("warnings") or ["Grafo non eseguibile"])
+            else:
+                base_calls_per_q = int(estimate.get("max_api_calls_estimate") or 0)
+        except (ValueError, ConfigurationError) as err:
+            baseline_error = str(err)
+        if baseline_error:
+            warnings.append(baseline_error)
+        if body.objective in JUDGED:
+            base_calls_per_q = base_calls_per_q + 1
+        max_api_calls_est = estimated_runs * base_calls_per_q
+        runs_exceeded = estimated_runs > body.max_runs
+        if runs_exceeded:
+            warnings.append(
+                f"Sono previste fino a {estimated_runs} run (limite {body.max_runs}): "
+                "scegli un budget più leggero o aumenta max_runs."
+            )
+        overview = {
+            "mode": "smart_search",
+            "dataset_id": dataset["id"],
+            "dataset_name": dataset["name"],
+            "objective": body.objective,
+            "evaluation_k": body.evaluation_k,
+            "variant_count": 1 + effective_trials + zoom_neighbors,
+            "dev_questions": len(dev),
+            "test_questions": len(test),
+            "ignored_questions": len(rows) - len(dev) - len(test),
+            "max_runs": estimated_runs,
+            "max_api_calls_estimate": max_api_calls_est,
+            "estimated_cache_hits": 0,
+            "pruning": {
+                "active": len(dev) > stage1_q,
+                "stage1_questions": stage1_q,
+                "total_dev_questions": len(dev),
+                "finalists_limit": finalists,
+                "pregen_screening": False,
+                "stage1_objective": body.objective,
+                "reason": (
+                    f"Ricerca automatica (Warmup {warmup_count} + TPE + Halving → "
+                    f"{finalists} finalisti + Zoom ±{zoom_neighbors})"
+                ),
+            },
+            "smart_search": {
+                "budget": body.smart_budget,
+                "trials": effective_trials,
+                "warmup_count": warmup_count,
+                "stage1_questions": stage1_q,
+                "finalists": finalists,
+                "zoom_neighbors": zoom_neighbors,
+                "space_size": space["space_size"],
+                "dense_ready": space["dense_ready"],
+                "is_pure_bm25": space["is_pure_bm25"],
+                "effective_index_id": space["effective_index_id"],
+                "pinned_index_mismatch": space["pinned_index_mismatch"],
+                "dimensions": [
+                    {"key": d.key, "label": d.label, "kind": d.kind, "choices": len(d.values)}
+                    for d in dimensions
+                ],
+            },
+            "judge": judge_info,
+            "warnings": warnings,
+            "can_run": bool(dev and dimensions and not baseline_error and not runs_exceeded),
+            "variants": [
+                {
+                    "id": "baseline",
+                    "changes": [],
+                    "error": baseline_error,
+                    "max_calls_per_question": base_calls_per_q,
+                    "max_calls_pregen_per_question": 0,
+                    "contextual_calls": 0,
+                    "prepares_chunking": False,
+                }
+            ],
+        }
+        return overview, [baseline_candidate], dev, test
+
     candidates = variants(body, base, store)
     calls, details = 0, []
     for candidate in candidates:
@@ -1176,7 +1571,7 @@ def search(
         embedder=embedder,
         reranker=reranker,
     )
-    original_active = store.load_index().id
+    original_active = store.active_index_id()
     pruning = overview["pruning"]
     report = {
         "name": body.name,
@@ -1375,6 +1770,20 @@ def search(
         store.activate_index(original_active)
 
     try:
+        if body.mode == "smart_search":
+            _run_smart_search(
+                body=body,
+                baseline_candidate=candidates[0],
+                dev=dev,
+                store=store,
+                embedding_config=embedding_config,
+                report=report,
+                trial=trial,
+                prepare_chunking=prepare_chunking,
+                update=update,
+            )
+            candidates = []
+            pruning = {**pruning, "active": False}
         stage1_questions = _select_stage1_questions(dev) if pruning["active"] else list(dev)
         stage1_objective = pruning["stage1_objective"]
         stage1_generate = False if pruning["pregen_screening"] else (body.objective in JUDGED)
@@ -1417,7 +1826,7 @@ def search(
                         raise ConfigurationError(row["error"])
             except ConfigurationError:
                 raise
-            except (ValueError, OSError) as error:
+            except (ValueError, OSError, RuntimeError) as error:
                 record["error"] = str(error)
             s1_summary = aggregate(record["rows"], stage1_objective, len(stage1_questions))
             record["stage1_summary"] = s1_summary
@@ -1480,13 +1889,13 @@ def search(
                             raise ConfigurationError(row["error"])
                 except ConfigurationError:
                     raise
-                except (ValueError, OSError) as error:
+                except (ValueError, OSError, RuntimeError) as error:
                     record["error"] = str(error)
                 record["summary"] = aggregate(record["rows"], body.objective, len(dev))
                 update(report)
         else:
             for record in report["variants"]:
-                if not record.get("error"):
+                if not record.get("error") and not record.get("pruned"):
                     record["stage"] = 2
 
         compute_pareto_frontier(report["variants"])
@@ -1607,7 +2016,11 @@ def search(
     except Exception as error:
         report.update(status="failed", error=str(error), best=None)
     finally:
-        store.activate_index(original_active)
+        if original_active:
+            try:
+                store.activate_index(original_active)
+            except ValueError:
+                pass
         report["budget"] = budget.summary()
         current_budget.reset(budget_token)
         update(report)
@@ -1864,11 +2277,15 @@ def install(
             target_id = chosen["id"]
             target_graph = Graph.model_validate(chosen["graph"])
             label = chosen.get("label", target_id)
-        original_raw = (
-            report["variants"][0]["graph"]
-            if exp_mode == "multi_graph" and variants_list
-            else report["request"]["graph"]
-        )
+        req_block = report.get("request")
+        if exp_mode == "multi_graph" and variants_list:
+            original_raw = report["variants"][0]["graph"]
+        elif isinstance(req_block, dict) and req_block.get("graph"):
+            original_raw = req_block["graph"]
+        else:
+            raise HTTPException(
+                409, "L'esperimento non contiene il grafo originale (interrotto prima dell'avvio)."
+            )
         original = Graph.model_validate(original_raw)
         drifted = original.semantic_hash() != body.graph.semantic_hash()
         if exp_mode == "multi_graph":

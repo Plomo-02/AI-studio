@@ -12,4 +12,10 @@ export type KnowledgeJob = { job_id: string; status: string; phase: string; proc
 export type AgentDecision = { proposal?: unknown; raw_output?: string; status: string; reason?: string; error?: string; knowledge_graph_id: string; configuration?: KnowledgeConfig; changed_parameters?: Record<string, { before: unknown; after: unknown }>; catalog?: KnowledgeConfig; capabilities?: KnowledgeConfig; diagnostics?: KnowledgeConfig };
 export type KnowledgeCatalog = { agent_defaults: KnowledgeConfig; build_defaults: KnowledgeConfig; query_defaults: KnowledgeConfig; methods: { id: string; label: string; description: string; paid: boolean }[] };
 export type KnowledgeVectorPlan = { ready: boolean; calls: number; items: number; cached_texts: number; unique_texts: number; within_budget: boolean; token_upper_bound_estimate: number; cost_upper_bound_estimate_usd: number };
-export const knowledgeMethodLabel = (method: string) => ({ structure: 'Struttura', cooccurrence: 'Co-occorrenze', llm_open: 'LLM libero', llm_schema: 'LLM con schema' }[method] ?? method);
+export const knowledgeMethodLabel = (method: string, locale: 'it' | 'en' = 'en') =>
+  ({
+    structure: locale === 'it' ? 'Struttura' : 'Structure',
+    cooccurrence: locale === 'it' ? 'Co-occorrenze' : 'Co-occurrences',
+    llm_open: locale === 'it' ? 'LLM libero' : 'LLM open',
+    llm_schema: locale === 'it' ? 'LLM con schema' : 'LLM schema',
+  })[method] ?? method;

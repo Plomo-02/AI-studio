@@ -331,13 +331,17 @@ def install(app, store, locks, current_index, *, embedder=None, generator=None, 
         if chunk_id not in graph.chunk_ids:
             raise HTTPException(404, "Chunk non presente nel grafo")
         index = current_index(graph.index_id)
-        chunk = next(c for c in index.chunks if c.id == chunk_id)
+        chunk = next((c for c in index.chunks if c.id == chunk_id), None)
+        if chunk is None:
+            raise HTTPException(404, "Chunk non presente nell'indice del grafo")
         source = chunk.source
         if start is not None or end is not None:
             if start is None or end is None or not source.start <= start < end <= source.end:
                 raise HTTPException(422, "Intervallo fuori dal chunk fonte")
             source = source.model_copy(update={"start": start, "end": end})
-        doc = next(d for d in index.documents if d.id == chunk.source.document_id)
+        doc = next((d for d in index.documents if d.id == chunk.source.document_id), None)
+        if doc is None:
+            raise HTTPException(404, "Documento sorgente non presente nell'indice del grafo")
         return {
             "text": doc.text,
             "name": doc.name,

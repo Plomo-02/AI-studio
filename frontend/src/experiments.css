@@ -52,3 +52,25 @@
 .technical-dialog .studio-checkbox { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: 13px; color: var(--studio-ink); }
 .technical-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 55vh; overflow: auto; font: 12px/1.65 ui-monospace, monospace; background: var(--surface-code); color: var(--ink-body); border: 1px solid var(--studio-line); border-radius: 12px; padding: 20px; margin-top: 22px; }
 @media(max-width:800px) { .experiment-panel { padding: 18px; } .experiment-columns { grid-template-columns: 1fr; gap: 10px; } .experiment-axis { grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--studio-line); padding: 10px 0; } .experiment-axis label:nth-child(3) { grid-column: 1 / -1; } .experiment-axis .studio-icon-button { grid-column: 2; margin-top: 0; justify-self: end; } .metrics-guide { overflow-x: auto; } .metrics-guide table { min-width: 550px; } .technical-dialog { padding: 17px; } }
+
+.experiment-step-card { padding: 18px; border: 1px solid var(--studio-line); border-radius: 14px; background: var(--studio-surface); margin: 16px 0; }
+.experiment-step-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.experiment-step-head > div:nth-child(2) { flex: 1 1 200px; min-width: 0; }
+.experiment-step-head h3 { margin: 0; font-size: 15px; color: var(--studio-ink); }
+.experiment-step-head small { margin: 2px 0 0; display: block; font-size: 12px; color: var(--studio-muted); }
+.experiment-step-badge { width: 26px; height: 26px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 700 12px/1 Manrope,sans-serif; background: var(--studio-tint); color: var(--studio-violet); border: 1px solid var(--studio-violet); flex-shrink: 0; }
+.experiment-mode-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.experiment-live-recap { padding: 12px 14px; border-radius: 10px; background: var(--studio-tint); border: 1px solid var(--studio-line); margin: 14px 0 6px; }
+.experiment-live-recap strong { display: block; font-size: 12px; color: var(--studio-violet); margin-bottom: 4px; }
+.experiment-live-recap p { margin: 0; font-size: 12.5px; color: var(--studio-ink); }
+@media(max-width:720px) { .experiment-mode-cards { grid-template-columns: 1fr; } }
+
+.experiment-live-progress {
+  display: grid; gap: 6px; padding: 10px 12px; margin: 10px 0 14px;
+  border-radius: 10px; border: 1px solid var(--studio-line); background: var(--surface-subtle);
+}
+.experiment-live-progress-meta {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px;
+}
+.experiment-live-progress progress { width: 100%; height: 8px; }
+.experiment-table-controls { display: flex; align-items: center; justify-content: flex-end; margin: 8px 0; }

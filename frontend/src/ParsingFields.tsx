@@ -106,7 +106,7 @@ export function ParsingFields({
             placeholder={model}
             value={String(parse.model ?? '')}
             disabled={disabled}
-            onChange={e => p('model', e.target.value || null)}
+            onChange={e => p('model', e.target.value.trim() || null)}
           />
         </label>
         {select(parse, p, 'output_adapter', tr('Adattatore output del parser', 'Parser output adapter'), {

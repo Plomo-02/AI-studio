@@ -13,7 +13,7 @@ type Props = {
 };
 
 export function NodeRevisionFields({ definitionId, sourceRevisionId, currentRevisionId, detached, disabled, onAdopt }: Props) {
-  const { tr } = useUIPreferences();
+  const { locale, tr } = useUIPreferences();
   const [revisions, setRevisions] = useState<NodeDefinitionSummary[]>([]);
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);
@@ -25,7 +25,7 @@ export function NodeRevisionFields({ definitionId, sourceRevisionId, currentRevi
       ? listNodeRevisions(definitionId)
       : sourceRevisionId
         ? loadNodeDefinition(sourceRevisionId).then(source => listNodeRevisions(source.definition_id))
-        : Promise.reject(new Error('Source revision is unavailable'));
+        : Promise.reject(new Error(tr('Revisione sorgente non disponibile.', 'Source revision is unavailable.')));
     revisions
       .then(items => {
         if (!active) return;
@@ -39,7 +39,7 @@ export function NodeRevisionFields({ definitionId, sourceRevisionId, currentRevi
   }, [definitionId, sourceRevisionId, currentRevisionId]);
 
   async function adopt() {
-    if (!selected || selected === currentRevisionId) return;
+    if (!selected || (selected === currentRevisionId && !detached)) return;
     setBusy(true);
     setError('');
     try {
@@ -53,7 +53,7 @@ export function NodeRevisionFields({ definitionId, sourceRevisionId, currentRevi
   }
 
   return (
-    <div className="studio-parameter-fields node-revision-fields">
+    <div className="node-revision-card">
       <small>
         {detached
           ? tr('Bozza scollegata da:', 'Draft detached from:')
@@ -70,7 +70,7 @@ export function NodeRevisionFields({ definitionId, sourceRevisionId, currentRevi
           {revisions.map(item => (
             <option key={item.id} value={item.id}>
               {item.id === currentRevisionId ? tr('In uso · ', 'In use · ') : ''}
-              {new Date(item.created_at).toLocaleString()}
+              {new Date(item.created_at).toLocaleString(locale === 'it' ? 'it-IT' : 'en-US')}
               {' · '}{item.id.slice(0, 8)}
             </option>
           ))}
@@ -79,7 +79,7 @@ export function NodeRevisionFields({ definitionId, sourceRevisionId, currentRevi
       <button
         type="button"
         className="secondary-button"
-        disabled={disabled || busy || !selected || selected === currentRevisionId}
+        disabled={disabled || busy || !selected || (selected === currentRevisionId && !detached)}
         onClick={() => void adopt()}
       >
         {busy ? <LoaderCircle size={14} className="spin" /> : <RotateCw size={14} />}

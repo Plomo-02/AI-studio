@@ -54,13 +54,13 @@ export function summarizeContextualPreview(
 }
 
 /** Human-readable Italian label for `ChunkConfig.contextual_mode`. */
-export function formatContextualModeLabel(mode?: string | null): string {
+export function formatContextualModeLabel(mode?: string | null, locale: 'it' | 'en' = 'en'): string {
   switch (mode) {
     case 'structural':
-      return 'Strutturale (costo zero)';
+      return locale === 'it' ? 'Strutturale (costo zero)' : 'Structural (zero cost)';
     case 'llm':
-      return 'LLM (contestuale)';
+      return locale === 'it' ? 'LLM (contestuale)' : 'LLM (contextual)';
     default:
-      return 'Nessuno';
+      return locale === 'it' ? 'Nessuno' : 'None';
   }
 }

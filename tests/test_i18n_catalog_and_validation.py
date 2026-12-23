@@ -249,3 +249,87 @@ def test_frontend_core_tsx_has_no_untranslated_italian_leakage() -> None:
             if leak_re.search(line):
                 leaks.append(f"{filename}:{idx}: {line[:100]}")
     assert leaks == [], "Found untranslated Italian UI copy:\n" + "\n".join(leaks)
+
+
+def test_validate_detailed_and_execution_plan_localize_en_and_it(tmp_path) -> None:
+    from raglab.embeddings import EmbeddingConfig
+    from raglab.graph_studio import execution_plan
+    from raglab.graphs import Graph
+    from raglab.storage import Store
+
+    invalid_http_and_strategy = Graph.model_validate(
+        {
+            "kind": "query",
+            "result_node": "agent",
+            "nodes": [
+                {"id": "http_1", "type": "http", "parameters": {}},
+                {
+                    "id": "agent",
+                    "type": "agent",
+                    "parameters": {"strategy_graph": {"nodes": "bad"}},
+                },
+            ],
+            "edges": [
+                {"source": "http_1", "source_port": "result", "target": "agent", "target_port": "data"}
+            ],
+        }
+    )
+    _, errs_en = invalid_http_and_strategy.validate_detailed(locale="en")
+    _, errs_it = invalid_http_and_strategy.validate_detailed(locale="it")
+    msgs_en = {e["code"]: e["message"] for e in errs_en}
+    msgs_it = {e["code"]: e["message"] for e in errs_it}
+    assert "select an HTTP endpoint" in msgs_en["missing_endpoint"]
+    assert "seleziona un endpoint HTTP" in msgs_it["missing_endpoint"]
+    assert "invalid strategy" in msgs_en["invalid_strategy"]
+    assert "strategia non valida" in msgs_it["invalid_strategy"]
+
+    store = Store(tmp_path / "plan-i18n")
+    non_composable = Graph.model_validate(
+        {
+            "kind": "query",
+            "nodes": [
+                {"id": "q", "type": "query"},
+                {"id": "idx", "type": "index_ref"},
+                {"id": "ret", "type": "retrieve", "parameters": {"mode": "bm25"}},
+                {"id": "rerank", "type": "rerank", "parameters": {"top_k": 2}},
+                {"id": "mmr", "type": "mmr", "parameters": {"top_k": 4}},
+                {"id": "ctx", "type": "context"},
+                {"id": "gen", "type": "generate"},
+            ],
+            "edges": [
+                {"source": "q", "source_port": "query", "target": "ret", "target_port": "query"},
+                {"source": "idx", "source_port": "index", "target": "ret", "target_port": "index"},
+                {"source": "ret", "source_port": "evidence", "target": "rerank", "target_port": "evidence"},
+                {"source": "q", "source_port": "query", "target": "rerank", "target_port": "query"},
+                {"source": "rerank", "source_port": "evidence", "target": "mmr", "target_port": "evidence"},
+                {"source": "mmr", "source_port": "evidence", "target": "ctx", "target_port": "evidence"},
+                {"source": "ctx", "source_port": "context", "target": "gen", "target_port": "context"},
+                {"source": "q", "source_port": "query", "target": "gen", "target_port": "query"},
+            ],
+        }
+    )
+    plan_en = execution_plan(
+        non_composable,
+        None,
+        store,
+        EmbeddingConfig(),
+        generate=True,
+        max_api_calls=1,
+        locale="en",
+    )
+    plan_it = execution_plan(
+        non_composable,
+        None,
+        store,
+        EmbeddingConfig(),
+        generate=True,
+        max_api_calls=1,
+        locale="it",
+    )
+    joined_en = " | ".join(plan_en["warnings"])
+    joined_it = " | ".join(plan_it["warnings"])
+    assert "Estimated maximum API requests exceed the selected budget" in joined_en
+    assert "To diversify after reranking, give MMR more candidates than its top-k" in joined_en
+    _assert_no_italian(joined_en)
+    assert "Il numero massimo di richieste previsto supera il budget scelto" in joined_it
+    assert "Per diversificare dopo il reranking" in joined_it

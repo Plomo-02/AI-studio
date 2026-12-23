@@ -73,10 +73,10 @@ export function TechnicalExport({
 
   useEffect(() => {
     const element = dialog.current;
-    if ((value || error) && element && !element.open) {
+    if ((busy || value || error) && element && !element.open) {
       element.showModal();
     }
-  }, [value, error]);
+  }, [busy, value, error]);
 
   function resetState() {
     if (copyTimer.current !== null) {
@@ -221,12 +221,18 @@ export function TechnicalExport({
         <label className="studio-checkbox">
           <input
             type="checkbox"
-            checked={includeLastRun}
-            disabled={busy}
+            checked={includeLastRun && Boolean(runId)}
+            disabled={busy || !runId}
             onChange={e => toggleLastRun(e.target.checked)}
           />
           {tr('Includi riepilogo ultima run', 'Include last run summary')}
         </label>
+        {busy && (
+          <p role="status">
+            <LoaderCircle size={14} className="spin" />{' '}
+            {tr('Generazione scheda tecnica…', 'Generating technical sheet…')}
+          </p>
+        )}
         {error && <p role="alert">{error}</p>}
         {value && (
           <>

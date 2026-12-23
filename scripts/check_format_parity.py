@@ -140,7 +140,7 @@ def main():
                 assert next(f for f in planned["files"] if f["name"] == "parita.md")["tables"] == 1
                 page.get_by_label("Uploaded document chunking", exact=True).select_option("parent_child")
                 page.get_by_label("Max chunk tokens", exact=True).fill("32")
-                page.get_by_label("Chunk overlap tokens", exact=True).fill("4")
+                page.get_by_label("Chunk overlap", exact=True).fill("4")
                 page.get_by_label("Max parent tokens", exact=True).fill("96")
                 with page.expect_response(
                     lambda r: "/index" in r.url and r.request.method == "POST", timeout=120000
@@ -152,7 +152,9 @@ def main():
                 )
                 page.get_by_role("button", name="Open documents and ingestion", exact=True).click()
                 for name in ["parita.md", "parita.pdf"]:
-                    page.get_by_label("Preview document", exact=True).select_option(name)
+                    page.locator("section.chunk-actions").get_by_label(
+                        "Preview document", exact=True
+                    ).select_option(name)
                     button = page.get_by_role("button", name="Generate preview", exact=True)
                     expect(button).to_be_enabled(timeout=15000)
                     with page.expect_response(lambda r: r.url.endswith("/chunking/preview")) as pending:
@@ -197,7 +199,7 @@ def main():
                 page.get_by_label("Table strategy", exact=True).select_option("json")
                 parse()
                 page.get_by_label("Uploaded document chunking", exact=True).select_option("semantic")
-                expect(page.get_by_label("Neighbor semantic groups", exact=True)).to_be_visible()
+                expect(page.get_by_label("Embedding neighbor buffer", exact=True)).to_be_visible()
                 page.get_by_label("Uploaded document chunking", exact=True).select_option(
                     "sentence_window"
                 )

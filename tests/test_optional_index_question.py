@@ -133,3 +133,83 @@ def test_query_in_agent_strategy_requires_question_before_starting_run(tmp_path,
     assert client.get("/api/runs").json() == []
     populated = client.post("/api/query", json={"question": "Hello!", "graph": graph}).json()
     assert "question=Hello!" in populated["answer"]["text"]
+
+
+def test_graph_requires_helpers_detect_inline_tools_and_nested_graphs():
+    from raglab.graphs import Graph, graph_requires_index, graph_requires_question
+
+    calc_only = Graph.model_validate(
+        {
+            "kind": "query",
+            "result_node": "agent",
+            "nodes": [
+                {
+                    "id": "agent",
+                    "type": "agent",
+                    "parameters": {"inline_tools": {"enabled": ["calculator"]}},
+                }
+            ],
+            "edges": [],
+        }
+    )
+    assert graph_requires_index(calc_only) is False
+    assert graph_requires_question(calc_only) is False
+
+    search_inline = Graph.model_validate(
+        {
+            "kind": "query",
+            "result_node": "agent",
+            "nodes": [
+                {
+                    "id": "agent",
+                    "type": "agent",
+                    "parameters": {"inline_tools": {"enabled": ["search", "calculator"]}},
+                }
+            ],
+            "edges": [],
+        }
+    )
+    assert graph_requires_index(search_inline) is True
+    assert graph_requires_question(search_inline) is False
+
+    nested_retrieve_and_query = Graph.model_validate(
+        {
+            "kind": "query",
+            "result_node": "outer",
+            "nodes": [
+                {
+                    "id": "outer",
+                    "type": "agent",
+                    "parameters": {
+                        "strategy_graph": {
+                            "kind": "query",
+                            "result_node": "worker",
+                            "nodes": [
+                                {"id": "q", "type": "query"},
+                                {"id": "ret", "type": "retrieve", "parameters": {"mode": "bm25"}},
+                                {"id": "worker", "type": "agent"},
+                            ],
+                            "edges": [
+                                {
+                                    "source": "q",
+                                    "source_port": "query",
+                                    "target": "ret",
+                                    "target_port": "query",
+                                },
+                                {
+                                    "source": "ret",
+                                    "source_port": "evidence",
+                                    "target": "worker",
+                                    "target_port": "evidence",
+                                },
+                            ],
+                        },
+                        "strategy_outputs": {"answer": {"node_id": "worker", "port": "answer"}},
+                    },
+                }
+            ],
+            "edges": [],
+        }
+    )
+    assert graph_requires_index(nested_retrieve_and_query) is True
+    assert graph_requires_question(nested_retrieve_and_query) is True

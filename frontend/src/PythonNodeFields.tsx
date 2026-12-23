@@ -8,7 +8,7 @@ type Props = { value: PythonParams; onChange: (key: string, value: unknown) => v
 
 export function PythonNodeFields({ value, onChange, disabled }: Props) {
   const { tr } = useUIPreferences();
-  const [args, setArgs] = useState('{"question":"Example input"}');
+  const [args, setArgs] = useState('{}');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -45,7 +45,21 @@ export function PythonNodeFields({ value, onChange, disabled }: Props) {
             const draft = event.target.value;
             setDrafts(current => ({ ...current, [key]: draft }));
             try {
-              onChange(key, JSON.parse(draft));
+              const parsed = JSON.parse(draft);
+              onChange(key, parsed);
+              if (key === 'bindings' && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const keys = Object.keys(parsed as Record<string, unknown>);
+                if (keys.length > 0 && JSON.stringify(value[key] ?? {}) !== JSON.stringify(parsed)) {
+                  setDraftErrors(current => ({
+                    ...current,
+                    [key]: tr(
+                      'Collega prima le porte indicate sul canvas affinché il binding sia valido.',
+                      'Connect the referenced input ports on the canvas first so this binding can be saved.',
+                    ),
+                  }));
+                  return;
+                }
+              }
               setDraftErrors(current => ({ ...current, [key]: '' }));
             } catch (error) {
               setDraftErrors(current => ({ ...current, [key]: error instanceof Error ? error.message : 'Invalid JSON' }));
@@ -71,7 +85,8 @@ export function PythonNodeFields({ value, onChange, disabled }: Props) {
           onChange={event => onChange('code', event.target.value)}
         />
       </label>
-      {jsonField('bindings', tr('Associazioni argomenti · JSON', 'Argument bindings · JSON'), { question: { port: 'query', path: 'effective' } }, 5)}
+      {jsonField('bindings', tr('Associazioni argomenti · JSON', 'Argument bindings · JSON'), {}, 5)}
+      <small>{tr('Lascia {} se lo script non richiede ingressi collegati, oppure mappa una porta (es. {"question": {"port": "query", "path": "effective"}}).', 'Leave {} if the script needs no connected inputs, or map an input port (e.g. {"question": {"port": "query", "path": "effective"}}).')}</small>
       {jsonField('output_schema', tr('Schema JSON di uscita', 'Output JSON Schema'), { type: 'object' }, 5)}
       <label>
         {tr('Percorso di uscita', 'Output path')}

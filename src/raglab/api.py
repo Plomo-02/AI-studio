@@ -61,6 +61,12 @@ class SemanticIndexRequest(BaseModel):
     late_chunking_mode: Literal["off", "http", "local"] | None = None
     provider_id: str | None = Field(default=None, max_length=64)
     model: str | None = Field(default=None, max_length=150)
+    index_id: IndexId | None = None
+
+
+class RenameIndexRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(default="", max_length=120)
 
 
 class QueryRequest(BaseModel):
@@ -192,7 +198,7 @@ def create_app(
     install_providers(app, store)
     # Keep app.state.active exclusively isolated for advisor/api.py.
     active = threading.Lock()
-    locks = ResourceLockRegistry()
+    locks = ResourceLockRegistry(lock_dir=store.root / ".locks")
     jobs = JobManager(store)
     store.boot_id = jobs.boot_id
     store.reconcile_runs(jobs.boot_id)
@@ -284,13 +290,20 @@ def create_app(
         return sanitize(report)
 
     def public_run(report):
-        index = current_index(report["index_id"]) if report.get("index_id") else None
+        index = None
+        if report.get("index_id"):
+            try:
+                index = current_index(report["index_id"])
+            except HTTPException:
+                index = None
         metadata = store.load_web_metadata(report["run_id"])
         return {
             "run_id": report["run_id"],
             "execution_id": report.get("execution_id"),
-            "index_id": index.id if index else None,
-            "chunk_config": index.chunk_config.model_dump(mode="json") if index else None,
+            "index_id": index.id if index else report.get("index_id"),
+            "chunk_config": (
+                index.chunk_config.model_dump(mode="json") if index else report.get("chunk_config")
+            ),
             "question": report["question"],
             "graph": safe_graph_snapshot(report["graph"]) if report.get("graph") is not None else None,
             "source_index_ids": report.get("source_index_ids", [index.id] if index else []),
@@ -389,6 +402,7 @@ def create_app(
             index = store.load_index()
             info = {
                 "id": index.id,
+                "name": store.get_index_name(index.id),
                 "documents": len(index.documents),
                 "chunks": len(index.chunks),
                 "names": [d.name for d in index.documents],
@@ -425,15 +439,28 @@ def create_app(
                     "provider_kind": effective_profile.kind,
                     "provider_name": effective_profile.name,
                     "embedding_configured": embed_configured,
+                    "disabled_reason": (
+                        None
+                        if embed_configured
+                        else "OpenRouter is selected for embeddings without an API key: "
+                        "configure a key in Settings or choose a local embedding profile (e.g. Ollama)."
+                    ),
                     "dimensions": embedding_config.dimensions,
                     "late_chunking_mode": embedding_config.late_chunking_mode,
                     "late_chunking_supported": bool(effective_profile.capabilities.late_chunking),
                     "local_ml_available": is_local_ml_available(),
+                    "max_index_calls": embedding_config.max_index_calls,
+                    "max_index_token_estimate": embedding_config.max_index_token_estimate,
                     **{k: v for k, v in plan.items() if k != "batches"},
                     "vector_index_id": descriptor["id"] if descriptor else None,
                 }
             except (ValueError, ConfigurationError) as problem:
-                semantic = {"ready": False, "embedding_configured": False, "error": str(problem)}
+                semantic = {
+                    "ready": False,
+                    "embedding_configured": False,
+                    "disabled_reason": str(problem),
+                    "error": str(problem),
+                }
         return {
             "gateway": gateway,
             "model": model,
@@ -695,11 +722,21 @@ def create_app(
         value = current_index(index_id)
         return {
             "id": value.id,
+            "name": store.get_index_name(value.id),
             "documents": len(value.documents),
             "chunks": len(value.chunks),
             "names": [d.name for d in value.documents],
             "chunk_config": value.chunk_config.model_dump(mode="json"),
         }
+
+    @app.patch("/api/indexes/{index_id}")
+    def rename_index(index_id: IndexId, body: RenameIndexRequest):
+        with locks.hold("index_build", "Un'operazione sull'indice è già in corso"):
+            try:
+                saved = store.set_index_name(index_id, body.name)
+                return {"id": index_id, "name": saved}
+            except ValueError as error:
+                raise HTTPException(404, str(error)) from None
 
     @app.post("/api/indexes/{index_id}/activate")
     def activate(index_id: IndexId):
@@ -711,13 +748,13 @@ def create_app(
                 raise HTTPException(404, str(error)) from None
 
     @app.delete("/api/indexes/{index_id}")
-    def delete_index(index_id: IndexId):
+    def delete_index(index_id: IndexId, force: bool = False):
         with locks.hold(
             ["index_build", f"chunking_preview:{index_id}", "semantic_index"],
             "Un'operazione sull'indice è già in corso",
         ):
             try:
-                store.delete_index(index_id)
+                store.delete_index(index_id, force=force)
                 return {"deleted": True}
             except ResourceNotFoundError as error:
                 raise HTTPException(404, str(error)) from None
@@ -847,7 +884,7 @@ def create_app(
         background: bool = False,
         body: Annotated[SemanticIndexRequest | None, Body()] = None,
     ):
-        index = current_index()
+        index = current_index(body.index_id if body and body.index_id else None)
 
         def work(ctx):
             try:
@@ -1062,11 +1099,13 @@ def create_app(
 
     install_progress(app, store, ask, QueryRequest)
     from raglab.datasets import install as install_datasets
+    from raglab.deploy_export import install as install_deploy_export
     from raglab.experiments import install as install_experiments
     from raglab.technical_export import install as install_technical_export
 
     install_datasets(app, store, questions_path)
     install_technical_export(app, store)
+    install_deploy_export(app, store, tokenizer_dir)
     install_experiments(
         app,
         store,
@@ -1079,6 +1118,23 @@ def create_app(
         reranker=reranker,
         jobs=jobs,
     )
+    from raglab.mcp_server import AIStudioMCPServer, install_http_mcp, resolve_allowed_paths
+
+    mcp_server = AIStudioMCPServer(
+        store=store,
+        locks=locks,
+        tokenizer_dir=tokenizer_dir,
+        counter=counter,
+        allowed_paths=resolve_allowed_paths(workspace, include_defaults=False),
+        generator=generator,
+        task_generator=task_generator,
+        judge_generator=judge_generator,
+        embedder=embedder,
+        reranker=reranker,
+        platform_config=platform_config,
+        allow_local_execution=local_execution_override,
+    )
+    install_http_mcp(app, mcp_server)
 
     @app.post("/api/runs/{run_id}/judge")
     def evaluate(run_id: RunId):
@@ -1107,7 +1163,9 @@ def create_app(
         if citation is None:
             raise HTTPException(404, "Fonte non presente nella run")
         index = current_index(report["index_id"])
-        doc = next(d for d in index.documents if d.id == citation["source"]["document_id"])
+        doc = next((d for d in index.documents if d.id == citation["source"]["document_id"]), None)
+        if doc is None:
+            raise HTTPException(404, "Documento sorgente non presente nell'indice")
         return {"citation": citation, "text": doc.text, "name": doc.name, "metadata": doc.metadata}
 
     @app.get("/api/runs/{run_id}/chunks/{chunk_id}/source")
@@ -1118,7 +1176,9 @@ def create_app(
             raise HTTPException(404, "Chunk non presente nella run")
         chunk = hit["chunk"]
         index = current_index(report["index_id"])
-        doc = next(d for d in index.documents if d.id == chunk["source"]["document_id"])
+        doc = next((d for d in index.documents if d.id == chunk["source"]["document_id"]), None)
+        if doc is None:
+            raise HTTPException(404, "Documento sorgente non presente nell'indice")
         citation = {
             "label": "Passaggio recuperato",
             "chunk_id": chunk_id,

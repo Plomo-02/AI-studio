@@ -39,8 +39,10 @@ import { shortName } from './formatters';
 import { formatLocalCostSuffix } from './providerCapabilities';
 import { chunkingLabel, type ChunkConfig } from './ChunkingPanel';
 import { ConversationTopbar } from './ConversationTopbar';
-import { FlowIcon, stateLabels } from './GraphFlow';
+import { FlowIcon, getStateLabel } from './GraphFlow';
 import { repeatExitSummary } from './runRevisions';
+import { QuickModelSwitcher } from './QuickModelSwitcher';
+import { invalidateProviderCache } from './ProviderOverrideField';
 import { GraphAgentResult } from './GraphAgentResult';
 import type { StudioIndex } from './GraphStudio';
 import type { Graph } from './graphTypes';
@@ -74,19 +76,15 @@ const RunHistoryCompare = lazy(() =>
 );
 const SetupPanel = lazy(() => import('./SetupPanel').then(m => ({ default: m.SetupPanel })));
 
-const searchLabels = {
-  bm25: 'Lessicale BM25',
-  dense: 'Semantica densa',
-  hybrid: 'Ibrida RRF',
-  graph: 'GraphRAG',
-};
+const getSearchLabel = (mode: SearchMode | 'graph', locale: 'it' | 'en') =>
+  ({
+    bm25: locale === 'it' ? 'Lessicale BM25' : 'Lexical BM25',
+    dense: locale === 'it' ? 'Semantica densa' : 'Dense semantic',
+    hybrid: locale === 'it' ? 'Ibrida RRF' : 'Hybrid RRF',
+    graph: 'GraphRAG',
+  })[mode] ?? mode;
 
-const number = (n: number | null | undefined, digits = 0) =>
-  n == null ? '—' : n.toLocaleString('it-IT', { maximumFractionDigits: digits });
-const time = (ms: number | null | undefined) =>
-  ms == null ? '—' : ms < 1000 ? `${number(ms, 1)} ms` : `${number(ms / 1000, 2)} s`;
 const money = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed(6)}`);
-const percent = (n: number | null | undefined) => (n == null ? '—' : `${number(n * 100, 1)}%`);
 const unicodeSlice = (value: string, start: number, end?: number) =>
   Array.from(value).slice(start, end).join('');
 const errorText = (error: unknown, fallback = 'An error occurred.') =>
@@ -94,6 +92,12 @@ const errorText = (error: unknown, fallback = 'An error occurred.') =>
 
 function App() {
   const { locale, tr, setThemeMode, setLocaleMode } = useUIPreferences();
+  const number = (n: number | null | undefined, digits = 0) =>
+    n == null ? '—' : n.toLocaleString(locale === 'it' ? 'it-IT' : 'en-US', { maximumFractionDigits: digits });
+  const time = (ms: number | null | undefined) =>
+    ms == null ? '—' : ms < 1000 ? `${number(ms, 1)} ms` : `${number(ms / 1000, 2)} s`;
+  const percent = (n: number | null | undefined) =>
+    n == null ? '—' : `${number(n * 100, 1)}%`;
   const [advisorBetaEnabled, setAdvisorBetaState] = useState<boolean>(() => isAdvisorBetaEnabled());
   const [section, setSection] = useState<WorkspaceSection>(() =>
     parseSectionFromHash(window.location.hash, { advisorEnabled: isAdvisorBetaEnabled() }),
@@ -129,6 +133,10 @@ function App() {
   const [chunkingTarget, setChunkingTarget] = useState<{ nodeId: string; source: StudioIndex } | null>(null);
   const [indexUpdate, setIndexUpdate] = useState<{ nodeId: string; indexId: string; revision: number } | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
+  const [indexesRevision, setIndexesRevision] = useState(0);
+  const [indexVersions, setIndexVersions] = useState<
+    { id: string; name?: string; documents: number; chunks: number }[]
+  >([]);
   const [advisorGraph, setAdvisorGraph] = useState<Graph | null>(null);
   const [incomingGraph, setIncomingGraph] = useState<{ graph: Graph; name: string; revision: number } | null>(null);
   const [experimentRevision, setExperimentRevision] = useState(0);
@@ -141,8 +149,10 @@ function App() {
   const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<string | null>(null);
   const [deletingRunId, setDeletingRunId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
 
   const modalRef = useRef<HTMLDialogElement>(null);
+  const legalModalRef = useRef<HTMLDialogElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const locked = busy || judging || indexing || chunkingBusy || graphBusy;
 
@@ -207,17 +217,49 @@ function App() {
     }
   }
 
+  async function refreshIndexesList() {
+    try {
+      const res = await api<{
+        versions: { id: string; name?: string; documents: number; chunks: number }[];
+      }>('/api/indexes');
+      setIndexVersions(res.versions ?? []);
+    } catch {
+      setIndexVersions([]);
+    }
+  }
+
   async function indexChanged() {
     const [nextStatus, nextExamples] = await Promise.all([
       api<Status>('/api/status'),
-      api<Example[]>('/api/questions'),
+      api<Example[]>('/api/questions').catch(() => [] as Example[]),
     ]);
     setStatus(nextStatus);
     setExamples(nextExamples);
+    setIndexesRevision(v => v + 1);
     setRun(null);
     setExpanded(null);
     setExampleId('');
     setDocumentName('');
+    void refreshIndexesList();
+  }
+
+  async function refreshStatusOnly() {
+    invalidateProviderCache();
+    const nextStatus = await api<Status>('/api/status');
+    setStatus(nextStatus);
+    setIndexesRevision(v => v + 1);
+    void refreshIndexesList();
+  }
+
+  async function switchActiveIndex(nextIndexId: string) {
+    if (!nextIndexId || nextIndexId === status?.index?.id || locked) return;
+    setError(null);
+    try {
+      await api.post(`/api/indexes/${nextIndexId}/activate`, {});
+      await indexChanged();
+    } catch (e) {
+      setError(errorText(e));
+    }
   }
 
   function selectConversation(next: Conversation | null) {
@@ -270,12 +312,23 @@ function App() {
       })
       .catch(() => {});
     refreshHistory().catch(e => setError(errorText(e)));
+    void refreshIndexesList();
   }, [setThemeMode, setLocaleMode]);
 
   useEffect(() => {
     if (source) modalRef.current?.showModal();
     else modalRef.current?.close();
   }, [source]);
+
+  useEffect(() => {
+    const dialog = legalModalRef.current;
+    if (!dialog) return;
+    if (legalOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [legalOpen]);
 
   async function prepareSemantic() {
     setIndexing(true);
@@ -527,6 +580,16 @@ function App() {
             <small>{item.label}</small>
           </button>
         ))}
+        <button
+          type="button"
+          className="rail-legal-btn"
+          title={tr('Licenza e note legali', 'License & legal notices')}
+          aria-label={tr('Licenza e note legali', 'License & legal notices')}
+          onClick={() => setLegalOpen(true)}
+        >
+          <ShieldCheck size={18} />
+          <small>{tr('Licenza', 'License')}</small>
+        </button>
       </aside>
 
       <div className="main-shell">
@@ -537,20 +600,25 @@ function App() {
             <span>{meta.railLabel}</span>
           </div>
 
-          <ConversationTopbar
-            indexId={index?.id ?? null}
-            session={conversation}
-            onSelect={selectConversation}
-            locked={locked}
-            model={status?.model ?? ''}
-          />
+          {(section === 'graphs' || section === 'playground' || section === 'knowledge') && (
+            <ConversationTopbar
+              indexId={index?.id ?? null}
+              session={conversation}
+              onSelect={selectConversation}
+              locked={locked}
+              model={status?.model ?? ''}
+            />
+          )}
 
-          <div className="connection" style={{ gap: '12px' }}>
+          <div className="connection" style={{ gap: '10px' }}>
             <UIPreferencesBar />
-            <span className={`status-dot ${status?.llm_configured ? '' : 'muted'}`} />
-            {status?.llm_configured
-              ? tr('Provider AI pronto', 'AI Provider ready')
-              : tr('Provider AI da configurare', 'Configure AI Provider')}
+            <QuickModelSwitcher
+              status={status}
+              disabled={locked}
+              onChanged={refreshStatusOnly}
+              onOpenSettings={() => navigate('settings')}
+              onError={e => setError(errorText(e))}
+            />
           </div>
         </header>
 
@@ -579,10 +647,6 @@ function App() {
                 <h1>{meta.title}</h1>
                 <p>{meta.description}</p>
               </div>
-              <span className="workspace-model">
-                <Sparkles size={16} />
-                {status?.model ?? tr('Caricamento…', 'Loading…')}
-              </span>
             </div>
           )}
 
@@ -592,7 +656,7 @@ function App() {
             hasIndex={Boolean(index)}
             onNavigate={navigate}
             onDetected={async () => {
-              setStatus(await api<Status>('/api/status'));
+              await refreshStatusOnly();
             }}
             onError={err => setError(errorText(err))}
           />
@@ -627,6 +691,8 @@ function App() {
                     setTab('answer');
                   }}
                   indexUpdate={indexUpdate}
+                  indexesRevision={indexesRevision}
+                  onStatusChanged={refreshStatusOnly}
                   onChunking={(nodeId, nodeSource) => {
                     setChunkingTarget({ nodeId, source: nodeSource });
                     setChunkDraft(nodeSource.chunk_config);
@@ -635,8 +701,7 @@ function App() {
                   onKnowledge={() => navigate('knowledge')}
                   onGoldenDatasets={() => navigate('golden')}
                   onPrepareDense={() => {
-                    navigate('playground');
-                    setSearchMode('dense');
+                    navigate('documents');
                   }}
                 />
               </Suspense>
@@ -697,6 +762,8 @@ function App() {
                   status={status}
                   locked={locked}
                   conversation={conversation}
+                  indexVersions={indexVersions}
+                  onSwitchIndex={switchActiveIndex}
                   lastRun={run}
                   onBusy={setGraphBusy}
                   onRun={acceptRun}
@@ -746,6 +813,7 @@ function App() {
               <GoldenDatasetPanel
                 index={index}
                 locked={locked}
+                onActivated={indexChanged}
                 onSetup={() => navigate('documents')}
                 onExperiments={() => {
                   navigate('graphs');
@@ -818,20 +886,37 @@ function App() {
                     <div className="query-chunking">
                       <span>
                         <Layers3 size={14} />
-                        {chunkingLabel(index?.chunk_config.strategy ?? 'tokens')} ·{' '}
-                        {index?.chunks ?? 0} {tr('chunk', 'chunks')} · {tr('versione', 'version')} {index?.id.slice(0, 8) ?? '—'}
+                        <strong>{index?.name || (index ? `v.${index.id.slice(0, 8)}` : '—')}</strong> ·{' '}
+                        {chunkingLabel(index?.chunk_config.strategy ?? 'tokens', locale)} ·{' '}
+                        {index?.chunks ?? 0} {tr('chunk', 'chunks')}
                       </span>
-                      <button
-                        type="button"
-                        disabled={locked}
-                        onClick={() => {
-                          setChunkingTarget(null);
-                          setChunkDraft(null);
-                          navigate('documents');
-                        }}
-                      >
-                        {tr('Configura chunking in Documenti', 'Configure chunking in Documents')}
-                      </button>
+                      <div className="setup-actions" style={{ margin: 0, gap: '8px' }}>
+                        {indexVersions.length > 1 && index && (
+                          <select
+                            aria-label={tr('Cambia indice attivo', 'Switch active index')}
+                            disabled={locked}
+                            value={index.id}
+                            onChange={e => void switchActiveIndex(e.target.value)}
+                          >
+                            {indexVersions.map(v => (
+                              <option key={v.id} value={v.id}>
+                                {v.name ? `${v.name} · ` : ''}{v.documents} {tr('doc', 'docs')} · {v.id.slice(0, 8)}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          disabled={locked}
+                          onClick={() => {
+                            setChunkingTarget(null);
+                            setChunkDraft(null);
+                            navigate('documents');
+                          }}
+                        >
+                          {tr('Configura chunking in Documenti', 'Configure chunking in Documents')}
+                        </button>
+                      </div>
                     </div>
                     {run && (run.source_index_ids?.length ?? 0) > 1 ? (
                       <p className="run-version-note">
@@ -877,7 +962,7 @@ function App() {
                       <label className="studio-checkbox">
                         <input
                           type="checkbox"
-                          aria-label="Rewrite conversazionale Playground"
+                          aria-label={tr('Rewrite conversazionale Playground', 'Playground conversational rewrite')}
                           disabled={locked}
                           checked={useRewrite}
                           onChange={e => setUseRewrite(e.target.checked)}
@@ -992,7 +1077,7 @@ function App() {
                               type="button"
                               disabled={
                                 locked ||
-                                !status?.llm_configured ||
+                                !(status?.semantic?.embedding_configured ?? status?.llm_configured) ||
                                 !status?.semantic?.within_budget
                               }
                               onClick={prepareSemantic}
@@ -1320,7 +1405,7 @@ function App() {
                                   'Ask a question to view the grounded answer, citations, and pipeline trace.',
                                 )}
                           </p>
-                          {!busy && (
+                          {!busy && examples.length > 0 && (
                             <button
                               type="button"
                               className="text-button"
@@ -1628,9 +1713,10 @@ function App() {
                                   {event.error ??
                                     (typeof event.diagnostics?.reason === 'string'
                                       ? event.diagnostics.reason
-                                      : stateLabels[
-                                          event.diagnostics?.skipped ? 'skipped' : event.status
-                                        ] ?? event.status)}
+                                      : getStateLabel(
+                                          event.diagnostics?.skipped ? 'skipped' : event.status,
+                                          locale,
+                                        ))}
                                   {event.node_type === 'repeat' && repeatExitSummary(event.diagnostics, locale) && ` · ${repeatExitSummary(event.diagnostics, locale)}`}
                                 </small>
                               </div>
@@ -1841,7 +1927,7 @@ function App() {
                     ? `${index.documents} ${tr('documenti', 'documents')} / ${index.chunks} ${tr('chunk', 'chunks')}`
                     : tr('Corpus non indicizzato', 'Corpus not indexed')}
                   <span className="footer-dot" />
-                  {searchLabels[run ? runMode : searchMode]}
+                  {getSearchLabel(run ? runMode : searchMode, locale)}
                 </span>
               </footer>
             </>
@@ -1915,6 +2001,71 @@ function App() {
             </pre>
           </>
         )}
+      </dialog>
+
+      <dialog
+        ref={legalModalRef}
+        className="source-dialog legal-dialog"
+        onCancel={() => setLegalOpen(false)}
+        onClick={e => {
+          if (e.target === legalModalRef.current) setLegalOpen(false);
+        }}
+      >
+        <div className="source-dialog-header">
+          <div>
+            <span className="eyebrow">{tr('NOTE LEGALI E LICENZA', 'LEGAL & LICENSE')}</span>
+            <h2>AI Studio</h2>
+          </div>
+          <button
+            type="button"
+            aria-label={tr('Chiudi note legali', 'Close legal notices')}
+            onClick={() => setLegalOpen(false)}
+          >
+            <X size={20} />
+          </button>
+        </div>
+        <div className="legal-dialog-body">
+          <p>
+            <strong>Copyright (c) 2026 Filippo Piombino.</strong>
+          </p>
+          <p>
+            {tr(
+              'AI Studio è distribuito con doppia licenza: GNU Affero General Public License v3.0 (AGPL-3.0-only) per l’uso open source e una Licenza Commerciale per usi proprietari o SaaS senza obblighi di rilascio del codice sorgente.',
+              'AI Studio is dual-licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only) for open-source use and a Commercial License for proprietary or SaaS deployments without source-disclosure obligations.',
+            )}
+          </p>
+          <p>
+            {tr(
+              'Nessuna garanzia (AGPL-3.0 §15): questo programma è distribuito nella speranza che sia utile, ma SENZA ALCUNA GARANZIA, nemmeno la garanzia implicita di COMMERCIABILITÀ o IDONEITÀ PER UNO SCOPO PARTICOLARE.',
+              'No Warranty (AGPL-3.0 §15): this program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.',
+            )}
+          </p>
+          <div className="legal-dialog-links">
+            <a href="https://github.com/Plomo-02/AI-studio" target="_blank" rel="noopener noreferrer">
+              {tr('Codice sorgente (GitHub)', 'Source code (GitHub)')}
+            </a>
+            <a
+              href="https://github.com/Plomo-02/AI-studio/blob/main/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {tr('Licenza AGPL-3.0', 'AGPL-3.0 License')}
+            </a>
+            <a
+              href="https://github.com/Plomo-02/AI-studio/blob/main/COMMERCIAL.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {tr('Licenza Commerciale', 'Commercial License')}
+            </a>
+          </div>
+          <p className="legal-dialog-disclaimer">
+            {tr(
+              'Progetto indipendente, non affiliato, approvato né sponsorizzato da OpenRouter, Google (Google AI Studio), Ollama, vLLM o altri provider AI di terze parti.',
+              'Independent project, not affiliated with, endorsed by, or sponsored by OpenRouter, Google (Google AI Studio), Ollama, vLLM, or any other third-party AI provider.',
+            )}
+          </p>
+        </div>
       </dialog>
     </div>
   );

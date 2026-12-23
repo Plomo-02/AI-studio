@@ -3,6 +3,7 @@ import {
   BrainCircuit,
   ChevronDown,
   Database,
+  GitBranch,
   Layers3,
   Network,
   Plus,
@@ -16,15 +17,15 @@ import type { StudioFlowNode } from './GraphNode';
 import type { NodeDefinitionSummary } from './nodeLibrary';
 import { useUIPreferences } from './uiPreferences';
 
-const order = ['rag', 'query', 'results', 'agents', 'decisions', 'tools', 'pipeline'];
+const order = ['io', 'query', 'rag', 'results', 'agents', 'decisions', 'tools'];
 const icons = {
-  rag: Network,
+  io: Database,
   query: WandSparkles,
+  rag: Network,
   results: Layers3,
   agents: BrainCircuit,
-  decisions: BrainCircuit,
+  decisions: GitBranch,
   tools: Wrench,
-  pipeline: Database,
 };
 
 export function NodePalette({
@@ -48,9 +49,10 @@ export function NodePalette({
     llm: tr('Modello', 'Model'),
     rerank: tr('Modello reranker', 'Reranker model'),
     retrieval: tr('Ricerca', 'Retrieval'),
+    endpoint_tool: tr('Endpoint HTTP', 'HTTP endpoint'),
   };
   const [search, setSearch] = useState('');
-  const [expanded, setExpanded] = useState<string | null>('rag');
+  const [expanded, setExpanded] = useState<string | null>('io');
   const term = search.trim().toLocaleLowerCase(locale);
   const filtered = definitions.filter(d =>
     `${d.label} ${d.description} ${d.category_label ?? ''}`.toLocaleLowerCase(locale).includes(term),
@@ -58,7 +60,7 @@ export function NodePalette({
   const savedFiltered = savedDefinitions.filter(d =>
     `${d.name} ${d.node_type}`.toLocaleLowerCase(locale).includes(term),
   );
-  const groups = [...new Set([...order, ...definitions.map(d => d.category ?? 'pipeline')])];
+  const groups = [...new Set([...order, ...definitions.map(d => d.category ?? 'io')])];
 
   const handleDragStart = (event: DragEvent<HTMLButtonElement>, kind: string) => {
     if (disabled) {
@@ -93,7 +95,7 @@ export function NodePalette({
       </div>
       <div className="node-library-groups">
         {groups.map(category => {
-          const items = filtered.filter(d => (d.category ?? 'pipeline') === category);
+          const items = filtered.filter(d => (d.category ?? 'io') === category);
           if (!items.length) return null;
           const label = items[0].category_label ?? tr('Altri nodi', 'Other nodes');
           const Icon = icons[category as keyof typeof icons] ?? Layers3;
@@ -167,7 +169,7 @@ export function NodePalette({
                 onClick={() => onAddSaved?.(item.id)}
               >
                 <div><strong>{item.name}</strong><Plus size={14} /></div>
-                <small>{item.node_type} · {tr('revisione', 'revision')} {item.id.slice(0, 8)}</small>
+                <small>{definitions.find(d => d.type === item.node_type)?.label ?? item.node_type} · {tr('revisione', 'revision')} {item.id.slice(0, 8)}</small>
               </button>
             ))}
           </div>

@@ -20,8 +20,13 @@ export function RepeatNodeFields({
 }) {
   const { tr } = useUIPreferences();
   const [initialState, setInitialState] = useState(() => JSON.stringify(parameters.initial_state ?? {}, null, 2));
+  const [maxIterDraft, setMaxIterDraft] = useState(String(parameters.max_iterations ?? 3));
   const [stateError, setStateError] = useState('');
   const syncedState = useRef(JSON.stringify(parameters.initial_state ?? {}));
+
+  useEffect(() => {
+    setMaxIterDraft(String(parameters.max_iterations ?? 3));
+  }, [parameters.max_iterations]);
 
   useEffect(() => {
     const serialized = JSON.stringify(parameters.initial_state ?? {});
@@ -61,12 +66,16 @@ export function RepeatNodeFields({
           min={1}
           max={8}
           step={1}
-          value={Number(parameters.max_iterations ?? 3)}
+          value={maxIterDraft}
           disabled={disabled}
           onChange={event => {
-            const count = Number(event.target.value);
+            const raw = event.target.value;
+            setMaxIterDraft(raw);
+            if (raw === '') return;
+            const count = Number(raw);
             if (Number.isInteger(count) && count >= 1 && count <= 8) onChange('max_iterations', count);
           }}
+          onBlur={() => setMaxIterDraft(String(parameters.max_iterations ?? 3))}
         />
       </label>
       <label>

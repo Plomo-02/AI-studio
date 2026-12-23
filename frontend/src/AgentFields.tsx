@@ -1,6 +1,15 @@
-import { useMemo, useState } from 'react';
-import { BookOpen, Code2, LoaderCircle, Plug, Plus, RefreshCw, ShieldCheck, Trash2, Wrench } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { BookOpen, Code2, Cpu, Layers3, LoaderCircle, MessageSquareText, Plug, Plus, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Trash2, Wrench } from 'lucide-react';
+import {
+  AGENT_CONTEXT_KEYS,
+  collectAgentPromptVariables,
+  findUnconnectedPromptVariables,
+  insertPromptVariable,
+  resolveContextInputs,
+  type AgentContextKey,
+} from './agentPrompts';
 import { api } from './api';
+import type { Graph } from './graphTypes';
 import { EndpointTools } from './EndpointTools';
 import { InlineResourceModal, type InlineResourceKind } from './InlineResourceModal';
 import { MCPConnections } from './MCPConnections';
@@ -45,23 +54,75 @@ export function AgentFields({
   onChange,
   disabled,
   model,
+  graph,
+  nodeId,
   catalogs,
   connectedExternalTools = [],
   onRefreshCatalogs,
   onRegistryChange,
+  allowLocalExecution,
 }: {
   kind: string;
   value: Record<string, unknown>;
   onChange: (key: string, value: unknown) => void;
   disabled: boolean;
   model: string;
+  graph?: Graph;
+  nodeId?: string;
   catalogs?: AgentResourceCatalogs;
   connectedExternalTools?: ExternalToolNodeSummary[];
   onRefreshCatalogs?: () => void;
   onRegistryChange?: () => void;
+  allowLocalExecution?: boolean;
 }) {
   const { tr } = useUIPreferences();
   const [modalKind, setModalKind] = useState<InlineResourceKind | null>(null);
+  const userPromptRef = useRef<HTMLTextAreaElement>(null);
+  const promptVariables = useMemo(
+    () => collectAgentPromptVariables(graph, nodeId, kind, Boolean(value.memory)),
+    [graph, nodeId, kind, value.memory],
+  );
+  const userPromptText = String(value.user_prompt ?? '');
+  const unconnectedVars = useMemo(
+    () => (userPromptText.trim() ? findUnconnectedPromptVariables(userPromptText, promptVariables) : []),
+    [userPromptText, promptVariables],
+  );
+  const selectedContextInputs = useMemo(
+    () => resolveContextInputs(value.context_inputs),
+    [value.context_inputs],
+  );
+  const contextKeyLabels: Record<AgentContextKey, string> = {
+    question: tr('question (Domanda)', 'question (Query)'),
+    previous: tr('previous (Risposta precedente)', 'previous (Previous answer)'),
+    data: tr('data (Dati strutturati)', 'data (Structured data)'),
+    sources: tr('sources (Fonti e passaggi)', 'sources (Evidence passages)'),
+    conversation_memory: tr('conversation_memory (Memoria)', 'conversation_memory (Memory)'),
+    review_feedback: tr('review_feedback (Feedback revisore)', 'review_feedback (Reviewer feedback)'),
+  };
+
+  function handleInsertVariable(token: string) {
+    const el = userPromptRef.current;
+    const next = insertPromptVariable(
+      userPromptText,
+      token,
+      el?.selectionStart ?? null,
+      el?.selectionEnd ?? null,
+    );
+    onChange('user_prompt', next.value);
+    window.requestAnimationFrame(() => {
+      const target = userPromptRef.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(next.cursor, next.cursor);
+    });
+  }
+
+  function handleToggleContextInput(key: AgentContextKey, checked: boolean) {
+    const next = AGENT_CONTEXT_KEYS.filter(item =>
+      item === key ? checked : selectedContextInputs.includes(item),
+    );
+    onChange('context_inputs', next.length === AGENT_CONTEXT_KEYS.length ? null : next);
+  }
   const builtinToolMeta = useMemo<Array<{ id: BuiltinToolName; label: string; description: string }>>(
     () => [
       {
@@ -337,7 +398,12 @@ export function AgentFields({
         min={min}
         max={max}
         disabled={disabled}
-        onChange={e => onChange(key, Number(e.target.value))}
+        onChange={e => {
+          const raw = e.target.value;
+          if (raw === '') return;
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed)) onChange(key, parsed);
+        }}
       />
     </label>
   );
@@ -357,94 +423,197 @@ export function AgentFields({
     </label>
   );
 
+  const outputFields = (value.output_fields ?? []) as Array<{ name: string; type: string }>;
+
   return (
     <>
-      <label>
-        {tr('Prompt dell’agente', 'Agent system prompt')}
-        <textarea
-          aria-label={tr('Prompt dell’agente', 'Agent system prompt')}
-          rows={7}
-          maxLength={12000}
-          disabled={disabled}
-          value={String(value.prompt ?? '')}
-          onChange={e => onChange('prompt', e.target.value)}
-        />
-      </label>
-
-      <fieldset className="agent-choices">
-        <legend>{tr('Campi strutturati in uscita', 'Structured output fields')}</legend>
-        <small>{tr('L’agente produce anche questi valori tipizzati. Collega l’uscita Data per passarli insieme a un altro nodo.', 'The agent also returns these typed values. Connect the Data output to pass them together to another node.')}</small>
-        {((value.output_fields ?? []) as Array<{ name: string; type: string }>).map((field, index, fields) => (
-          <div className="agent-output-field" key={`${index}:${field.name}`}>
-            <label>
-              {tr('Nome campo', 'Field name')}
-              <input aria-label={tr(`Nome campo ${index + 1}`, `Field name ${index + 1}`)} disabled={disabled} value={field.name} maxLength={48} onChange={event => {
-                const next = [...fields]; next[index] = { ...field, name: event.target.value }; onChange('output_fields', next);
-              }}/>
-            </label>
-            <label>
-              {tr('Tipo campo', 'Field type')}
-              <select aria-label={tr(`Tipo campo ${index + 1}`, `Field type ${index + 1}`)} disabled={disabled} value={field.type} onChange={event => {
-                const next = [...fields]; next[index] = { ...field, type: event.target.value }; onChange('output_fields', next);
-              }}>
-                {['Boolean', 'Integer', 'Number', 'String', 'Object', 'Array'].map(type => <option key={type}>{type}</option>)}
-              </select>
-            </label>
-            <button type="button" className="secondary-button" disabled={disabled} aria-label={tr(`Rimuovi campo ${index + 1}`, `Remove field ${index + 1}`)} onClick={() => onChange('output_fields', fields.filter((_, current) => current !== index))}><Trash2 size={14}/></button>
-          </div>
-        ))}
-        <button type="button" className="secondary-button" disabled={disabled || ((value.output_fields ?? []) as unknown[]).length >= 16} onClick={() => {
-          const fields = (value.output_fields ?? []) as Array<{ name: string; type: string }>;
-          let name = `field_${fields.length + 1}`; let suffix = fields.length + 1;
-          while (fields.some(field => field.name === name)) name = `field_${++suffix}`;
-          onChange('output_fields', [...fields, { name, type: 'String' }]);
-        }}><Plus size={14}/>{tr('Aggiungi campo', 'Add field')}</button>
-      </fieldset>
-
-      {['self_rag', 'reflection_agent'].includes(kind) && (
+      <section className="agent-section-card" aria-label={tr('Prompt e contesto', 'Prompts & context')}>
+        <div className="agent-section-header">
+          <MessageSquareText size={14} />
+          <h3>{tr('Prompt e contesto', 'Prompts & context')}</h3>
+        </div>
         <label>
-          {tr('Prompt di critica / verifica', 'Critique / verification prompt')}
+          {tr('System prompt (ruolo e regole)', 'System prompt (role & rules)')}
           <textarea
-            aria-label={tr('Prompt di critica dell’agente', 'Agent critique prompt')}
+            aria-label={tr('Prompt dell’agente', 'Agent system prompt')}
+            rows={5}
+            maxLength={12000}
+            disabled={disabled}
+            placeholder={tr('Definisci ruolo, tono e regole dell’agente…', 'Define the agent’s role, tone, and rules…')}
+            value={String(value.prompt ?? '')}
+            onChange={e => onChange('prompt', e.target.value)}
+          />
+        </label>
+
+        <label>
+          {tr('User prompt (template del messaggio)', 'User prompt (message template)')}
+          <textarea
+            ref={userPromptRef}
+            aria-label={tr('User prompt dell’agente', 'Agent user prompt')}
             rows={4}
             maxLength={12000}
             disabled={disabled}
             placeholder={tr(
-              'Opzionale: personalizza come questo agente valuta la bozza e decide se cercare altre fonti.',
-              'Optional: customize how this agent critiques drafts and decides whether to retrieve again.',
+              'Opzionale. Es.: Rispondi a {{question}} tenendo conto di {{previous}} e {{sources}}',
+              'Optional. e.g. Answer {{question}} using {{previous}} and {{sources}}',
             )}
-            value={String(value.critique_prompt ?? '')}
-            onChange={e => onChange('critique_prompt', e.target.value)}
+            value={userPromptText}
+            onChange={e => onChange('user_prompt', e.target.value)}
           />
         </label>
-      )}
 
-      <ProviderOverrideField
-        providerId={value.provider_id as string | null | undefined}
-        modelValue={value.model as string | null | undefined}
-        onProviderChange={v => onChange('provider_id', v)}
-        onModelChange={v => onChange('model', v)}
-        disabled={disabled}
-        capability="chat"
-        label={tr('Profilo AI dell’agente', 'Agent AI profile')}
-      />
+        <div className="agent-prompt-vars" aria-label={tr('Variabili di contesto disponibili', 'Available context variables')}>
+          <small>
+            {tr(
+              'Clicca una variabile per inserirla nel User prompt (evidenziate = collegate al nodo):',
+              'Click a variable to insert it into the User prompt (highlighted = connected):',
+            )}
+          </small>
+          <div className="agent-var-chips">
+            {promptVariables.map(item => (
+              <button
+                key={item.token}
+                type="button"
+                disabled={disabled}
+                className={`agent-var-chip ${item.connected ? 'connected' : 'unconnected'}`}
+                title={
+                  item.connected
+                    ? tr(
+                        `Collegata${item.sourceNodeId ? ` da ${item.sourceNodeId}` : ''}${item.fieldType ? ` (${item.fieldType})` : ''}`,
+                        `Connected${item.sourceNodeId ? ` from ${item.sourceNodeId}` : ''}${item.fieldType ? ` (${item.fieldType})` : ''}`,
+                      )
+                    : tr('Non collegata: inseribile ma vuota finché non colleghi la porta corrispondente', 'Not connected yet: stays empty until wired')
+                }
+                onClick={() => handleInsertVariable(item.token)}
+              >
+                <code>{`{{${item.token}}}`}</code>
+                {item.sourceNodeId && <span className="agent-var-meta">← {item.sourceNodeId}</span>}
+                {item.fieldType && <span className="agent-var-meta">{item.fieldType}</span>}
+              </button>
+            ))}
+          </div>
+          {unconnectedVars.length > 0 && (
+            <p className="agent-prompt-warning" role="status">
+              {tr(
+                `Variabili usate senza ingresso collegato: ${unconnectedVars.map(v => `{{${v}}}`).join(', ')}`,
+                `Variables referenced without a connected input: ${unconnectedVars.map(v => `{{${v}}}`).join(', ')}`,
+              )}
+            </p>
+          )}
+        </div>
 
-      <label>
-        {tr('Modello dell’agente', 'Agent model')}
-        <input
-          aria-label={tr('Modello dell’agente', 'Agent model')}
-          placeholder={model}
-          disabled={disabled}
-          value={String(value.model ?? '')}
-          onChange={e => onChange('model', e.target.value || null)}
-        />
-      </label>
-      <small>
-        {tr(
-          'Se colleghi la porta modello a un Router facile / difficile, viene usato il modello scelto dal router.',
-          'If you connect the model port to an Easy / Hard Router, the model chosen by the router is used.',
+        <details className="agent-context-panel">
+          <summary>
+            {tr('Contesto nel payload JSON', 'Context included in JSON payload')} ({selectedContextInputs.length}/{AGENT_CONTEXT_KEYS.length})
+          </summary>
+          <small>
+            {tr(
+              'Controlla quali campi vengono inclusi nel JSON inviato al modello. Le variabili {{...}} nel User prompt vengono risolte comunque senza duplicare i campi deselezionati.',
+              'Choose which context fields are sent in the model JSON payload. {{...}} variables in User prompt still resolve without duplicating unchecked fields.',
+            )}
+          </small>
+          <div className="agent-context-checks">
+            {AGENT_CONTEXT_KEYS.map(key => (
+              <label key={key} className="studio-checkbox">
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={selectedContextInputs.includes(key)}
+                  onChange={e => handleToggleContextInput(key, e.target.checked)}
+                />
+                <span>{contextKeyLabels[key]}</span>
+              </label>
+            ))}
+          </div>
+        </details>
+
+        {['self_rag', 'reflection_agent'].includes(kind) && (
+          <label>
+            {tr('Prompt di critica / verifica', 'Critique / verification prompt')}
+            <textarea
+              aria-label={tr('Prompt di critica dell’agente', 'Agent critique prompt')}
+              rows={4}
+              maxLength={12000}
+              disabled={disabled}
+              placeholder={tr(
+                'Opzionale: personalizza come questo agente valuta la bozza e decide se cercare altre fonti.',
+                'Optional: customize how this agent critiques drafts and decides whether to retrieve again.',
+              )}
+              value={String(value.critique_prompt ?? '')}
+              onChange={e => onChange('critique_prompt', e.target.value)}
+            />
+          </label>
         )}
-      </small>
+      </section>
+
+      <section className="agent-section-card" aria-label={tr('Modello e provider', 'Model & provider')}>
+        <div className="agent-section-header">
+          <Cpu size={14} />
+          <h3>{tr('Modello e provider', 'Model & provider')}</h3>
+        </div>
+        <ProviderOverrideField
+          providerId={value.provider_id as string | null | undefined}
+          modelValue={value.model as string | null | undefined}
+          onProviderChange={v => onChange('provider_id', v)}
+          onModelChange={v => onChange('model', v)}
+          disabled={disabled}
+          capability="chat"
+          label={tr('Profilo AI dell’agente', 'Agent AI profile')}
+        />
+        <label>
+          {tr('Modello dell’agente', 'Agent model')}
+          <input
+            aria-label={tr('Modello dell’agente', 'Agent model')}
+            placeholder={model}
+            disabled={disabled}
+            value={String(value.model ?? '')}
+            onChange={e => onChange('model', e.target.value || null)}
+          />
+        </label>
+        <small>
+          {tr(
+            'Se colleghi la porta modello a un Router facile / difficile, viene usato il modello scelto dal router.',
+            'If you connect the model port to an Easy / Hard Router, the model chosen by the router is used.',
+          )}
+        </small>
+      </section>
+
+      <details className="agent-collapsible-card" open={outputFields.length > 0}>
+        <summary>
+          <span className="agent-inline-title">
+            <Layers3 size={14} />
+            <span>{tr('Campi strutturati in uscita', 'Structured output fields')}</span>
+          </span>
+          <span className="tag">{outputFields.length}</span>
+        </summary>
+        <div className="agent-collapsible-body">
+          <small>{tr('L’agente produce anche questi valori tipizzati. Collega l’uscita Data per passarli insieme a un altro nodo.', 'The agent also returns these typed values. Connect the Data output to pass them together to another node.')}</small>
+          {outputFields.map((field, index, fields) => (
+            <div className="agent-output-field" key={index}>
+              <label>
+                {tr('Nome campo', 'Field name')}
+                <input aria-label={tr(`Nome campo ${index + 1}`, `Field name ${index + 1}`)} disabled={disabled} value={field.name} maxLength={48} onChange={event => {
+                  const next = [...fields]; next[index] = { ...field, name: event.target.value }; onChange('output_fields', next);
+                }}/>
+              </label>
+              <label>
+                {tr('Tipo campo', 'Field type')}
+                <select aria-label={tr(`Tipo campo ${index + 1}`, `Field type ${index + 1}`)} disabled={disabled} value={field.type} onChange={event => {
+                  const next = [...fields]; next[index] = { ...field, type: event.target.value }; onChange('output_fields', next);
+                }}>
+                  {['Boolean', 'Integer', 'Number', 'String', 'Object', 'Array'].map(type => <option key={type}>{type}</option>)}
+                </select>
+              </label>
+              <button type="button" className="secondary-button agent-output-remove" disabled={disabled} aria-label={tr(`Rimuovi campo ${index + 1}`, `Remove field ${index + 1}`)} onClick={() => onChange('output_fields', fields.filter((_, current) => current !== index))}><Trash2 size={14}/></button>
+            </div>
+          ))}
+          <button type="button" className="secondary-button studio-compact-btn" disabled={disabled || outputFields.length >= 16} onClick={() => {
+            let name = `field_${outputFields.length + 1}`; let suffix = outputFields.length + 1;
+            while (outputFields.some(field => field.name === name)) name = `field_${++suffix}`;
+            onChange('output_fields', [...outputFields, { name, type: 'String' }]);
+          }}><Plus size={14}/>{tr('Aggiungi campo', 'Add field')}</button>
+        </div>
+      </details>
 
       {kind === 'agent_loop' && (
         <div className="loop-settings">
@@ -489,7 +658,7 @@ export function AgentFields({
           </label>
           <small>
             {tr(
-              'Ogni iterazione riceve risposta, evidenze e feedback del ciclo precedente. Il revisore può interrompere il loop prima del limite. Tutti i cicli e i tool compiono nella trace.',
+              'Ogni iterazione riceve risposta, evidenze e feedback del ciclo precedente. Il revisore può interrompere il loop prima del limite. Tutti i cicli e i tool compaiono nella trace.',
               'Each iteration receives the previous cycle answer, evidence, and feedback. The reviewer can stop the loop early. All cycles and tools appear in the trace.',
             )}
           </small>
@@ -724,6 +893,18 @@ export function AgentFields({
                       {tr('Consenti tool con scritture', 'Allow write tools')} (<code>allow_writes</code>)
                     </label>
                   </div>
+                  {ref.tools_selection === 'all' && discovered && discovered.length > 0 && (
+                    <div className="agent-inline-mcp-discovered" aria-label={tr('Tool MCP rilevati', 'Discovered MCP tools')}>
+                      <small>{tr(`${discovered.length} tool disponibili:`, `${discovered.length} tools available:`)}</small>
+                      <div className="agent-var-chips">
+                        {discovered.map(tool => (
+                          <span key={tool.name} className="tag" title={tool.description || tool.name}>
+                            {tool.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {ref.tools_selection === 'subset' && (
                     <div className="agent-inline-mcp-subset">
                       {discovered && discovered.length > 0 && (
@@ -816,67 +997,88 @@ export function AgentFields({
         )}
       </section>
 
-      {number('max_steps', kind === 'agent_loop' ? tr('Passi agente per iterazione', 'Agent steps per iteration') : tr('Passi massimi agente', 'Agent max steps'), 1, 8)}
-      {number(
-        'max_tool_calls',
-        kind === 'agent_loop' ? tr('Chiamate strumenti per iterazione', 'Tool calls per iteration') : tr('Chiamate strumenti massime', 'Max tool calls'),
-        0,
-        16,
-      )}
-      {number('max_output_tokens', tr('Token risposta agente', 'Agent response tokens'), 128, 2048)}
-      {number('context_tokens', tr('Budget contesto agente', 'Agent context budget'), 128, 8000)}
-      {number('top_k', tr('Top-k agente', 'Agent top-k'), 1, 50)}
-      <label>
-        {tr('Metodo di retrieval agente', 'Agent retrieval mode')}
-        <select
-          aria-label={tr('Metodo di retrieval agente', 'Agent retrieval mode')}
-          disabled={disabled}
-          value={String(value.retrieval_mode ?? 'bm25')}
-          onChange={e => onChange('retrieval_mode', e.target.value)}
-        >
-          <option value="bm25">{tr('Lessicale BM25', 'BM25 lexical')}</option>
-          <option value="dense">{tr('Semantica densa', 'Dense semantic')}</option>
-          <option value="hybrid">{tr('Ibrida RRF', 'Hybrid RRF')}</option>
-        </select>
-      </label>
-      {number('candidate_k', tr('Candidati per ricerca agente', 'Agent search candidates'), 1, 200)}
-      {number('rrf_k', tr('Costante RRF agente', 'Agent RRF constant'), 1, 1000)}
-      {optionalNumber('min_score', tr('Score minimo agente', 'Agent min score'), -1, 0.01)}
-      <small>
-        {tr(
-          'Usato da Self-RAG, dal tool search di ReAct/Loop e dalla nuova ricerca dell’agente revisore.',
-          'Used by Self-RAG, ReAct/Loop search tool, and reviewer follow-up retrieval.',
-        )}
-      </small>
-      <label className="studio-checkbox">
-        <input
-          type="checkbox"
-          disabled={disabled || kind === 'self_rag'}
-          checked={value.require_sources === true || kind === 'self_rag'}
-          onChange={e => onChange('require_sources', e.target.checked)}
-        />
-        {tr('Richiedi citazioni del corpus', 'Require corpus citations')}
-      </label>
-      {kind !== 'self_rag' && (
-        <label>
-          {tr('Citazioni per i calcoli', 'Calculation citations')}
-          <select
-            aria-label={tr('Citazioni per i calcoli', 'Calculation citations')}
-            disabled={disabled}
-            value={String(value.citation_policy ?? 'corpus')}
-            onChange={e => onChange('citation_policy', e.target.value)}
-          >
-            <option value="corpus">{tr('Richiedi le fonti come per le altre risposte', 'Require sources like other answers')}</option>
-            <option value="corpus_or_calculator">{tr('Accetta il numero verificato dalla calcolatrice', 'Accept calculator-verified result')}</option>
-          </select>
+      <section className="agent-section-card" aria-label={tr('Limiti di esecuzione', 'Execution limits')}>
+        <div className="agent-section-header">
+          <SlidersHorizontal size={14} />
+          <h3>{tr('Limiti di esecuzione', 'Execution limits')}</h3>
+        </div>
+        <div className="agent-number-grid">
+          {number('max_steps', kind === 'agent_loop' ? tr('Passi agente per iterazione', 'Agent steps per iteration') : tr('Passi massimi agente', 'Agent max steps'), 1, 8)}
+          {number(
+            'max_tool_calls',
+            kind === 'agent_loop' ? tr('Chiamate strumenti per iterazione', 'Tool calls per iteration') : tr('Chiamate strumenti massime', 'Max tool calls'),
+            0,
+            16,
+          )}
+          {number('max_output_tokens', tr('Token risposta agente', 'Agent response tokens'), 128, 2048)}
+          {number('context_tokens', tr('Budget contesto agente', 'Agent context budget'), 128, 8000)}
+        </div>
+      </section>
+
+      <details className="agent-collapsible-card" open={kind === 'self_rag'}>
+        <summary>
+          <span className="agent-inline-title">
+            <Search size={14} />
+            <span>{tr('Retrieval e citazioni', 'Retrieval & citations')}</span>
+          </span>
+        </summary>
+        <div className="agent-collapsible-body">
+          <label>
+            {tr('Metodo di retrieval agente', 'Agent retrieval mode')}
+            <select
+              aria-label={tr('Metodo di retrieval agente', 'Agent retrieval mode')}
+              disabled={disabled}
+              value={String(value.retrieval_mode ?? 'bm25')}
+              onChange={e => onChange('retrieval_mode', e.target.value)}
+            >
+              <option value="bm25">{tr('Lessicale BM25', 'BM25 lexical')}</option>
+              <option value="dense">{tr('Semantica densa', 'Dense semantic')}</option>
+              <option value="hybrid">{tr('Ibrida RRF', 'Hybrid RRF')}</option>
+            </select>
+          </label>
+          <div className="agent-number-grid">
+            {number('top_k', tr('Top-k agente', 'Agent top-k'), 1, 50)}
+            {number('candidate_k', tr('Candidati per ricerca agente', 'Agent search candidates'), 1, 200)}
+            {number('rrf_k', tr('Costante RRF agente', 'Agent RRF constant'), 1, 1000)}
+            {optionalNumber('min_score', tr('Score minimo agente', 'Agent min score'), -1, 0.01)}
+          </div>
           <small>
             {tr(
-              'Le risposte documentali mantengono l’obbligo di citazione. L’eccezione accetta soltanto il numero effettivamente restituito dal tool.',
-              'Document answers still require citations. This exception accepts only values returned by the calculator tool.',
+              'Usato da Self-RAG, dal tool search di ReAct/Loop e dalla nuova ricerca dell’agente revisore.',
+              'Used by Self-RAG, ReAct/Loop search tool, and reviewer follow-up retrieval.',
             )}
           </small>
-        </label>
-      )}
+          <label className="studio-checkbox">
+            <input
+              type="checkbox"
+              disabled={disabled || kind === 'self_rag'}
+              checked={value.require_sources === true || kind === 'self_rag'}
+              onChange={e => onChange('require_sources', e.target.checked)}
+            />
+            {tr('Richiedi citazioni del corpus', 'Require corpus citations')}
+          </label>
+          {kind !== 'self_rag' && (
+            <label>
+              {tr('Citazioni per i calcoli', 'Calculation citations')}
+              <select
+                aria-label={tr('Citazioni per i calcoli', 'Calculation citations')}
+                disabled={disabled}
+                value={String(value.citation_policy ?? 'corpus')}
+                onChange={e => onChange('citation_policy', e.target.value)}
+              >
+                <option value="corpus">{tr('Richiedi le fonti come per le altre risposte', 'Require sources like other answers')}</option>
+                <option value="corpus_or_calculator">{tr('Accetta il numero verificato dalla calcolatrice', 'Accept calculator-verified result')}</option>
+              </select>
+              <small>
+                {tr(
+                  'Le risposte documentali mantengono l’obbligo di citazione. L’eccezione accetta soltanto il numero effettivamente restituito dal tool.',
+                  'Document answers still require citations. This exception accepts only values returned by the calculator tool.',
+                )}
+              </small>
+            </label>
+          )}
+        </div>
+      </details>
       <div className="architecture-note">
         <strong>
           {kind === 'self_rag'
@@ -902,7 +1104,7 @@ export function AgentFields({
                 )}
         </p>
       </div>
-      <details className="agent-memory-settings">
+      <details className="agent-collapsible-card agent-memory-settings">
         <summary>{tr('Memoria dell’agente', 'Agent memory')}</summary>
         <p>
           {tr(
@@ -932,6 +1134,14 @@ export function AgentFields({
         )}
       </details>
 
+      {allowLocalExecution === false && (
+        <small role="note">
+          {tr(
+            'Nota: gli script Python e i server MCP stdio richiedono RAG_ALLOW_LOCAL_EXECUTION=1.',
+            'Note: Python scripts and stdio MCP servers require RAG_ALLOW_LOCAL_EXECUTION=1.',
+          )}
+        </small>
+      )}
       <InlineResourceModal
         kind={modalKind}
         onClose={() => setModalKind(null)}

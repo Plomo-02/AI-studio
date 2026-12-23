@@ -56,11 +56,13 @@ export type StudioNodeData = {
   connectingPort?: ConnectingPortInfo | null;
   indexSummary?: {
     id: string;
+    name?: string;
     documents: number;
     chunks: number;
     strategy: string;
     chunkTokens: number;
     pinned?: boolean;
+    mismatch?: boolean;
   };
   configBadges?: AgentConfigBadge[];
   onSettings?: (id: string) => void;
@@ -122,6 +124,9 @@ export const portColors: Record<string, string> = {
 
 export const portLabels: Record<string, string> = {
   plan: 'piano',
+  data: 'dati',
+  value: 'valore',
+  control: 'controllo',
   model: 'modello',
   decision: 'decisione',
   query: 'domanda',
@@ -143,6 +148,9 @@ export const portLabels: Record<string, string> = {
 
 const portLabelsEn: Record<string, string> = {
   plan: 'plan',
+  data: 'data',
+  value: 'value',
+  control: 'control',
   model: 'model',
   decision: 'decision',
   query: 'query',
@@ -161,6 +169,24 @@ const portLabelsEn: Record<string, string> = {
   false: 'false',
   state: 'state',
 };
+
+export function isInputPortRequired(
+  kind: string,
+  definition: NodeDefinition,
+  parameters: Record<string, unknown>,
+  portName: string,
+): boolean {
+  if (!definition.optional_inputs?.includes(portName)) return true;
+  if (kind === 'python' || kind === 'http') {
+    const bindings = parameters.bindings;
+    if (bindings && typeof bindings === 'object' && !Array.isArray(bindings)) {
+      return Object.values(bindings as Record<string, unknown>).some(
+        entry => Boolean(entry && typeof entry === 'object' && (entry as { port?: unknown }).port === portName),
+      );
+    }
+  }
+  return false;
+}
 
 function summarizeNode(
   data: StudioNodeData,
@@ -214,8 +240,33 @@ function summarizeNode(
       return `${p.context_tokens ?? 2400} ${tr('token di contesto', 'context tokens')}`;
     case 'generate':
       return tr('Risposta con fonti verificabili', 'Grounded answer with citations');
-    case 'index_ref':
-      return `${data.indexSummary?.documents ?? '—'} ${tr('documenti', 'documents')} · ${data.indexSummary?.chunks ?? '—'} chunk`;
+    case 'python': {
+      const bindingCount =
+        p.bindings && typeof p.bindings === 'object' && !Array.isArray(p.bindings)
+          ? Object.keys(p.bindings as Record<string, unknown>).length
+          : 0;
+      return bindingCount === 0
+        ? tr('Script isolato · nessun ingresso', 'Isolated script · no inputs')
+        : bindingCount === 1
+          ? tr('1 ingresso mappato · Python', '1 bound input · Python')
+          : `${bindingCount} ${tr('ingressi mappati · Python', 'bound inputs · Python')}`;
+    }
+    case 'http':
+      return p.endpoint_id
+        ? tr('Endpoint POST configurato', 'POST endpoint configured')
+        : tr('Seleziona un endpoint HTTP', 'Select an HTTP endpoint');
+    case 'index_ref': {
+      const docCount = data.indexSummary?.documents ?? '—';
+      const chunkCount = data.indexSummary?.chunks ?? '—';
+      const docLabel =
+        docCount === 1 ? tr('documento', 'document') : tr('documenti', 'documents');
+      const chunkLabel =
+        chunkCount === 1 ? 'chunk' : tr('chunk', 'chunks');
+      const base = `${docCount} ${docLabel} · ${chunkCount} ${chunkLabel}`;
+      return data.indexSummary?.mismatch
+        ? `${base} · ⚠ ${tr('diverso dall’attivo', '≠ active index')}`
+        : base;
+    }
     default:
       if (isAgent) {
         return `${p.max_steps ?? 3} ${tr('passi massimi', 'max steps')} · ${p.max_tool_calls ?? 3} ${tr('strumenti', 'tools')}`;
@@ -273,11 +324,13 @@ export function areStudioNodePropsEqual(
       !idxA ||
       !idxB ||
       idxA.id !== idxB.id ||
+      idxA.name !== idxB.name ||
       idxA.documents !== idxB.documents ||
       idxA.chunks !== idxB.chunks ||
       idxA.strategy !== idxB.strategy ||
       idxA.chunkTokens !== idxB.chunkTokens ||
-      idxA.pinned !== idxB.pinned
+      idxA.pinned !== idxB.pinned ||
+      idxA.mismatch !== idxB.mismatch
     ) {
       return false;
     }
@@ -327,9 +380,11 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
         <div className="studio-node-heading">
           <strong>
             {data.kind === 'index_ref'
-              ? data.indexSummary?.pinned
-                ? tr('Indice · versione fissata', 'Index · pinned version')
-                : tr('Indice attivo', 'Active index')
+              ? data.indexSummary?.name
+                ? `${data.indexSummary.name}${data.indexSummary.pinned ? ' 📌' : ''}`
+                : data.indexSummary?.pinned
+                  ? tr('Indice · versione fissata', 'Index · pinned version')
+                  : tr('Indice attivo', 'Active index')
               : data.definition.label}
           </strong>
           <span className="studio-node-id" title={tr(`ID nodo: ${id}`, `Node ID: ${id}`)}>
@@ -452,7 +507,7 @@ export const StudioNode = memo(function StudioNode({ id, data, selected }: NodeP
                         : data.kind === 'complexity_router' && name === 'route_b'
                           ? tr('difficile', 'hard')
                           : ((locale === 'it' ? portLabels[name] : portLabelsEn[name]) ?? name) +
-                            (side === 'inputs' && !data.definition.optional_inputs?.includes(name)
+                            (side === 'inputs' && isInputPortRequired(data.kind, data.definition, p, name)
                               ? ' *'
                               : '')}
                   </span>

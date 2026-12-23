@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from raglab.agent_prompts import AgentContextKey
 from raglab.models import Contract
 from raglab.pipeline_models import MemoryConfig, ModelName, ProviderId
 
@@ -80,9 +81,11 @@ class RepeatConfig(Contract):
 
 class AgentConfig(Contract):
     prompt: str = Field(
-        default="Rispondi alla domanda in italiano. Usa gli strumenti collegati quando servono.",
+        default="Answer the question in the same language as the user. Use connected tools when needed.",
         max_length=12000,
     )
+    user_prompt: str = Field(default="", max_length=12000)
+    context_inputs: tuple[AgentContextKey, ...] | None = None
     model: ModelName | None = None
     provider_id: ProviderId | None = None
     max_steps: int = Field(default=3, ge=1, le=8)
@@ -105,6 +108,15 @@ class AgentConfig(Contract):
     strategy_graph: dict[str, Any] | None = None
     strategy_inputs: dict[str, StrategyEndpoint] = Field(default_factory=dict, max_length=16)
     strategy_outputs: dict[str, StrategyEndpoint] = Field(default_factory=dict, max_length=24)
+
+    @field_validator("context_inputs")
+    @classmethod
+    def deduplicate_context_inputs(
+        cls, value: tuple[AgentContextKey, ...] | None
+    ) -> tuple[AgentContextKey, ...] | None:
+        if value is None:
+            return None
+        return tuple(dict.fromkeys(value))
 
     @model_validator(mode="after")
     def candidate_budget(self) -> "AgentConfig":
@@ -131,8 +143,7 @@ class LoopConfig(AgentConfig):
     reviewer_provider_id: ProviderId | None = None
     review_prompt: str = Field(
         default=(
-            "Verifica correttezza, completezza e rispetto della richiesta. Accetta solo una "
-            "risposta adeguata."
+            "Check accuracy, completeness, and adherence to the request. Accept only an adequate answer."
         ),
         max_length=12000,
     )
@@ -140,12 +151,12 @@ class LoopConfig(AgentConfig):
 
 
 class RouterConfig(Contract):
-    prompt: str = Field(default="Scegli il percorso più adatto alla domanda.", max_length=12000)
+    prompt: str = Field(default="Choose the most suitable route for the question.", max_length=12000)
     model: ModelName | None = None
     provider_id: ProviderId | None = None
     mode: Literal["llm", "keywords", "jev", "laya"] = "llm"
-    route_a: str = Field(default="Ricerca nei documenti", min_length=1, max_length=200)
-    route_b: str = Field(default="Altra elaborazione", min_length=1, max_length=200)
+    route_a: str = Field(default="Document search", min_length=1, max_length=200)
+    route_b: str = Field(default="Other processing", min_length=1, max_length=200)
     keywords: list[str] = Field(default_factory=list, max_length=100)
     max_output_tokens: int = Field(default=256, ge=128, le=1024)
     connection_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
@@ -156,11 +167,11 @@ class RouterConfig(Contract):
 
 class ComplexityConfig(RouterConfig):
     prompt: str = (
-        "Valuta la difficoltà della domanda: semplice se basta una risposta diretta, "
-        "difficile se richiede più passaggi, analisi o strumenti."
+        "Assess the question difficulty: easy if a direct answer suffices, "
+        "hard if it requires multiple steps, analysis, or tools."
     )
-    route_a: str = "Facile · risposta diretta"
-    route_b: str = "Difficile · ragionamento e strumenti"
+    route_a: str = "Easy · direct answer"
+    route_b: str = "Hard · reasoning & tools"
     easy_model: ModelName = "openai/gpt-4.1-mini"
     hard_model: ModelName = "openai/gpt-4.1"
 
@@ -201,13 +212,12 @@ class PythonBinding(Contract):
 
 class PythonNodeConfig(Contract):
     code: str = Field(
-        default="def run(args, context):\n    return {\"value\": args[\"question\"]}\n",
+        default="def run(args, context):\n    return {\"result\": args}\n",
         min_length=1,
         max_length=100_000,
     )
     bindings: dict[str, PythonBinding] = Field(
-        default_factory=lambda: {"question": PythonBinding(port="query", path="effective")},
-        min_length=1,
+        default_factory=dict,
         max_length=32,
     )
     output_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object"}, max_length=64)
@@ -250,8 +260,7 @@ class HttpNodeConfig(Contract):
     endpoint_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     endpoint_manifest: HttpEndpointManifest | None = None
     bindings: dict[str, PythonBinding] = Field(
-        default_factory=lambda: {"question": PythonBinding(port="query", path="effective")},
-        min_length=1,
+        default_factory=dict,
         max_length=32,
     )
     output_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object"}, max_length=64)

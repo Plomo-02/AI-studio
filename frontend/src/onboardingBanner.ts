@@ -31,25 +31,42 @@ function getDefaultStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   }
 }
 
+function readDismissedSet(storage: Pick<Storage, 'getItem'>): Set<string> {
+  try {
+    const raw = storage.getItem(ONBOARDING_DISMISSED_STORAGE_KEY);
+    if (!raw) return new Set();
+    if (raw.startsWith('[')) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    }
+    return new Set([raw]);
+  } catch {
+    return new Set();
+  }
+}
+
 export function isOnboardingDismissed(
   reason: OnboardingReason,
   storage: Pick<Storage, 'getItem'> | null = getDefaultStorage(),
 ): boolean {
   if (!storage) return false;
-  try {
-    return storage.getItem(ONBOARDING_DISMISSED_STORAGE_KEY) === reason;
-  } catch {
-    return false;
+  const dismissed = readDismissedSet(storage);
+  if (dismissed.has(reason)) return true;
+  if (dismissed.has('missing-both')) {
+    return reason === 'missing-index' || reason === 'missing-provider';
   }
+  return false;
 }
 
 export function dismissOnboarding(
   reason: OnboardingReason,
-  storage: Pick<Storage, 'setItem'> | null = getDefaultStorage(),
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = getDefaultStorage(),
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(ONBOARDING_DISMISSED_STORAGE_KEY, reason);
+    const dismissed = readDismissedSet(storage);
+    dismissed.add(reason);
+    storage.setItem(ONBOARDING_DISMISSED_STORAGE_KEY, JSON.stringify([...dismissed]));
   } catch {
     // Ignore storage failures in restricted browser environments.
   }

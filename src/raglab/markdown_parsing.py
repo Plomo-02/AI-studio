@@ -101,8 +101,12 @@ def resolve_image(event, attachments, store, config):
             return None
         raw = base64.b64decode(target.split(",", 1)[1], validate=True)
     elif not urlsplit(target).scheme and not target.startswith("//"):
-        name = PurePosixPath(unquote(urlsplit(target).path).replace("\\", "/")).name.casefold()
-        artifact = attachments.get(name)
+        raw_path = unquote(urlsplit(target).path).replace("\\", "/").lstrip("/")
+        while raw_path.startswith("./"):
+            raw_path = raw_path[2:]
+        folded_path = raw_path.casefold()
+        base_name = PurePosixPath(raw_path).name.casefold()
+        artifact = attachments.get(folded_path) or attachments.get(base_name)
         if not artifact:
             return None
         raw = store.read_bytes(artifact)

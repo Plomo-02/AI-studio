@@ -352,3 +352,68 @@ export function swapPostprocessors(graph: Graph, selectedId?: string): Graph {
   edges.push({ ...entering[0], target: pair.target }, { ...pair, source: pair.target, target: pair.source }, ...leaving.map(e => ({ ...e, source: pair.source })));
   return arranged({ ...graph, edges });
 }
+
+export function insertQuestionNode(
+  graph: Graph,
+  definitions: NodeDefinition[],
+  fallbackPosition: { x: number; y: number } = { x: 120, y: 120 },
+): { graph: Graph; nodeId: string; created: boolean; connectedTargets: string[] } {
+  const existing = graph.nodes.find(n => n.type === 'query');
+  const created = !existing;
+  const nodeId = existing ? existing.id : uniqueNodeId(graph, 'query');
+  const queryDef = definitions.find(d => d.type === 'query');
+  const parameters = queryDef ? structuredClone(queryDef.defaults) : {};
+
+  const defByType = new Map(definitions.map(d => [d.type, d]));
+  const occupiedQueryTargets = new Set(
+    graph.edges.filter(e => e.target_port === 'query').map(e => e.target),
+  );
+  const connectedTargets = graph.nodes
+    .filter(n => {
+      if (n.id === nodeId || n.type === 'query' || occupiedQueryTargets.has(n.id)) return false;
+      const def = defByType.get(n.type);
+      if (!def) return false;
+      if (effectiveNodeDefinition(def, n.parameters).inputs.query !== 'Query') return false;
+      if (n.type === 'python' || n.type === 'http') {
+        const bindings = n.parameters.bindings;
+        if (!bindings || typeof bindings !== 'object') return false;
+        return Object.values(bindings as Record<string, unknown>).some(
+          b => Boolean(b && typeof b === 'object' && (b as { port?: unknown }).port === 'query'),
+        );
+      }
+      return true;
+    })
+    .map(n => n.id);
+
+  const newEdges: GraphEdge[] = connectedTargets.map(target => ({
+    source: nodeId,
+    source_port: 'query',
+    target,
+    target_port: 'query',
+  }));
+
+  let nextLayout = graph.layout;
+  if (created) {
+    let anchor: { x: number; y: number } | undefined;
+    for (const target of connectedTargets) {
+      const pos = graph.layout[target];
+      if (!pos) continue;
+      if (!anchor || pos.x < anchor.x || (pos.x === anchor.x && pos.y < anchor.y)) {
+        anchor = pos;
+      }
+    }
+    const position = anchor
+      ? { x: Math.round(anchor.x - 320), y: Math.round(anchor.y) }
+      : { x: Math.round(fallbackPosition.x), y: Math.round(fallbackPosition.y) };
+    nextLayout = { ...graph.layout, [nodeId]: position };
+  }
+
+  const nextGraph: Graph = {
+    ...graph,
+    nodes: created ? [...graph.nodes, { id: nodeId, type: 'query', parameters }] : graph.nodes,
+    edges: newEdges.length ? [...graph.edges, ...newEdges] : graph.edges,
+    layout: nextLayout,
+  };
+
+  return { graph: nextGraph, nodeId, created, connectedTargets };
+}

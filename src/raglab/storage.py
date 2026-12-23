@@ -360,13 +360,18 @@ class Store:
                 row = db.execute("SELECT artifact_hash FROM indexes WHERE id = ?", (index_id,)).fetchone()
             else:
                 active = db.execute("SELECT value FROM settings WHERE key='active_index'").fetchone()
-                row = (
-                    db.execute("SELECT artifact_hash FROM indexes WHERE id=?", (active[0],)).fetchone()
-                    if active
-                    else db.execute(
-                        "SELECT artifact_hash FROM indexes ORDER BY created_at DESC LIMIT 1"
-                    ).fetchone()
-                )
+                if active:
+                    row = db.execute("SELECT artifact_hash FROM indexes WHERE id=?", (active[0],)).fetchone()
+                else:
+                    row = None
+                    fallback_rows = db.execute(
+                        "SELECT artifact_hash FROM indexes ORDER BY created_at DESC"
+                    ).fetchall()
+                    for candidate in fallback_rows:
+                        snap = IndexSnapshot.model_validate_json(self.read_bytes(candidate[0]))
+                        if snap.implementation != "composite-runtime-v1":
+                            row = candidate
+                            break
         if row is None:
             raise ValueError("Indice non trovato: eseguire raglab ingest")
         return IndexSnapshot.model_validate_json(self.read_bytes(row[0]))
@@ -389,49 +394,105 @@ class Store:
                 return idx_id
         return rows[0][0] if rows else None
 
-    def delete_index(self, index_id: str) -> None:
-        """Delete an unused, non-active index; reject 409 if active, linked to a KG, or used in runs."""
+    def delete_index(self, index_id: str, *, force: bool = False) -> None:
+        """Delete an index; reject 409 if active, linked, or used in runs unless force=True."""
         with self.connection() as db:
             row = db.execute("SELECT artifact_hash FROM indexes WHERE id=?", (index_id,)).fetchone()
             if row is None:
                 raise ResourceNotFoundError("Indice non trovato")
-            if self.active_index_id() == index_id:
-                raise ResourceConflictError(
-                    "Impossibile eliminare l'indice attivo: attiva un'altra versione prima di eliminarlo "
-                    "per preservare la provenienza."
-                )
-            if db.execute("SELECT 1 FROM knowledge_graphs WHERE index_id=? LIMIT 1", (index_id,)).fetchone():
-                raise ResourceConflictError(
-                    "Impossibile eliminare l'indice: è utilizzato da un grafo GraphRAG. "
-                    "Conservato per preservare la provenienza."
-                )
-            if db.execute("SELECT 1 FROM conversations WHERE index_id=? LIMIT 1", (index_id,)).fetchone():
-                raise ResourceConflictError(
-                    "Impossibile eliminare l'indice: è utilizzato da una o più conversazioni. "
-                    "Elimina prima le conversazioni collegate per preservare la provenienza."
-                )
+            if not force:
+                if self.active_index_id() == index_id:
+                    raise ResourceConflictError(
+                        "Impossibile eliminare l'indice attivo: attiva un'altra versione prima di "
+                        "eliminarlo per preservare la provenienza."
+                    )
+                if db.execute(
+                    "SELECT 1 FROM knowledge_graphs WHERE index_id=? LIMIT 1", (index_id,)
+                ).fetchone():
+                    raise ResourceConflictError(
+                        "Impossibile eliminare l'indice: è utilizzato da un grafo GraphRAG. "
+                        "Conservato per preservare la provenienza."
+                    )
+                if db.execute(
+                    "SELECT 1 FROM conversations WHERE index_id=? LIMIT 1", (index_id,)
+                ).fetchone():
+                    raise ResourceConflictError(
+                        "Impossibile eliminare l'indice: è utilizzato da una o più conversazioni. "
+                        "Elimina prima le conversazioni collegate per preservare la provenienza."
+                    )
             run_rows = db.execute("SELECT status, artifact_hash FROM runs").fetchall()
         for status, artifact_hash in run_rows:
             if status == "running":
                 raise ResourceConflictError(
                     "Impossibile eliminare l'indice mentre è presente una run in esecuzione."
                 )
-            if artifact_hash and _run_references_index(json.loads(self.read_bytes(artifact_hash)), index_id):
+            if (
+                not force
+                and artifact_hash
+                and _run_references_index(json.loads(self.read_bytes(artifact_hash)), index_id)
+            ):
                 raise ResourceConflictError(
                     "Impossibile eliminare l'indice: è referenziato da una o più run storiche "
                     "e va conservato per la provenienza delle citazioni."
                 )
         with self.connection() as db:
+            db.execute(
+                "DELETE FROM settings WHERE key='active_index' AND value=?",
+                (index_id,),
+            )
+            if force:
+                db.execute(
+                    "DELETE FROM settings WHERE key=?",
+                    (f"knowledge:{index_id}",),
+                )
             db.execute("DELETE FROM vector_indexes WHERE index_id=?", (index_id,))
             result = db.execute("DELETE FROM indexes WHERE id=?", (index_id,))
             if result.rowcount != 1:
                 raise ResourceNotFoundError("Indice non trovato")
+        names = self.load_index_names()
+        if index_id in names:
+            names.pop(index_id, None)
+            write_json(self.root / "index-names.json", names)
+
+    def load_index_names(self) -> dict[str, str]:
+        """Load custom human-friendly index names keyed by index_id."""
+        path = self.root / "index-names.json"
+        if not path.is_file():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(k): str(v).strip()
+            for k, v in raw.items()
+            if isinstance(k, str) and isinstance(v, str) and v.strip()
+        }
+
+    def get_index_name(self, index_id: str) -> str:
+        """Return custom name for an index_id or empty string if unnamed."""
+        return self.load_index_names().get(index_id, "")
+
+    def set_index_name(self, index_id: str, name: str) -> str:
+        """Assign or clear a human-friendly name for an existing index."""
+        self.load_index(index_id)
+        cleaned = name.strip()
+        names = self.load_index_names()
+        if cleaned:
+            names[index_id] = cleaned
+        else:
+            names.pop(index_id, None)
+        write_json(self.root / "index-names.json", names)
+        return cleaned
 
     def list_indexes(self) -> list[dict]:
         with self.connection() as db:
             rows = db.execute(
                 "SELECT id,artifact_hash,created_at FROM indexes ORDER BY created_at DESC"
             ).fetchall()
+        names = self.load_index_names()
         result = []
         for index_id, artifact, created_at in rows:
             index = IndexSnapshot.model_validate_json(self.read_bytes(artifact))
@@ -440,6 +501,7 @@ class Store:
             result.append(
                 {
                     "id": index_id,
+                    "name": names.get(index_id, ""),
                     "created_at": created_at,
                     "collection_id": index.collection_id,
                     "documents": len(index.documents),
@@ -1034,6 +1096,37 @@ class Store:
         )
         write_json(self.root / "parsing-defaults.json", validated.model_dump(mode="json"))
         return validated
+
+    def list_ingestion_pipelines(self) -> list[dict]:
+        """Load saved named ingestion pipelines sorted by updated_at descending."""
+        path = self.root / "ingestion-pipelines.json"
+        if not path.is_file():
+            return []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        if not isinstance(raw, list):
+            return []
+        items = [item for item in raw if isinstance(item, dict)]
+        items.sort(key=lambda item: float(item.get("updated_at") or 0.0), reverse=True)
+        return items
+
+    def save_ingestion_pipeline(self, pipeline: dict) -> dict:
+        """Upsert a named ingestion pipeline by id and atomically persist to disk."""
+        items = [item for item in self.list_ingestion_pipelines() if item.get("id") != pipeline["id"]]
+        items.insert(0, pipeline)
+        write_json(self.root / "ingestion-pipelines.json", items)
+        return pipeline
+
+    def delete_ingestion_pipeline(self, pipeline_id: str) -> bool:
+        """Delete a saved ingestion pipeline by id; return True if removed."""
+        items = self.list_ingestion_pipelines()
+        remaining = [item for item in items if item.get("id") != pipeline_id]
+        if len(remaining) == len(items):
+            return False
+        write_json(self.root / "ingestion-pipelines.json", remaining)
+        return True
 
     def workspace_id(self) -> str:
         """Return a stable short identifier derived from the resolved workspace path."""

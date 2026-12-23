@@ -22,70 +22,78 @@ from raglab.pipeline_models import PARAMETERS, MultiQueryConfig, RewriteConfig, 
 DESCRIPTIONS = {
     "rewrite": ("Query Rewrite", "Makes the question standalone using conversation memory.", "llm"),
     "graph_agent": (
-        "Agent Graph",
+        "GraphRAG Agent",
         "Selects GraphRAG search strategy from the question and graph topology within the policy limits.",
         "llm",
     ),
     "graph_retrieve": (
-        "GraphRAG",
+        "GraphRAG Search",
         "Searches entities and communities, traverses relations, and retrieves source chunks.",
         "retrieval",
     ),
     "query": (
-        "Question",
+        "User Question",
         "Passes the user's question into the pipeline for retrieval, routing, or answering.",
         "local",
     ),
-    "index_ref": ("Index", "Snapshot of workspace documents and selected chunking configuration.", "local"),
+    "index_ref": (
+        "Document Index",
+        "Snapshot of workspace documents and selected chunking configuration.",
+        "local",
+    ),
     "multi_query": (
-        "Multi-query",
+        "Multi-Query Expansion",
         "Generates query variants; retrieval searches each one and merges results with RRF.",
         "llm",
     ),
     "hyde": (
-        "HyDE",
+        "Hypothetical Answer (HyDE)",
         "Generates hypothetical passages for dense search without treating them as sources.",
         "llm",
     ),
     "retrieve": (
-        "Retrieval",
+        "RAG Search (Retrieval)",
         "BM25, dense embeddings, or hybrid fusion with metadata filters and candidate selection.",
         "retrieval",
     ),
     "rerank": (
-        "Reranking",
+        "Rerank",
         "Re-orders retrieved candidates using a /rerank endpoint, LLM reranker, or local cross-encoder.",
         "rerank",
     ),
-    "mmr": ("MMR", "Balances relevance and diversity using stored candidate embeddings.", "local"),
+    "mmr": (
+        "Diversity Filter (MMR)",
+        "Balances relevance and diversity using stored candidate embeddings.",
+        "local",
+    ),
     "context": (
-        "Context",
+        "Build Context",
         "Deduplicates, expands parent/window context, and enforces token budgets.",
         "local",
     ),
     "generate": (
-        "Answer",
+        "Generate Answer (LLM)",
         "Generates the response from an optional system prompt, question, upstream output, or context.",
         "llm",
     ),
-    "python": ("Python", "Runs an isolated Python transform and validates its JSON output.", "local"),
+    "python": ("Python Script", "Runs an isolated Python transform and validates its JSON output.", "local"),
     "http": (
-        "HTTP",
+        "HTTP / API Request",
         "Sends bound JSON to a saved POST endpoint and validates its JSON response.",
         "endpoint_tool",
     ),
     "agent": (
-        "Prompt Agent",
+        "AI Agent",
         "Customizable system prompt with optional tools, skills, MCP servers, and memory.",
         "llm",
     ),
     "react_agent": (
-        "ReAct",
+        "ReAct Agent (Tools)",
         "Alternates reasoning, tool calls, and observations within configured step limits.",
         "llm",
     ),
     "self_rag": (
-        "Self-RAG",
+        "Self-RAG (Verified)",
         "Retrieves sources, drafts an answer, critiques factual support, and refines if needed.",
         "llm",
     ),
@@ -94,24 +102,24 @@ DESCRIPTIONS = {
         "Generates and self-reviews answers using feedback, prompt rules, and connected tools.",
         "llm",
     ),
-    "router": ("Router", "Routes between path A or B using an LLM prompt or keyword matching.", "llm"),
+    "router": ("A / B Router", "Routes between path A or B using an LLM prompt or keyword matching.", "llm"),
     "complexity_router": (
-        "Easy / Hard Router",
+        "Complexity Router",
         "Evaluates difficulty, selects a branch, and forwards a target model to downstream nodes.",
         "llm",
     ),
     "decision": (
-        "Decision Model · Jev / Laya",
+        "AI Decision (Jev / Laya)",
         "Typed decisions (choice, yes/no probability, or score) via Jev or local Laya.",
         "llm",
     ),
     "agent_loop": (
-        "Agentic Loop",
+        "Agent Loop",
         "Iterates between worker and reviewer, passing answers and feedback until accepted or capped.",
         "llm",
     ),
     "tools": (
-        "Local Tools",
+        "Tools & Scripts",
         "Built-in workspace tools, custom Python scripts, and custom HTTP endpoints.",
         "local",
     ),
@@ -127,96 +135,112 @@ DESCRIPTIONS = {
         "local",
     ),
     "answer_merge": (
-        "Select Answer",
+        "Merge Answer Branches",
         "Picks the first available answer from router branches (A, then B).",
         "local",
     ),
     "condition": (
-        "Condition",
+        "Condition (If / Else)",
         "Routes execution using a strict Boolean value from an earlier step.",
         "local",
     ),
     "repeat": (
-        "Repeat",
+        "Repeat Loop",
         "Runs a bounded internal graph until its Boolean continuation output is false.",
         "local",
     ),
 }
 
 DESCRIPTIONS_IT = {
-    "rewrite": ("Query Rewrite", "Rende autonoma la domanda usando la memoria della conversazione.", "llm"),
+    "rewrite": (
+        "Riscrittura query",
+        "Rende autonoma la domanda usando la memoria della conversazione.",
+        "llm",
+    ),
     "graph_agent": (
-        "Agent Graph",
+        "Agente GraphRAG",
         "Sceglie la ricerca GraphRAG dalla domanda e dalla struttura, entro la politica impostata.",
         "llm",
     ),
     "graph_retrieve": (
-        "GraphRAG",
+        "Ricerca GraphRAG",
         "Cerca nodi e comunità, attraversa relazioni e recupera le fonti originali.",
         "retrieval",
     ),
     "query": (
-        "Domanda",
+        "Domanda utente",
         "Mette la domanda dell'utente a disposizione di retrieval, routing e risposta.",
         "local",
     ),
-    "index_ref": ("Indice", "Snapshot dei documenti del workspace e del chunking selezionato.", "local"),
+    "index_ref": (
+        "Indice documenti",
+        "Snapshot dei documenti del workspace e del chunking selezionato.",
+        "local",
+    ),
     "multi_query": (
-        "Multi-query",
+        "Espansione Multi-query",
         "Genera varianti della domanda; il retrieval le cerca e fonde con RRF.",
         "llm",
     ),
     "hyde": (
-        "HyDE",
+        "Risposta ipotetica (HyDE)",
         "Genera passaggi ipotetici da usare come embedding di ricerca, senza trasformarli in fonti.",
         "llm",
     ),
     "retrieve": (
-        "Retrieval",
+        "Ricerca RAG (Retrieval)",
         "BM25, embedding densi o fusione ibrida, con filtri e selezione dei candidati.",
         "retrieval",
     ),
     "rerank": (
-        "Reranking",
+        "Riordino (Rerank)",
         "Riordina i candidati con endpoint /rerank, LLM-as-a-Reranker o cross-encoder opzionale.",
         "rerank",
     ),
-    "mmr": ("MMR", "Bilancia rilevanza e diversità usando i vettori salvati dei candidati.", "local"),
-    "context": ("Contesto", "Deduplica, espande parent/window e applica il budget del prompt.", "local"),
+    "mmr": (
+        "Diversificazione (MMR)",
+        "Bilancia rilevanza e diversità usando i vettori salvati dei candidati.",
+        "local",
+    ),
+    "context": (
+        "Prepara contesto",
+        "Deduplica, espande parent/window e applica il budget del prompt.",
+        "local",
+    ),
     "generate": (
-        "Risposta",
+        "Genera risposta (LLM)",
         "Genera la risposta usando prompt personalizzabile, domanda, output precedenti o contesto.",
         "llm",
     ),
-    "python": ("Python", "Esegue una trasformazione Python isolata e valida l'output JSON.", "local"),
+    "python": ("Script Python", "Esegue una trasformazione Python isolata e valida l'output JSON.", "local"),
     "http": (
-        "HTTP",
+        "Chiamata HTTP / API",
         "Invia dati JSON a un endpoint POST salvato e valida la risposta JSON.",
         "endpoint_tool",
     ),
     "agent": (
-        "Agente prompt",
+        "Agente AI",
         "Prompt personalizzato, strumenti, skill, server MCP e memoria opzionali.",
         "llm",
     ),
     "react_agent": (
-        "ReAct",
+        "Agente ReAct (Tool)",
         "Alterna decisioni, chiamate strumenti e osservazioni entro il limite di passi.",
         "llm",
     ),
     "self_rag": (
-        "Self-RAG",
+        "Self-RAG (con verifica)",
         "Recupera fonti, genera una bozza, verifica il supporto e corregge la risposta.",
         "llm",
     ),
     "reflection_agent": (
-        "Agente revisore",
+        "Agente revisore (Reflection)",
         "Genera e verifica una risposta, usando feedback, prompt e strumenti collegati.",
         "llm",
     ),
-    "router": ("Router", "Sceglie il percorso A o B tramite prompt o parole chiave.", "llm"),
+    "router": ("Router A / B", "Sceglie il percorso A o B tramite prompt o parole chiave.", "llm"),
     "complexity_router": (
-        "Router facile / difficile",
+        "Router per complessità",
         (
             "Valuta la difficoltà, sceglie il ramo e passa il modello da usare agli agenti o "
             "al nodo Risposta."
@@ -224,12 +248,12 @@ DESCRIPTIONS_IT = {
         "llm",
     ),
     "decision": (
-        "Decision model · Jev / Laya",
+        "Decisione AI (Jev / Laya)",
         "Decisioni tipizzate: scelta, probabilità sì/no o punteggio tramite Jev o Laya locale.",
         "llm",
     ),
     "agent_loop": (
-        "Loop agentico",
+        "Ciclo agentico (Loop)",
         (
             "Ripete lavoro con strumenti e verifica, passando risposta e feedback al ciclo "
             "successivo fino all’accettazione o al limite."
@@ -237,7 +261,7 @@ DESCRIPTIONS_IT = {
         "llm",
     ),
     "tools": (
-        "Strumenti locali",
+        "Strumenti & Script",
         "Tool integrati, script Python e funzioni personalizzate tramite endpoint HTTP.",
         "local",
     ),
@@ -248,58 +272,48 @@ DESCRIPTIONS_IT = {
     ),
     "tools_merge": ("Unisci strumenti", "Unisce due gruppi di strumenti o server MCP.", "local"),
     "evidence_merge": (
-        "Unisci risultati",
+        "Unisci fonti (Merge)",
         "Unisce e deduplica i chunk di due ricerche, anche su indici diversi.",
         "local",
     ),
     "answer_merge": (
-        "Seleziona risposta",
+        "Unisci rami risposta",
         "Usa la prima risposta disponibile dei rami del router (A, poi B).",
         "local",
     ),
     "condition": (
-        "Condizione",
+        "Condizione (If / Else)",
         "Instrada l'esecuzione usando un valore booleano rigoroso prodotto prima.",
         "local",
     ),
     "repeat": (
-        "Ripeti",
+        "Ciclo (Ripeti)",
         "Esegue un grafo interno entro un limite finché l'uscita booleana continua è vera.",
         "local",
     ),
 }
 
 CATEGORIES = {
-    "rag": ("RAG & Search", {"retrieve", "graph_retrieve", "self_rag"}),
-    "query": ("Query Expansion", {"rewrite", "multi_query", "hyde"}),
-    "results": ("Result Selection", {"rerank", "mmr"}),
-    "agents": ("Agents", {"agent", "react_agent", "reflection_agent", "graph_agent", "agent_loop"}),
-    "decisions": ("Routing & Decisions", {"router", "complexity_router", "decision"}),
-    "tools": ("Tools & Integrations", {"tools", "mcp_tools", "tools_merge", "http"}),
-    "pipeline": (
-        "Data & Composition",
-        {
-            "query",
-            "index_ref",
-            "context",
-            "generate",
-            "evidence_merge",
-            "answer_merge",
-            "python",
-            "condition",
-            "repeat",
-        },
+    "io": ("Input & Output", {"query", "index_ref", "generate", "answer_merge"}),
+    "query": ("Query Optimization", {"rewrite", "multi_query", "hyde"}),
+    "rag": ("Search & RAG", {"retrieve", "graph_retrieve", "self_rag"}),
+    "results": ("Selection & Context", {"rerank", "mmr", "evidence_merge", "context"}),
+    "agents": ("AI Agents", {"agent", "react_agent", "reflection_agent", "graph_agent", "agent_loop"}),
+    "decisions": (
+        "Routing & Flow Control",
+        {"router", "complexity_router", "decision", "condition", "repeat"},
     ),
+    "tools": ("Tools & Integrations", {"tools", "mcp_tools", "tools_merge", "python", "http"}),
 }
 
 CATEGORIES_IT = {
-    "rag": "Tipi di RAG e ricerca",
-    "query": "Espansione e miglioramento query",
-    "results": "Selezione dei risultati",
-    "agents": "Tipi di agenti",
-    "decisions": "Decisioni e routing",
-    "tools": "Strumenti e integrazioni",
-    "pipeline": "Dati e composizione",
+    "io": "Input & Output",
+    "query": "Ottimizzazione Query",
+    "rag": "Ricerca & RAG",
+    "results": "Selezione & Contesto",
+    "agents": "Agenti AI",
+    "decisions": "Routing & Controllo flusso",
+    "tools": "Strumenti & Integrazioni",
 }
 
 TEMPLATE_LABELS: dict[str, tuple[str, str]] = {
@@ -667,7 +681,10 @@ def execution_plan(
         errors.append(
             {
                 "code": "missing_document_filter",
-                "message": "Il filtro documento non è presente nella versione dell'indice selezionata",
+                "message": _tr_plan(
+                    "Il filtro documento non è presente nella versione dell'indice selezionata",
+                    "The document filter is not present in the selected index version",
+                ),
                 "node_id": retrieve_node.id,
             }
         )
@@ -686,7 +703,7 @@ def execution_plan(
     requires_dense = (
         requirements["chunk_vectors"] if requirements else config.mode != "bm25"
     ) or "mmr" in nodes
-    dense_ready, warnings = True, graph.compatibility_warnings()
+    dense_ready, warnings = True, graph.compatibility_warnings(locale=locale)
     if index is None:
         warnings.append(
             _tr_plan(
@@ -700,7 +717,12 @@ def execution_plan(
         if index is None:
             knowledge_ready = False
             knowledge_vectors_ready = False
-            warnings.append("Indicizza almeno un documento e prepara GraphRAG prima dell'esecuzione.")
+            warnings.append(
+                _tr_plan(
+                    "Indicizza almeno un documento e prepara GraphRAG prima dell'esecuzione.",
+                    "Index at least one document and prepare GraphRAG before running.",
+                )
+            )
         else:
             try:
                 knowledge = store.load_knowledge_graph(graph_config.knowledge_graph_id, index_id=index.id)
@@ -725,21 +747,34 @@ def execution_plan(
                         for key in ("search_modes", "seed_modes", "traversals", "chunk_modes")
                     ):
                         warnings.append(
-                            "Nessuna scelta agente disponibile: modifica politica o prepara gli indici"
+                            _tr_plan(
+                                "Nessuna scelta agente disponibile: modifica politica o prepara gli indici",
+                                "No agent choice available: adjust policy or prepare the indexes",
+                            )
                         )
                         knowledge_ready = False
                     else:
                         warnings.append(
-                            "Agent Graph effettua una decisione tramite il provider AI configurato; "
-                            "la scelta è registrata nella run"
+                            _tr_plan(
+                                "Agent Graph effettua una decisione tramite il provider AI configurato; "
+                                "la scelta è registrata nella run",
+                                "Graph Agent makes a routing decision via the configured AI provider; "
+                                "the choice is recorded in the run",
+                            )
                         )
                     if not agent_choices["graph_vectors_ready"]:
                         warnings.append(
-                            "Seed densi/ibridi esclusi dall'agente: embedding del grafo non pronti"
+                            _tr_plan(
+                                "Seed densi/ibridi esclusi dall'agente: embedding del grafo non pronti",
+                                "Dense/hybrid seeds excluded by agent: graph embeddings not ready",
+                            )
                         )
                     if not agent_choices["chunk_vectors_ready"]:
                         warnings.append(
-                            "Ricerca densa/ibrida sui chunk esclusa dall'agente: vettori non pronti"
+                            _tr_plan(
+                                "Ricerca densa/ibrida sui chunk esclusa dall'agente: vettori non pronti",
+                                "Dense/hybrid chunk search excluded by agent: vectors not ready",
+                            )
                         )
                 if requirements["graph_vectors"] and (not agent or agent.on_error == "manual"):
                     try:
@@ -769,7 +804,10 @@ def execution_plan(
         calls += conversation_memory["max_api_calls_estimate"]
         if not conversation_memory["within_budget"]:
             warnings.append(
-                "Memoria oltre il limite di chiamate embedding: riduci la storia o aumenta il limite"
+                _tr_plan(
+                    "Memoria oltre il limite di chiamate embedding: riduci la storia o aumenta il limite",
+                    "Memory exceeds the embedding call limit: shorten history or raise the limit",
+                )
             )
             knowledge_ready = False
     query_embeddings = (
@@ -784,7 +822,12 @@ def execution_plan(
         query_embeddings = adaptive_embeddings or (query_embeddings and agent.on_error == "manual")
     calls += variants if query_embeddings else 0
     if calls > max_api_calls:
-        warnings.append("Il numero massimo di richieste previsto supera il budget scelto")
+        warnings.append(
+            _tr_plan(
+                "Il numero massimo di richieste previsto supera il budget scelto",
+                "Estimated maximum API requests exceed the selected budget",
+            )
+        )
     if (
         "rerank" in nodes
         and "mmr" in nodes
@@ -794,7 +837,10 @@ def execution_plan(
         mmr_k = PARAMETERS["mmr"].model_validate(nodes["mmr"].parameters).top_k
         if rerank_k <= mmr_k:
             warnings.append(
-                "Per diversificare dopo il reranking, conviene dare a MMR più candidati del suo top-k"
+                _tr_plan(
+                    "Per diversificare dopo il reranking, conviene dare a MMR più candidati del suo top-k",
+                    "To diversify after reranking, give MMR more candidates than its top-k",
+                )
             )
     order_set = set(order)
     cap_warnings, provider_ready = validate_provider_capabilities(

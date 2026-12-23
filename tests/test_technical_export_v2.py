@@ -706,4 +706,93 @@ def test_technical_export_filters_to_only_used_components(tmp_path, counter):
     assert "### query —" in md
     assert "### generate —" in md
     assert "## Graph to rebuild" in md
+    assert "Verify both router branches" not in md
+    assert "Preserve chunk provenance" not in md
+
+
+def test_technical_export_local_only_parse_report_omits_vision_role(tmp_path, lab):
+    from raglab.providers import (
+        AIProviderProfile,
+        ProviderCapabilities,
+        RoleDefaults,
+        save_provider,
+        save_roles,
+    )
+
+    index, _, counter, _ = lab
+    local_doc = index.documents[0].model_copy(
+        update={
+            "name": "local_layout.pdf",
+            "format": "pdf",
+            "parse_report": {
+                "version": "pdf-v2",
+                "complete": True,
+                "config": ParseConfig(mode="layout", ocr="off", image_strategy="skip").model_dump(),
+            },
+        }
+    )
+    local_index = index.model_copy(update={"id": "b" * 64, "documents": (local_doc, *index.documents[1:])})
+
+    ws = tmp_path / "local-parse-ws"
+    client = TestClient(create_app(ws, counter=counter))
+    store = Store(ws)
+    store.save_index(local_index)
+    store.activate_index(local_index.id)
+
+    ollama_gen = save_provider(
+        store,
+        AIProviderProfile(
+            name="Ollama Gen",
+            kind="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+            capabilities=ProviderCapabilities(chat=True),
+        ),
+    )
+    unused_vision = save_provider(
+        store,
+        AIProviderProfile(
+            name="Unused Vision",
+            kind="openai_compatible",
+            base_url="http://127.0.0.1:9001/v1",
+            capabilities=ProviderCapabilities(vision=True),
+        ),
+    )
+    save_roles(
+        store,
+        RoleDefaults(
+            generation_provider_id=ollama_gen.id,
+            generation_model="llama3.2",
+            vision_provider_id=unused_vision.id,
+            vision_model="openai/gpt-4o",
+        ),
+    )
+
+    graph = Graph(
+        kind="query",
+        result_node="gen",
+        nodes=(
+            Node(id="q", type="query"),
+            Node(id="idx", type="index_ref", parameters={"index_id": local_index.id}),
+            Node(id="ret", type="retrieve", parameters={"mode": "bm25"}),
+            Node(id="ctx", type="context"),
+            Node(id="gen", type="generate"),
+        ),
+        edges=(
+            Edge(source="q", source_port="query", target="ret", target_port="query"),
+            Edge(source="idx", source_port="index", target="ret", target_port="index"),
+            Edge(source="ret", source_port="evidence", target="ctx", target_port="evidence"),
+            Edge(source="ctx", source_port="context", target="gen", target_port="context"),
+            Edge(source="q", source_port="query", target="gen", target_port="query"),
+        ),
+    )
+    res = client.post(
+        "/api/graphs/technical-export",
+        json={"name": "Local PDF", "graph": graph.model_dump(mode="json"), "index_id": local_index.id},
+    )
+    assert res.status_code == 200, res.text
+    md = res.json()["markdown"]
+    assert "Unused Vision" not in md
+    assert '"vision_model"' not in md.split("## Graph to rebuild")[0]
+    assert "Preserve chunk provenance" in md
+    assert "Verify both router branches" not in md
 

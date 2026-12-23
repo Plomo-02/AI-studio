@@ -24,7 +24,7 @@ export function passthroughNodesForGraph(graph: Graph) {
   return graph.nodes.filter(n => PASSTHROUGH_NODE_TYPES.has(n.type));
 }
 
-export type ExperimentMode = 'single_graph' | 'multi_graph';
+export type ExperimentMode = 'smart_search' | 'single_graph' | 'multi_graph';
 
 export type StructuralToggleInput = {
   node_id: string;
@@ -238,6 +238,7 @@ export function describeNoWinnerBanner(
 export type ExperimentRequestInput = {
   name: string;
   mode?: ExperimentMode;
+  smartBudget?: AutoTunePreset;
   graph: Graph;
   indexId: string;
   datasetId: string;
@@ -269,6 +270,7 @@ export function buildExperimentRequest(input: ExperimentRequestInput) {
   return {
     name: input.name,
     mode,
+    ...(mode === 'smart_search' ? { smart_budget: input.smartBudget ?? 'balanced' } : {}),
     graph: input.graph,
     index_id: input.indexId,
     dataset_id: input.datasetId,

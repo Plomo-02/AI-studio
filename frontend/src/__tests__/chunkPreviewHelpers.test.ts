@@ -51,8 +51,11 @@ describe('chunkPreviewHelpers', () => {
     ]);
     expect(summary).toEqual({ enrichedCount: 2, totalCount: 3 });
 
-    expect(formatContextualModeLabel('none')).toBe('Nessuno');
-    expect(formatContextualModeLabel('structural')).toBe('Strutturale (costo zero)');
-    expect(formatContextualModeLabel('llm')).toBe('LLM (contestuale)');
+    expect(formatContextualModeLabel('none')).toBe('None');
+    expect(formatContextualModeLabel('structural')).toBe('Structural (zero cost)');
+    expect(formatContextualModeLabel('llm')).toBe('LLM (contextual)');
+    expect(formatContextualModeLabel('none', 'it')).toBe('Nessuno');
+    expect(formatContextualModeLabel('structural', 'it')).toBe('Strutturale (costo zero)');
+    expect(formatContextualModeLabel('llm', 'it')).toBe('LLM (contestuale)');
   });
 });

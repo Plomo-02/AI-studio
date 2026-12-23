@@ -231,16 +231,17 @@ def main():
                         "google/gemini-embedding-2"
                     )
                 page.get_by_role("button", name="Open Flowgraph", exact=True).click()
+                page.get_by_role("button", name="Pipeline", exact=True).click()
                 page.get_by_label("Flowgraph templates", exact=True).select_option("conversational")
                 expect(page.locator('[data-node-kind="rewrite"]')).to_be_visible()
-                page.get_by_label("Flowgraph question", exact=True).fill("Bozza locale del workspace")
+                page.get_by_label("Quick Flowgraph question", exact=True).fill("Bozza locale del workspace")
                 page.wait_for_function(
                     "Object.keys(localStorage).some(k => k.startsWith('ragstudio.query-graph.v1') "
                     "&& localStorage.getItem(k).includes('Bozza locale del workspace'))"
                 )
                 page.reload(wait_until="networkidle")
                 page.get_by_role("button", name="Open Flowgraph", exact=True).click()
-                expect(page.get_by_label("Flowgraph question", exact=True)).to_have_value(
+                expect(page.get_by_label("Quick Flowgraph question", exact=True)).to_have_value(
                     "Bozza locale del workspace"
                 )
                 page.get_by_role("button", name="Open settings", exact=True).click()

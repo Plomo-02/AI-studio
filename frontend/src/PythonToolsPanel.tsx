@@ -235,7 +235,7 @@ export function PythonToolsPanel({
           <p className="muted-text">
             {tr('Strumenti Python isolati (python -I, env ripulito, directory temporanea).', 'Isolated Python tools (python -I, clean env, temp working dir).')}
           </p>
-          {allowLocalExecution !== true && (
+          {allowLocalExecution === false && (
             <p className="muted-text" role="note">
               {tr(
                 'Esecuzione locale disabilitata di default sulla piattaforma. Per eseguire o testare script Python custom, avvia il server con RAG_ALLOW_LOCAL_EXECUTION=1.',
@@ -367,7 +367,7 @@ export function PythonToolsPanel({
               <button
                 type="button"
                 className="secondary-button"
-                disabled={disabled || testBusy}
+                disabled={disabled || testBusy || allowLocalExecution === false}
                 onClick={runTest}
               >
                 {testBusy ? <LoaderCircle size={13} className="spin" /> : <Play size={13} />}

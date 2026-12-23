@@ -5,7 +5,7 @@ from raglab.api import create_app
 from raglab.embeddings import resolve_embedding_config
 from raglab.models import digest
 from raglab.pdf_models import Element, ParseConfig
-from raglab.providers import resolve_client_config
+from raglab.providers import builtin_openrouter_profile, resolve_client_config
 
 
 def test_single_workspace_exposes_no_auth_routes_and_enforces_security_headers(lab):
@@ -66,6 +66,106 @@ def test_validation_422_strips_input_and_never_reflects_secrets(lab):
         body = res.json()
         assert isinstance(body.get("detail"), list)
         assert all("input" not in item for item in body["detail"])
+
+
+def test_openrouter_discovery_discovers_and_preserves_rerank_capability(tmp_path, lab, monkeypatch):
+    _, store, counter, _ = lab
+    app = create_app(store.root, counter=counter)
+
+    def handler_with_rerank(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/rerank/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "qwen/qwen3-reranker-8b",
+                            "name": "Qwen3 Reranker 8B",
+                            "context_length": 32768,
+                            "architecture": {"output_modalities": ["rerank"]},
+                        },
+                        {
+                            "id": "baai/bge-reranker-v2-m3",
+                            "name": "BGE Reranker v2 m3",
+                            "context_length": 8192,
+                        },
+                    ]
+                },
+            )
+        if request.url.path.endswith("/embeddings/models"):
+            return httpx.Response(200, json={"data": []})
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "openai/gpt-4o-mini", "name": "GPT-4o Mini"}]},
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr("raglab.providers._DEFAULT_TRANSPORT", httpx.MockTransport(handler_with_rerank))
+    client = TestClient(app)
+
+    discovered = client.post("/api/providers/openrouter/test", json={})
+    assert discovered.status_code == 200, discovered.text
+    body = discovered.json()
+    assert body["ok"] is True
+    assert body["capabilities"]["rerank"] is True
+
+    by_id = {m["id"]: m for m in body["models"]}
+    for rerank_id in ("qwen/qwen3-reranker-8b", "baai/bge-reranker-v2-m3"):
+        assert rerank_id in by_id
+        assert by_id[rerank_id]["capabilities"]["rerank"] is True
+        assert by_id[rerank_id]["capabilities"]["embeddings"] is False
+        assert by_id[rerank_id]["capabilities"]["chat"] is False
+
+    graph = {
+        "schema_version": 1,
+        "kind": "query",
+        "nodes": [
+            {"id": "query", "type": "query", "parameters": {}},
+            {"id": "index", "type": "index_ref", "parameters": {}},
+            {"id": "retrieve", "type": "retrieve", "parameters": {"mode": "bm25"}},
+            {
+                "id": "rerank",
+                "type": "rerank",
+                "parameters": {"mode": "api_rerank", "provider_id": None},
+            },
+            {"id": "context", "type": "context", "parameters": {}},
+            {"id": "generate", "type": "generate", "parameters": {}},
+        ],
+        "edges": [
+            {"source": "query", "source_port": "query", "target": "retrieve", "target_port": "query"},
+            {"source": "index", "source_port": "index", "target": "retrieve", "target_port": "index"},
+            {"source": "retrieve", "source_port": "evidence", "target": "rerank", "target_port": "evidence"},
+            {"source": "query", "source_port": "query", "target": "rerank", "target_port": "query"},
+            {"source": "rerank", "source_port": "evidence", "target": "context", "target_port": "evidence"},
+            {"source": "context", "source_port": "context", "target": "generate", "target_port": "context"},
+            {"source": "query", "source_port": "query", "target": "generate", "target_port": "query"},
+        ],
+    }
+    validated = client.post(
+        "/api/graphs/validate",
+        json={"graph": graph, "generate": False, "locale": "en"},
+    )
+    assert validated.status_code == 200, validated.text
+    assert validated.json()["can_run"] is True
+    assert "does not support /rerank" not in "\n".join(validated.json()["warnings"])
+
+    def handler_without_rerank_endpoint(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "openai/gpt-4o-mini", "name": "GPT-4o Mini"}]},
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        "raglab.providers._DEFAULT_TRANSPORT",
+        httpx.MockTransport(handler_without_rerank_endpoint),
+    )
+    fallback = client.post("/api/providers/openrouter/test", json={})
+    assert fallback.status_code == 200, fallback.text
+    assert fallback.json()["capabilities"]["rerank"] is True
+    assert builtin_openrouter_profile(store).capabilities.rerank is True
 
 
 def test_workspace_ai_settings_openrouter_embedding_discovery_and_vision_role(tmp_path, lab, monkeypatch):

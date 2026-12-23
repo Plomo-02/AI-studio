@@ -30,19 +30,23 @@ describe('onboardingBanner', () => {
     expect(resolveOnboardingReason({ section: 'settings', hasIndex: false, llmConfigured: false })).toBeNull();
   });
 
-  it('persists dismissal keyed by reason and shows again when the reason changes', () => {
+  it('persists a set of dismissed reasons and avoids whack-a-mole loops when missing-both is dismissed', () => {
     const storage = createMemoryStorage();
     expect(isOnboardingDismissed('missing-both', storage)).toBe(false);
 
     dismissOnboarding('missing-both', storage);
-    expect(storage.store.get(ONBOARDING_DISMISSED_STORAGE_KEY)).toBe('missing-both');
+    expect(JSON.parse(storage.store.get(ONBOARDING_DISMISSED_STORAGE_KEY) ?? '[]')).toContain('missing-both');
     expect(isOnboardingDismissed('missing-both', storage)).toBe(true);
-    expect(isOnboardingDismissed('missing-provider', storage)).toBe(false);
-    expect(isOnboardingDismissed('missing-index', storage)).toBe(false);
-
-    dismissOnboarding('missing-provider', storage);
     expect(isOnboardingDismissed('missing-provider', storage)).toBe(true);
-    expect(isOnboardingDismissed('missing-both', storage)).toBe(false);
+    expect(isOnboardingDismissed('missing-index', storage)).toBe(true);
+
+    const storage2 = createMemoryStorage();
+    dismissOnboarding('missing-provider', storage2);
+    expect(isOnboardingDismissed('missing-provider', storage2)).toBe(true);
+    expect(isOnboardingDismissed('missing-index', storage2)).toBe(false);
+    dismissOnboarding('missing-index', storage2);
+    expect(isOnboardingDismissed('missing-provider', storage2)).toBe(true);
+    expect(isOnboardingDismissed('missing-index', storage2)).toBe(true);
   });
 
   it('falls back safely when storage is unavailable or throws', () => {

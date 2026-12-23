@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bot, Check, Cpu, Plus, RefreshCw, Sparkles, Trash2, Wrench } from 'lucide-react';
 import { api } from './api';
+import { EndpointTools } from './EndpointTools';
 import { MCPConnections } from './MCPConnections';
 import { invalidateProviderCache } from './ProviderOverrideField';
 import { ProviderProfilesPanel } from './ProviderProfilesPanel';
@@ -33,6 +34,7 @@ export function SetupPanel({
 
   // Centralized MCP preview state for SetupPanel management
   const [mcpSelection, setMcpSelection] = useState<Record<string, unknown>>({});
+  const [endpointSelection, setEndpointSelection] = useState<string[]>([]);
 
   // Centralized Jev/Laya decision connections state
   const [decisionConnections, setDecisionConnections] = useState<DecisionConnection[]>([]);
@@ -162,12 +164,11 @@ export function SetupPanel({
       <section className="panel setup-card">
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">{tr('02 / STRUMENTI E SKILL', '02 / TOOLS & SKILLS')}</span>
-            <h2>{tr('MCP, Script Python, Skill e Decision Model.', 'MCP, Python Scripts, Skills & Decision Models.')}</h2>
+            <h2>{tr('Strumenti & Skill', 'Tools & Skills')}</h2>
             <p>
               {tr(
-                'Configura qui i server MCP (HTTP o locale stdio), gli script Python custom, la libreria Skill SKILL.md e i Decision Model Jev/Laya usati dai nodi del Flowgraph.',
-                'Configure MCP servers (HTTP or local stdio), custom Python tools, SKILL.md library, and Jev/Laya decision models used by Flowgraph nodes.',
+                'Configura server MCP (HTTP o locale stdio), script Python custom, libreria Skill e Decision Model.',
+                'Configure MCP servers (HTTP or local stdio), custom Python tools, SKILL.md library, and decision models.',
               )}
             </p>
           </div>
@@ -176,10 +177,18 @@ export function SetupPanel({
           <div className="setup-subpanel">
             <h3>{tr('Server MCP (HTTP & stdio)', 'MCP Servers (HTTP & stdio)')}</h3>
             <MCPConnections
+              mode="registry"
               value={mcpSelection}
               onChange={(key, val) => setMcpSelection(prev => ({ ...prev, [key]: val }))}
               disabled={disabled}
               allowLocalExecution={allowLocalExecution}
+            />
+          </div>
+          <div className="setup-subpanel">
+            <EndpointTools
+              selected={endpointSelection}
+              onChange={setEndpointSelection}
+              disabled={disabled}
             />
           </div>
           <div className="setup-subpanel">
@@ -342,11 +351,10 @@ export function SetupPanel({
       <section className="panel setup-card">
         <div className="setup-heading">
           <div>
-            <span className="eyebrow">{tr('01 / FUNZIONALITÀ SPERIMENTALI', '01 / EXPERIMENTAL FEATURES')}</span>
-            <h2>{tr('Consulente di progetto.', 'Project Advisor.')}</h2>
+            <h2>{tr('Funzionalità sperimentali', 'Experimental features')}</h2>
             <p>
               {tr(
-                'Lo sviluppo del Consulente multi-agente è temporaneamente in pausa. Puoi riattivarlo nella barra laterale quando vuoi consultare gli esperti teorici.',
+                'Lo sviluppo del Consulente multi-agente è temporaneamente in pausa. Puoi mostrarlo nella barra laterale quando vuoi consultarlo.',
                 'Multi-agent Advisor development is currently paused. Toggle it on to show it in the left sidebar.',
               )}
             </p>

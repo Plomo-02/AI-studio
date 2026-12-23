@@ -6,6 +6,7 @@ import {
   graphSignature,
   incompatibleRevisionEdges,
   insertOptional,
+  insertQuestionNode,
   isGraphDirty,
   normalizeGraph,
   PASS_THROUGH_KINDS,
@@ -447,5 +448,142 @@ describe('GraphFlow pure projection helpers', () => {
     expect(issues).toHaveLength(1);
     expect(issues[0].message).toContain('agent.result → answer.data');
     expect(issues[0].message).toContain('Query → Data');
+  });
+});
+
+describe('insertQuestionNode', () => {
+  const queryDef: NodeDefinition = {
+    ...def('query'),
+    outputs: { query: 'Query' },
+  };
+  const generateDef: NodeDefinition = {
+    ...def('generate'),
+    inputs: { query: 'Query', context: 'Context' },
+    outputs: { answer: 'Answer' },
+  };
+  const rewriteDef: NodeDefinition = {
+    ...def('rewrite'),
+    inputs: { query: 'Query' },
+    outputs: { query: 'Query' },
+  };
+  const retrieveDef: NodeDefinition = {
+    ...def('retrieve'),
+    inputs: { query: 'Query', index: 'IndexRef' },
+    outputs: { evidence: 'Evidence[]' },
+  };
+  const defs = [queryDef, generateDef, rewriteDef, retrieveDef];
+
+  it('inserts a query node 320px left of a standalone generate node and wires it', () => {
+    const graph: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'generate',
+      layout: { generate: { x: 500, y: 200 } },
+      nodes: [node('generate')],
+      edges: [],
+    };
+
+    const res = insertQuestionNode(graph, defs);
+    expect(res.created).toBe(true);
+    expect(res.nodeId).toBe('query');
+    expect(res.connectedTargets).toEqual(['generate']);
+    expect(res.graph.nodes.map(n => n.id)).toEqual(['generate', 'query']);
+    expect(res.graph.edges).toEqual([edge('query', 'query', 'generate', 'query')]);
+    expect(res.graph.layout.query).toEqual({ x: 180, y: 200 });
+    expect(graph.nodes).toHaveLength(1);
+    expect(graph.edges).toHaveLength(0);
+  });
+
+  it('connects only to unconnected query ports and skips already-wired query inputs', () => {
+    const graph: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'generate',
+      layout: {
+        rewrite: { x: 400, y: 120 },
+        retrieve: { x: 700, y: 120 },
+        generate: { x: 1000, y: 120 },
+      },
+      nodes: [node('rewrite'), node('retrieve'), node('generate')],
+      edges: [edge('rewrite', 'query', 'retrieve', 'query')],
+    };
+
+    const res = insertQuestionNode(graph, defs);
+    expect(res.created).toBe(true);
+    expect(res.connectedTargets).toEqual(['rewrite', 'generate']);
+    expect(res.graph.edges).toEqual([
+      edge('rewrite', 'query', 'retrieve', 'query'),
+      edge('query', 'query', 'rewrite', 'query'),
+      edge('query', 'query', 'generate', 'query'),
+    ]);
+    expect(res.graph.layout.query).toEqual({ x: 80, y: 120 });
+  });
+
+  it('reuses an existing disconnected query node without creating a duplicate', () => {
+    const graph: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'generate',
+      layout: { query: { x: 40, y: 40 }, generate: { x: 420, y: 80 } },
+      nodes: [node('query'), node('generate')],
+      edges: [],
+    };
+
+    const res = insertQuestionNode(graph, defs);
+    expect(res.created).toBe(false);
+    expect(res.nodeId).toBe('query');
+    expect(res.connectedTargets).toEqual(['generate']);
+    expect(res.graph.nodes).toHaveLength(2);
+    expect(res.graph.edges).toEqual([edge('query', 'query', 'generate', 'query')]);
+    expect(res.graph.layout).toBe(graph.layout);
+  });
+
+  it('handles an empty graph using fallbackPosition', () => {
+    const graph: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      layout: {},
+      nodes: [],
+      edges: [],
+    };
+
+    const res = insertQuestionNode(graph, defs, { x: 240.4, y: 150.6 });
+    expect(res.created).toBe(true);
+    expect(res.nodeId).toBe('query');
+    expect(res.connectedTargets).toEqual([]);
+    expect(res.graph.nodes.map(n => n.id)).toEqual(['query']);
+    expect(res.graph.edges).toEqual([]);
+    expect(res.graph.layout.query).toEqual({ x: 240, y: 151 });
+  });
+
+  it('skips standalone python nodes with empty bindings and wires query-bound python nodes', () => {
+    const pythonDef: NodeDefinition = {
+      ...def('python'),
+      inputs: { query: 'Query', data: 'Data', previous: 'Answer' },
+      outputs: { data: 'Data' },
+    };
+    const graph: Graph = {
+      schema_version: 1,
+      kind: 'query',
+      result_node: 'generate',
+      layout: {
+        py_standalone: { x: 200, y: 80 },
+        py_bound: { x: 200, y: 260 },
+        generate: { x: 600, y: 160 },
+      },
+      nodes: [
+        node('py_standalone', 'python', { bindings: {} }),
+        node('py_bound', 'python', { bindings: { question: { port: 'query', path: 'effective' } } }),
+        node('generate'),
+      ],
+      edges: [],
+    };
+
+    const res = insertQuestionNode(graph, [...defs, pythonDef]);
+    expect(res.connectedTargets).toEqual(['py_bound', 'generate']);
+    expect(res.graph.edges).toEqual([
+      edge('query', 'query', 'py_bound', 'query'),
+      edge('query', 'query', 'generate', 'query'),
+    ]);
   });
 });

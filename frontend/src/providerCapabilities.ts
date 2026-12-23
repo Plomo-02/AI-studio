@@ -51,6 +51,8 @@ export type WorkspaceAISettings = {
   embedding_multimodal_mode: 'text' | 'image' | 'joint';
   embedding_query_template: string | null;
   embedding_send_dimensions: boolean;
+  embedding_max_calls?: number | null;
+  embedding_max_tokens?: number | null;
 };
 
 export const DEFAULT_WORKSPACE_AI_SETTINGS: WorkspaceAISettings = {
@@ -62,6 +64,8 @@ export const DEFAULT_WORKSPACE_AI_SETTINGS: WorkspaceAISettings = {
   embedding_multimodal_mode: 'text',
   embedding_query_template: null,
   embedding_send_dimensions: false,
+  embedding_max_calls: null,
+  embedding_max_tokens: null,
 };
 
 export const CAPABILITY_LABELS: Record<ProviderCapabilityKey, string> = {
@@ -148,7 +152,7 @@ export function providerToPickerItems(
       badge: PROVIDER_KIND_LABELS[profile.kind],
       badgeTone: profile.kind === 'openrouter' ? 'default' : profile.kind === 'ollama' ? 'green' : 'purple',
       description: profile.base_url,
-      meta: activeCaps.length > 0 ? activeCaps.join(' · ') : 'Nessuna capacità attiva',
+      meta: activeCaps.length > 0 ? activeCaps.join(' · ') : 'No active capabilities',
       keywords: [profile.kind, profile.base_url, ...activeCaps],
       disabled: !supportsRequired,
     };
@@ -191,7 +195,7 @@ export function discoveredModelsToPickerItems(
               : 'default',
       meta: [
         allCaps.join(' · '),
-        model.context_length ? `${model.context_length.toLocaleString('it-IT')} ctx` : null,
+        model.context_length ? `${model.context_length.toLocaleString('en-US')} ctx` : null,
       ]
         .filter(Boolean)
         .join(' · '),

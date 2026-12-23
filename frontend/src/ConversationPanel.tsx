@@ -123,7 +123,7 @@ export function ConversationPanel({
           revision: session.revision,
         }),
       );
-      setNotice('Memoria salvata.');
+      setNotice(tr('Memoria salvata.', 'Memory saved.'));
     } catch (e) {
       setError((e as Error).message);
     } finally {

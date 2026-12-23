@@ -310,13 +310,21 @@ class Graph(Contract):
                 if node.type == "condition" and not _allow_control:
                     add_error(
                         "condition_scope_only",
-                        "Condition nodes are only available inside strategy graphs",
+                        _msg(
+                            locale,
+                            "I nodi Condition sono disponibili solo nei grafi di strategia",
+                            "Condition nodes are only available inside strategy graphs",
+                        ),
                         node.id,
                     )
                 if node.type == "repeat" and not _allow_control:
                     add_error(
                         "repeat_scope_only",
-                        "Repeat nodes are only available inside strategy graphs",
+                        _msg(
+                            locale,
+                            "I nodi Repeat sono disponibili solo nei grafi di strategia",
+                            "Repeat nodes are only available inside strategy graphs",
+                        ),
                         node.id,
                     )
                 validate_node_params(node)
@@ -330,14 +338,26 @@ class Graph(Contract):
             except ValidationError:
                 continue
             if node.type == "http" and not configured.endpoint_id:
-                add_error("missing_endpoint", f"{node.id}: seleziona un endpoint HTTP", node.id)
+                add_error(
+                    "missing_endpoint",
+                    _msg(
+                        locale,
+                        f"{node.id}: seleziona un endpoint HTTP",
+                        f"{node.id}: select an HTTP endpoint",
+                    ),
+                    node.id,
+                )
             connected = {e.target_port for e in self.edges if e.target == node.id}
             connected.update((external_inputs or {}).get(node.id, {}))
             for name, binding in configured.bindings.items():
                 if binding.port not in connected:
                     add_error(
                         "missing_python_binding",
-                        f"{node.id}: binding '{name}' requires connected input {binding.port}",
+                        _msg(
+                            locale,
+                            f"{node.id}: il binding '{name}' richiede l'ingresso {binding.port} collegato",
+                            f"{node.id}: binding '{name}' requires connected input {binding.port}",
+                        ),
                         node.id,
                     )
 
@@ -348,12 +368,24 @@ class Graph(Contract):
                 config = node_parameter_model(node.type).model_validate(node.parameters)
                 strategy = Graph.model_validate(config.strategy_graph)
             except (ValidationError, ValueError) as error:
-                add_error("invalid_strategy", f"{node.id}: strategia non valida ({error})", node.id)
+                add_error(
+                    "invalid_strategy",
+                    _msg(
+                        locale,
+                        f"{node.id}: strategia non valida ({error})",
+                        f"{node.id}: invalid strategy ({error})",
+                    ),
+                    node.id,
+                )
                 continue
             if _strategy_depth >= 3:
                 add_error(
                     "strategy_depth_limit",
-                    f"{node.id}: profondità massima delle strategie annidate raggiunta",
+                    _msg(
+                        locale,
+                        f"{node.id}: profondità massima delle strategie annidate raggiunta",
+                        f"{node.id}: maximum nested strategy depth reached",
+                    ),
                     node.id,
                 )
                 continue
@@ -364,7 +396,11 @@ class Graph(Contract):
                 if outer_port not in outer_inputs:
                     add_error(
                         "unknown_strategy_input",
-                        f"{node.id}: input esterno sconosciuto {outer_port}",
+                        _msg(
+                            locale,
+                            f"{node.id}: input esterno sconosciuto {outer_port}",
+                            f"{node.id}: unknown external input {outer_port}",
+                        ),
                         node.id,
                     )
                     continue
@@ -372,7 +408,11 @@ class Graph(Contract):
                 if target is None:
                     add_error(
                         "missing_strategy_input_node",
-                        f"{node.id}: manca {endpoint.node_id}.{endpoint.port}",
+                        _msg(
+                            locale,
+                            f"{node.id}: manca {endpoint.node_id}.{endpoint.port}",
+                            f"{node.id}: missing {endpoint.node_id}.{endpoint.port}",
+                        ),
                         node.id,
                     )
                     continue
@@ -380,7 +420,11 @@ class Graph(Contract):
                 if target_type is None:
                     add_error(
                         "unknown_strategy_input",
-                        f"{node.id}: input interno sconosciuto {endpoint.node_id}.{endpoint.port}",
+                        _msg(
+                            locale,
+                            f"{node.id}: input interno sconosciuto {endpoint.node_id}.{endpoint.port}",
+                            f"{node.id}: unknown inner input {endpoint.node_id}.{endpoint.port}",
+                        ),
                         node.id,
                     )
                     continue
@@ -388,7 +432,13 @@ class Graph(Contract):
                 if endpoint.port in target_bindings:
                     add_error(
                         "duplicate_strategy_input",
-                        f"{node.id}: più ingressi esterni puntano a {endpoint.node_id}.{endpoint.port}",
+                        _msg(
+                            locale,
+                            f"{node.id}: più ingressi esterni puntano a "
+                            f"{endpoint.node_id}.{endpoint.port}",
+                            f"{node.id}: multiple external inputs target "
+                            f"{endpoint.node_id}.{endpoint.port}",
+                        ),
                         node.id,
                     )
                     continue
@@ -396,15 +446,24 @@ class Graph(Contract):
                 if not compatible_port_types(outer_inputs[outer_port], target_type):
                     add_error(
                         "incompatible_strategy_input",
-                        f"{node.id}: {outer_port} ({outer_inputs[outer_port]}) non è compatibile "
-                        f"con {endpoint.node_id}.{endpoint.port} ({target_type})",
+                        _msg(
+                            locale,
+                            f"{node.id}: {outer_port} ({outer_inputs[outer_port]}) non è compatibile "
+                            f"con {endpoint.node_id}.{endpoint.port} ({target_type})",
+                            f"{node.id}: {outer_port} ({outer_inputs[outer_port]}) is incompatible "
+                            f"with {endpoint.node_id}.{endpoint.port} ({target_type})",
+                        ),
                         node.id,
                     )
             for outer_port, endpoint in config.strategy_outputs.items():
                 if outer_port not in outer_outputs:
                     add_error(
                         "unknown_strategy_output",
-                        f"{node.id}: uscita esterna sconosciuta {outer_port}",
+                        _msg(
+                            locale,
+                            f"{node.id}: uscita esterna sconosciuta {outer_port}",
+                            f"{node.id}: unknown external output {outer_port}",
+                        ),
                         node.id,
                     )
                     continue
@@ -417,21 +476,34 @@ class Graph(Contract):
                 if source_type is None:
                     add_error(
                         "unknown_strategy_output",
-                        f"{node.id}: uscita interna sconosciuta {endpoint.node_id}.{endpoint.port}",
+                        _msg(
+                            locale,
+                            f"{node.id}: uscita interna sconosciuta {endpoint.node_id}.{endpoint.port}",
+                            f"{node.id}: unknown inner output {endpoint.node_id}.{endpoint.port}",
+                        ),
                         node.id,
                     )
                 elif not compatible_port_types(source_type, outer_outputs[outer_port]):
                     add_error(
                         "incompatible_strategy_output",
-                        f"{node.id}: {endpoint.node_id}.{endpoint.port} ({source_type}) non è "
-                        f"compatibile con {outer_port} ({outer_outputs[outer_port]})",
+                        _msg(
+                            locale,
+                            f"{node.id}: {endpoint.node_id}.{endpoint.port} ({source_type}) non è "
+                            f"compatibile con {outer_port} ({outer_outputs[outer_port]})",
+                            f"{node.id}: {endpoint.node_id}.{endpoint.port} ({source_type}) is "
+                            f"incompatible with {outer_port} ({outer_outputs[outer_port]})",
+                        ),
                         node.id,
                     )
             answer_binding = config.strategy_outputs.get("answer")
             if answer_binding and strategy.result_node != answer_binding.node_id:
                 add_error(
                     "invalid_strategy_result",
-                    f"{node.id}: l'uscita answer deve provenire dal nodo risultato interno",
+                    _msg(
+                        locale,
+                        f"{node.id}: l'uscita answer deve provenire dal nodo risultato interno",
+                        f"{node.id}: the answer output must come from the inner result node",
+                    ),
                     node.id,
                 )
             _, inner_errors = strategy.validate_detailed(
@@ -457,12 +529,24 @@ class Graph(Contract):
                 config = node_parameter_model("repeat").model_validate(node.parameters)
                 body = Graph.model_validate(config.body_graph)
             except (ValidationError, ValueError) as error:
-                add_error("invalid_repeat", f"{node.id}: body graph is invalid ({error})", node.id)
+                add_error(
+                    "invalid_repeat",
+                    _msg(
+                        locale,
+                        f"{node.id}: il grafo body non è valido ({error})",
+                        f"{node.id}: body graph is invalid ({error})",
+                    ),
+                    node.id,
+                )
                 continue
             if _strategy_depth >= 3:
                 add_error(
                     "strategy_depth_limit",
-                    f"{node.id}: maximum nested strategy depth reached",
+                    _msg(
+                        locale,
+                        f"{node.id}: profondità massima delle strategie annidate raggiunta",
+                        f"{node.id}: maximum nested strategy depth reached",
+                    ),
                     node.id,
                 )
                 continue
@@ -485,7 +569,12 @@ class Graph(Contract):
                 if target_type is None:
                     add_error(
                         "invalid_repeat_input",
-                        f"{repeat_node.id}: unknown body input {endpoint.node_id}.{endpoint.port}",
+                        _msg(
+                            locale,
+                            f"{repeat_node.id}: input body sconosciuto "
+                            f"{endpoint.node_id}.{endpoint.port}",
+                            f"{repeat_node.id}: unknown body input {endpoint.node_id}.{endpoint.port}",
+                        ),
                         repeat_node.id,
                     )
                     return
@@ -493,7 +582,13 @@ class Graph(Contract):
                 if endpoint.port in target_bindings:
                     add_error(
                         "duplicate_repeat_input",
-                        f"{repeat_node.id}: multiple inputs target {endpoint.node_id}.{endpoint.port}",
+                        _msg(
+                            locale,
+                            f"{repeat_node.id}: più ingressi puntano a "
+                            f"{endpoint.node_id}.{endpoint.port}",
+                            f"{repeat_node.id}: multiple inputs target "
+                            f"{endpoint.node_id}.{endpoint.port}",
+                        ),
                         repeat_node.id,
                     )
                     return
@@ -501,15 +596,28 @@ class Graph(Contract):
                 if not compatible_port_types(port_type, target_type):
                     add_error(
                         "incompatible_repeat_input",
-                        f"{repeat_node.id}: {label} ({port_type}) is incompatible with "
-                        f"{endpoint.node_id}.{endpoint.port} ({target_type})",
+                        _msg(
+                            locale,
+                            f"{repeat_node.id}: {label} ({port_type}) non è compatibile con "
+                            f"{endpoint.node_id}.{endpoint.port} ({target_type})",
+                            f"{repeat_node.id}: {label} ({port_type}) is incompatible with "
+                            f"{endpoint.node_id}.{endpoint.port} ({target_type})",
+                        ),
                         repeat_node.id,
                     )
 
             for outer_port, endpoint in config.inputs.items():
                 source_type = outer_inputs.get(outer_port)
                 if source_type is None:
-                    add_error("unknown_repeat_input", f"{node.id}: unknown input {outer_port}", node.id)
+                    add_error(
+                        "unknown_repeat_input",
+                        _msg(
+                            locale,
+                            f"{node.id}: input sconosciuto {outer_port}",
+                            f"{node.id}: unknown input {outer_port}",
+                        ),
+                        node.id,
+                    )
                     continue
                 input_endpoint(outer_port, endpoint, source_type)
             input_endpoint("state", config.state_input, "Data")
@@ -525,14 +633,25 @@ class Graph(Contract):
                 if target_type is None or source_type is None:
                     add_error(
                         "unknown_repeat_output",
-                        f"{node.id}: unknown output {endpoint.node_id}.{endpoint.port} -> {outer_port}",
+                        _msg(
+                            locale,
+                            f"{node.id}: uscita sconosciuta "
+                            f"{endpoint.node_id}.{endpoint.port} -> {outer_port}",
+                            f"{node.id}: unknown output "
+                            f"{endpoint.node_id}.{endpoint.port} -> {outer_port}",
+                        ),
                         node.id,
                     )
                 elif not compatible_port_types(source_type, target_type):
                     add_error(
                         "incompatible_repeat_output",
-                        f"{node.id}: {endpoint.node_id}.{endpoint.port} ({source_type}) is incompatible "
-                        f"with {outer_port} ({target_type})",
+                        _msg(
+                            locale,
+                            f"{node.id}: {endpoint.node_id}.{endpoint.port} ({source_type}) non è "
+                            f"compatibile con {outer_port} ({target_type})",
+                            f"{node.id}: {endpoint.node_id}.{endpoint.port} ({source_type}) is "
+                            f"incompatible with {outer_port} ({target_type})",
+                        ),
                         node.id,
                     )
             state_node = body_nodes.get(config.state_output.node_id)
@@ -542,7 +661,15 @@ class Graph(Contract):
                 else None
             )
             if state_type is None or not compatible_port_types(state_type, "Data"):
-                add_error("invalid_repeat_state", f"{node.id}: state_output must be JSON-compatible", node.id)
+                add_error(
+                    "invalid_repeat_state",
+                    _msg(
+                        locale,
+                        f"{node.id}: state_output deve essere compatibile con JSON",
+                        f"{node.id}: state_output must be JSON-compatible",
+                    ),
+                    node.id,
+                )
             continue_node = body_nodes.get(config.continue_output.node_id)
             continue_type = (
                 node_ports(continue_node, body.kind, allow_control=True)[1].get(config.continue_output.port)
@@ -550,7 +677,15 @@ class Graph(Contract):
                 else None
             )
             if continue_type != "Boolean":
-                add_error("invalid_repeat_condition", f"{node.id}: continue_output must be Boolean", node.id)
+                add_error(
+                    "invalid_repeat_condition",
+                    _msg(
+                        locale,
+                        f"{node.id}: continue_output deve essere Boolean",
+                        f"{node.id}: continue_output must be Boolean",
+                    ),
+                    node.id,
+                )
             _, body_errors = body.validate_detailed(
                 locale=locale,
                 external_inputs=inner_external,
@@ -934,7 +1069,35 @@ class Graph(Contract):
         return active_order, errors
 
 
-def graph_requires_index(graph: Graph, active_ids: set[str] | None = None) -> bool:
+_INDEX_TOOL_NAMES = {"search", "read_document"}
+
+
+def _nested_subgraphs(node: Node) -> list[Graph]:
+    """Return validated nested strategy/repeat graphs referenced by a node."""
+    params = node.parameters or {}
+    nested: list[Graph] = []
+    for key in ("strategy_graph", "body_graph"):
+        raw = params.get(key)
+        if raw:
+            try:
+                nested.append(Graph.model_validate(raw))
+            except (ValidationError, ValueError):
+                continue
+    return nested
+
+
+def _tools_require_index(tools_node: Node) -> bool:
+    """Return True if a tools node exposes workspace-index tools."""
+    raw = (tools_node.parameters or {}).get("enabled")
+    enabled = raw if isinstance(raw, (list, tuple, set)) else ["search", "read_document", "calculator"]
+    return bool(set(enabled) & _INDEX_TOOL_NAMES)
+
+
+def graph_requires_index(
+    graph: Graph,
+    active_ids: set[str] | None = None,
+    _depth: int = 0,
+) -> bool:
     """Return True iff executing the active slice of `graph` requires a workspace/node document index."""
     if active_ids is None:
         order, _ = graph.validate_detailed()
@@ -948,24 +1111,57 @@ def graph_requires_index(graph: Graph, active_ids: set[str] | None = None) -> bo
         "mmr",
         "context",
     }
+    by_id = {n.id: n for n in graph.nodes}
     for node in graph.nodes:
         if node.id not in active_ids:
             continue
         if node.type in index_node_types:
             return True
-        if node.type in AGENTS and any(
-            e.target == node.id and e.target_port == "index" for e in graph.edges
-        ):
-            return True
+        if node.type in AGENTS:
+            if any(e.target == node.id and e.target_port == "index" for e in graph.edges):
+                return True
+            for e in graph.edges:
+                if e.target == node.id and e.target_port == "tools":
+                    tools_node = by_id.get(e.source)
+                    if (
+                        tools_node is not None
+                        and tools_node.type == "tools"
+                        and _tools_require_index(tools_node)
+                    ):
+                        return True
+            inline = (node.parameters or {}).get("inline_tools")
+            if isinstance(inline, dict):
+                inline_enabled = inline.get("enabled")
+                if isinstance(inline_enabled, (list, tuple, set)) and (
+                    set(inline_enabled) & _INDEX_TOOL_NAMES
+                ):
+                    return True
+        if _depth < 4:
+            for sub in _nested_subgraphs(node):
+                if graph_requires_index(sub, _depth=_depth + 1):
+                    return True
     return False
 
 
-def graph_requires_question(graph: Graph, active_ids: set[str] | None = None) -> bool:
+def graph_requires_question(
+    graph: Graph,
+    active_ids: set[str] | None = None,
+    _depth: int = 0,
+) -> bool:
     """Return True iff executing the active slice of `graph` consumes a user question node."""
     if active_ids is None:
         order, _ = graph.validate_detailed()
         active_ids = set(order) if order else {n.id for n in graph.nodes}
-    return any(n.id in active_ids and n.type == "query" for n in graph.nodes)
+    for node in graph.nodes:
+        if node.id not in active_ids:
+            continue
+        if node.type == "query":
+            return True
+        if _depth < 4:
+            for sub in _nested_subgraphs(node):
+                if graph_requires_question(sub, _depth=_depth + 1):
+                    return True
+    return False
 
 
 def node_requires_llm(node: Node, *, generate: bool = True) -> bool:

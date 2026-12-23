@@ -14,6 +14,7 @@ from raglab.agent_models import (
     ToolsConfig,
     output_node,
 )
+from raglab.agent_prompts import extract_prompt_variables
 from raglab.agent_tools import connection
 from raglab.embeddings import read_vectors
 from raglab.endpoint_tools import call_endpoint, endpoint, resolve_endpoint_revision
@@ -532,6 +533,64 @@ def execution_plan(
                     and policy.strategy in {"retrieval", "hybrid"}
                     and policy.retrieval_mode != "bm25"
                 )
+            if config.user_prompt.strip():
+                has_query = any(e.target == node.id and e.target_port == "query" for e in graph.edges)
+                has_previous = any(e.target == node.id and e.target_port == "previous" for e in graph.edges)
+                has_evidence = any(e.target == node.id and e.target_port == "evidence" for e in graph.edges)
+                data_edges = [e for e in graph.edges if e.target == node.id and e.target_port == "data"]
+                has_sources = has_evidence or has_index or (node.type == "self_rag") or has_search
+                has_memory = bool(config.memory or conversation_id)
+                has_feedback = node.type == "agent_loop"
+                unconnected_vars: list[str] = []
+                for token in extract_prompt_variables(config.user_prompt):
+                    root = token.split(".", 1)[0]
+                    if root == "question" and not has_query:
+                        unconnected_vars.append(token)
+                    elif root == "previous" and not has_previous:
+                        unconnected_vars.append(token)
+                    elif root == "sources" and not has_sources:
+                        unconnected_vars.append(token)
+                    elif root == "conversation_memory" and not has_memory:
+                        unconnected_vars.append(token)
+                    elif root == "review_feedback" and not has_feedback:
+                        unconnected_vars.append(token)
+                    elif root == "data":
+                        if not data_edges:
+                            unconnected_vars.append(token)
+                        elif "." in token:
+                            field_name = token.split(".", 2)[1]
+                            declared: set[str] = set()
+                            has_explicit_schema = False
+                            for edge in data_edges:
+                                upstream = by_id.get(edge.source)
+                                if upstream is None:
+                                    continue
+                                if upstream.type in AGENTS and edge.source_port == "data":
+                                    fields = (upstream.parameters or {}).get("output_fields") or []
+                                    if fields:
+                                        has_explicit_schema = True
+                                        declared.update(
+                                            str(f.get("name", ""))
+                                            for f in fields
+                                            if isinstance(f, dict)
+                                        )
+                                elif upstream.type in {"python", "http"}:
+                                    schema = (upstream.parameters or {}).get("output_schema") or {}
+                                    props = schema.get("properties") if isinstance(schema, dict) else None
+                                    if isinstance(props, dict) and props:
+                                        has_explicit_schema = True
+                                        declared.update(str(k) for k in props)
+                            if has_explicit_schema and field_name not in declared:
+                                unconnected_vars.append(token)
+                if unconnected_vars:
+                    joined = ", ".join(f"{{{{{v}}}}}" for v in unconnected_vars)
+                    warnings.append(
+                        f"{node.id}: "
+                        + _tr_plan(
+                            f"Il user prompt usa variabili senza ingresso collegato: {joined}",
+                            f"User prompt references variables without a connected input: {joined}",
+                        )
+                    )
         elif node.type in {"router", "complexity_router", "decision"}:
             config = NEW_PARAMETERS[node.type].model_validate(node.parameters)
             calls += int(config.mode != "keywords")
@@ -1791,7 +1850,7 @@ def query(
     def python_node(inputs, params):
         from raglab.graph_values import bound_arguments
 
-        args = bound_arguments(params["bindings"], inputs)
+        args = bound_arguments(params.get("bindings") or {}, inputs)
         tool = PythonToolDefinition(
             name="graph_transform",
             description="FlowGraph Python transform",
@@ -1815,7 +1874,7 @@ def query(
         tool = resolved_http_tools.get(tuple(ledger.configuration_node_path))
         if not isinstance(tool, dict):
             raise ValueError(tool or "Configurazione endpoint HTTP non disponibile all'avvio della run")
-        arguments = bound_arguments(params["bindings"], inputs)
+        arguments = bound_arguments(params.get("bindings") or {}, inputs)
         result = call_endpoint(tool, arguments, ledger=ledger)
         data = validate_json_output(
             params.get("output_schema", {"type": "object"}),

@@ -148,8 +148,8 @@ def graph_assessment(graph, index, store):
         "plan": plan,
         "runtime_rules": [
             "retrieve esegue la ricerca; context NON esegue ricerca, deduplica/espande e applica il budget",
-            "generate usa un prompt fisso con fonti, citazioni e astensione; "
-            "non accetta system_prompt o prompt",
+            "generate supporta il parametro opzionale prompt per personalizzare le istruzioni "
+            "mantenendo fonti, citazioni e astensione;",
             "Per istruzioni personalizzate usare un nodo agent con parametro prompt, non inventare parametri",
             "I nomi dei parametri ammessi sono in parameter_names; "
             "describe_node restituisce lo schema completo",

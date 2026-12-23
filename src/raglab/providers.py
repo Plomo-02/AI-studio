@@ -303,6 +303,8 @@ class WorkspaceAISettings(BaseModel):
     embedding_multimodal_mode: Literal["text", "image", "joint"] = "text"
     embedding_query_template: str | None = Field(default=None, max_length=1000)
     embedding_send_dimensions: bool = False
+    embedding_max_calls: int | None = Field(default=None, ge=1, le=10000)
+    embedding_max_tokens: int | None = Field(default=None, ge=1000, le=50_000_000)
 
     @field_validator("openrouter_providers")
     @classmethod
@@ -767,36 +769,54 @@ def _infer_model_capabilities(raw: dict[str, Any], model_id: str) -> dict[str, b
         and isinstance(raw.get("architecture", {}).get("input_modalities"), list)
         else set()
     )
+    output_modalities = (
+        {str(m).lower() for m in raw.get("architecture", {}).get("output_modalities", [])}
+        if isinstance(raw.get("architecture"), dict)
+        and isinstance(raw.get("architecture", {}).get("output_modalities"), list)
+        else set()
+    )
 
-    is_embedding = (
+    is_rerank = (
+        raw.get("kind") == "rerank"
+        or "rerank" in raw_caps
+        or "rerank" in output_modalities
+        or any(tok in lower for tok in ("rerank", "bge-reranker", "qwen3-reranker"))
+    )
+    is_embedding = raw.get("kind") != "rerank" and (
         raw.get("kind") == "embedding"
+        or raw.get("task") == "embed"
         or "embedding" in raw_caps
         or "embeddings" in raw_caps
-        or any(
-            tok in lower
-            for tok in (
-                "embed",
-                "bge-",
-                "bge_",
-                "bge-m3",
-                "bge-large",
-                "bge-small",
-                "nomic",
-                "e5-",
-                "e5_",
-                "minilm",
-                "mxbai",
-                "snowflake-arctic",
-                "arctic-embed",
-                "gte-",
-                "paraphrase-",
-                "granite-embedding",
-                "embeddinggemma",
-                "stella",
+        or (
+            not is_rerank
+            and any(
+                tok in lower
+                for tok in (
+                    "embed",
+                    "bge-",
+                    "bge_",
+                    "bge-m3",
+                    "bge-large",
+                    "bge-small",
+                    "nomic",
+                    "e5-",
+                    "e5_",
+                    "multilingual-e5",
+                    "jina-",
+                    "qwen3-embedding",
+                    "minilm",
+                    "mxbai",
+                    "snowflake-arctic",
+                    "arctic-embed",
+                    "gte-",
+                    "paraphrase-",
+                    "granite-embedding",
+                    "embeddinggemma",
+                    "stella",
+                )
             )
         )
     )
-    is_rerank = raw.get("kind") == "rerank" or "rerank" in raw_caps or "rerank" in lower
     is_vision = (
         "image" in modalities
         or "vision" in raw_caps
@@ -841,7 +861,7 @@ def _normalize_discovered_models(items: list[dict[str, Any]]) -> list[dict[str, 
             "id": model_id,
             "name": str(raw.get("name") or model_id),
             "capabilities": caps,
-            "context_length": raw.get("context_length"),
+            "context_length": raw.get("context_length") or raw.get("max_model_len"),
         }
         dims = raw.get("dimensions") or raw.get("embedding_dimensions")
         if type(dims) is not int and caps["embeddings"]:
@@ -871,7 +891,7 @@ def discover_models(
     transport: httpx.BaseTransport | None = None,
     allow_private_hosts: bool | None = None,
 ) -> dict[str, Any]:
-    """Query `/v1/models` (+ OpenRouter `/embeddings/models` or Ollama `/api/tags`) and infer caps."""
+    """Query `/v1/models` (+ OpenRouter embeddings/rerank models or Ollama `/api/tags`) and infer caps."""
     validate_provider_url(profile.base_url, allow_private_hosts=allow_private_hosts)
     headers: dict[str, str] = {"Accept": "application/json", **profile.custom_headers}
     key = profile.api_key.get_secret_value().strip()
@@ -911,6 +931,17 @@ def discover_models(
                 if emb_list:
                     discovered_items.extend(
                         {**item, "kind": "embedding"} for item in emb_list if isinstance(item, dict)
+                    )
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                pass
+            rerank_url = f"{profile.base_url.rstrip('/')}/rerank/models"
+            try:
+                rerank_resp = client.get(rerank_url, headers=headers)
+                rerank_resp.raise_for_status()
+                rerank_list = _extract_models_list(rerank_resp.json())
+                if rerank_list:
+                    discovered_items.extend(
+                        {**item, "kind": "rerank"} for item in rerank_list if isinstance(item, dict)
                     )
             except (httpx.HTTPError, ValueError, KeyError, TypeError):
                 pass
@@ -982,7 +1013,8 @@ def discover_models(
             "chat": any(m["capabilities"]["chat"] for m in models),
             "embeddings": any(m["capabilities"]["embeddings"] for m in models),
             "vision": any(m["capabilities"]["vision"] for m in models),
-            "rerank": any(m["capabilities"]["rerank"] for m in models),
+            "rerank": any(m["capabilities"]["rerank"] for m in models)
+            or profile.kind == "openrouter",
             "late_chunking": any(m["capabilities"]["late_chunking"] for m in models)
             or bool(profile.capabilities.late_chunking),
         }
@@ -1229,6 +1261,13 @@ class DetectOllamaRequest(Contract):
     locale: Literal["it", "en"] = "en"
 
 
+class DetectVllmRequest(Contract):
+    """Optional request payload for one-click local vLLM detection."""
+
+    locale: Literal["it", "en"] = "en"
+    base_url: str | None = Field(default=None, max_length=2000)
+
+
 def install(app, store) -> None:
     """Install /api/providers and /api/providers/roles workspace endpoints."""
 
@@ -1433,4 +1472,138 @@ def install(app, store) -> None:
             "roles": roles.model_dump(mode="json"),
             "models_count": len(models),
             "source": discovered["source"],
+            "base_url": saved.base_url,
+            "assigned_roles": list(role_updates.keys()),
+            "missing_embedding_model": not bool(_first_model("embeddings")),
+        }
+
+    @app.post("/api/providers/detect-vllm")
+    def detect_vllm(body: Annotated[DetectVllmRequest | None, Body()] = None):
+        locale = body.locale if body is not None else "en"
+        requested_url = (body.base_url or "").strip() if body is not None else ""
+        transport = getattr(app.state, "provider_transport", None)
+        allow_private = _allow_private()
+
+        if requested_url:
+            try:
+                normalized_url = validate_provider_url(requested_url, allow_private_hosts=allow_private)
+            except ValueError as err:
+                raise HTTPException(422, str(err)) from None
+            candidate_urls = [normalized_url]
+        else:
+            candidate_urls = [
+                "http://127.0.0.1:8000/v1",
+                "http://127.0.0.1:8001/v1",
+                "http://127.0.0.1:8080/v1",
+                "http://127.0.0.1:8002/v1",
+            ]
+
+        discovered: dict[str, Any] | None = None
+        detected_url: str | None = None
+        last_err: Exception | None = None
+        for url in candidate_urls:
+            probe = AIProviderProfile(
+                name="vLLM Locale",
+                kind="openai_compatible",
+                base_url=url,
+                timeout_seconds=3.0 if not requested_url else 10.0,
+                capabilities=ProviderCapabilities(chat=True, embeddings=True, vision=True, rerank=True),
+            )
+            try:
+                result = discover_models(probe, transport=transport, allow_private_hosts=allow_private)
+                if result["models"]:
+                    discovered = result
+                    detected_url = url
+                    break
+            except ValueError as err:
+                last_err = err
+
+        if discovered is None or detected_url is None:
+            checked = ", ".join(candidate_urls)
+            detail = (
+                f"vLLM was not detected on ({checked}). "
+                f"Start vLLM (e.g. `vllm serve <model> --port 8001`) and try again."
+                + (f" ({last_err})" if last_err else "")
+                if locale == "en"
+                else f"vLLM non rilevato su ({checked}). "
+                f"Avvia vLLM (es. `vllm serve <modello> --port 8001`) e riprova."
+                + (f" ({last_err})" if last_err else "")
+            )
+            raise HTTPException(503, detail) from None
+
+        models = discovered["models"]
+        caps = ProviderCapabilities.model_validate(discovered["capabilities"])
+        existing = next(
+            (
+                item
+                for item in list_providers(store)
+                if item.kind == "openai_compatible"
+                and (
+                    item.base_url.rstrip("/") == detected_url.rstrip("/")
+                    or item.name.casefold() == "vllm locale"
+                )
+            ),
+            None,
+        )
+        if existing is None:
+            saved = save_provider(
+                store,
+                AIProviderProfile(
+                    name="vLLM Locale",
+                    kind="openai_compatible",
+                    base_url=detected_url,
+                    capabilities=caps,
+                    models_cache=models,
+                ),
+                allow_private_hosts=allow_private,
+            )
+        else:
+            saved = update_provider(
+                store,
+                existing.id,
+                AIProviderUpdate(
+                    base_url=detected_url,
+                    capabilities=caps,
+                    models_cache=models,
+                ),
+                allow_private_hosts=allow_private,
+            )
+
+        roles = load_roles(store)
+
+        def _first_vllm_model(capability: str) -> str | None:
+            return next((m["id"] for m in models if m["capabilities"].get(capability)), None)
+
+        openrouter_profile = builtin_openrouter_profile(store, private=True)
+        openrouter_configured = bool(
+            openrouter_profile.api_key.get_secret_value().strip() or runtime_api_key()
+        )
+        role_candidates = (
+            ("generation", _first_vllm_model("chat")),
+            ("embedding", _first_vllm_model("embeddings")),
+            ("vision", _first_vllm_model("vision")),
+            ("rerank", _first_vllm_model("rerank") if caps.rerank else None),
+        )
+        role_updates: dict[str, Any] = {}
+        for role_name, candidate_model in role_candidates:
+            current_pid = getattr(roles, f"{role_name}_provider_id")
+            should_assign = not current_pid or (
+                current_pid == BUILTIN_OPENROUTER_ID and not openrouter_configured
+            )
+            if candidate_model and should_assign:
+                role_updates[f"{role_name}_provider_id"] = saved.id
+                role_updates[f"{role_name}_model"] = candidate_model
+        if role_updates:
+            roles = save_roles(store, roles.model_copy(update=role_updates))
+
+        return {
+            "ok": True,
+            "detected": True,
+            "profile": public_profile(saved),
+            "roles": roles.model_dump(mode="json"),
+            "models_count": len(models),
+            "source": discovered["source"],
+            "base_url": saved.base_url,
+            "assigned_roles": list(role_updates.keys()),
+            "missing_embedding_model": not bool(_first_vllm_model("embeddings")),
         }

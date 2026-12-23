@@ -15,7 +15,7 @@ export function HttpNodeFields({ value, libraryRevisionId, onChange, disabled }:
   const { tr } = useUIPreferences();
   const [endpoints, setEndpoints] = useState<EndpointSummary[]>([]);
   const [loadError, setLoadError] = useState('');
-  const [args, setArgs] = useState('{"question":"Example input"}');
+  const [args, setArgs] = useState('{}');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState('');
@@ -68,7 +68,21 @@ export function HttpNodeFields({ value, libraryRevisionId, onChange, disabled }:
             const draft = event.target.value;
             setDrafts(current => ({ ...current, [key]: draft }));
             try {
-              onChange(key, JSON.parse(draft));
+              const parsed = JSON.parse(draft);
+              onChange(key, parsed);
+              if (key === 'bindings' && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const keys = Object.keys(parsed as Record<string, unknown>);
+                if (keys.length > 0 && JSON.stringify(value[key] ?? {}) !== JSON.stringify(parsed)) {
+                  setDraftErrors(current => ({
+                    ...current,
+                    [key]: tr(
+                      'Collega prima le porte indicate sul canvas affinché il binding sia valido.',
+                      'Connect the referenced input ports on the canvas first so this binding can be saved.',
+                    ),
+                  }));
+                  return;
+                }
+              }
               setDraftErrors(current => ({ ...current, [key]: '' }));
             } catch (error) {
               setDraftErrors(current => ({ ...current, [key]: error instanceof Error ? error.message : 'Invalid JSON' }));
@@ -100,7 +114,7 @@ export function HttpNodeFields({ value, libraryRevisionId, onChange, disabled }:
       {loadError && <p role="alert">{loadError}</p>}
       {!endpoints.length && !loadError && <small>{tr('Crea prima un endpoint nella scheda Strumenti.', 'Create an endpoint first in the Tools tab.')}</small>}
       {selected && <small>{tr('Schema argomenti registrato:', 'Registered argument schema:')} <code>{JSON.stringify(selected.input_schema)}</code></small>}
-      {jsonField('bindings', tr('Associazioni argomenti · JSON', 'Argument bindings · JSON'), { question: { port: 'query', path: 'effective' } }, 5)}
+      {jsonField('bindings', tr('Associazioni argomenti · JSON', 'Argument bindings · JSON'), {}, 5)}
       {jsonField('output_schema', tr('Schema JSON di uscita', 'Output JSON Schema'), { type: 'object' }, 5)}
       <label>
         {tr('Percorso di uscita', 'Output path')}

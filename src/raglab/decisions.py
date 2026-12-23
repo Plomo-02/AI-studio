@@ -182,7 +182,10 @@ def install(app, store):
 
     @app.post("/api/decisions/connections")
     def create(config: DecisionConnection):
-        return save(store, config)
+        try:
+            return save(store, config)
+        except (ValueError, OSError) as error:
+            raise HTTPException(422, str(error)) from None
 
     @app.delete("/api/decisions/connections/{identifier}")
     def remove(identifier: str):

@@ -597,13 +597,6 @@ def _used_roles_and_providers(
                     pid = cfg.get("provider_id")
                     if isinstance(pid, str) and pid:
                         used_provider_ids.add(pid)
-        if roles.vision_provider_id or roles.vision_model:
-            if any(
-                getattr(doc, "format", None) == "pdf" or bool(getattr(doc, "parse_report", None))
-                for idx in used_indexes
-                for doc in idx.documents
-            ):
-                used_roles.add("vision")
 
     for role_name in used_roles:
         role_pid = getattr(roles, f"{role_name}_provider_id", None)
@@ -1070,43 +1063,66 @@ def technical_document(body, store):
             "## Verification checks to preserve in target code",
         ),
         "",
-        _tr(
-            locale,
-            "1. Validare porte, configurazioni e nodi obbligatori prima dell’esecuzione.",
-            "1. Validate ports, configurations, and required nodes before execution.",
-        ),
-        _tr(
-            locale,
-            "2. Verificare entrambi i rami dei router e l’esclusione degli agenti e tool sui rami inattivi.",
-            "2. Verify both router branches and ensure agents/tools on inactive branches are skipped.",
-        ),
-        _tr(
-            locale,
-            "3. Verificare limiti di passi, iterazioni, chiamate e token; non sostituire "
-            "errori con risposte simulate.",
-            "3. Enforce step, iteration, call, and token limits; never replace errors with mock answers.",
-        ),
-        _tr(
-            locale,
-            "4. Conservare provenienza dei chunk e citazioni sul testo canonico, anche con "
-            "parent/child e sentence window.",
-            "4. Preserve chunk provenance and canonical-text citations, including with "
-            "parent/child and sentence window.",
-        ),
-        _tr(
-            locale,
-            "5. Registrare input/output, modello effettivo, tool chiamati, consumi "
-            "disponibili e motivo di arresto.",
-            "5. Log input/output, effective model, invoked tools, usage/cost when available, "
-            "and stop reason.",
-        ),
-        _tr(
-            locale,
-            "6. Valutare su un dataset di domande: scegliere parametri sul dev e verificare "
-            "il vincitore sul test separato.",
-            "6. Evaluate on a question dataset: tune parameters on dev and verify the winner on "
-            "held-out test.",
-        ),
+        *[
+            f"{idx}. {text}"
+            for idx, text in enumerate(
+                [
+                    _tr(
+                        locale,
+                        "Validare porte, configurazioni e nodi obbligatori prima dell’esecuzione.",
+                        "Validate ports, configurations, and required nodes before execution.",
+                    ),
+                    *(
+                        [
+                            _tr(
+                                locale,
+                                "Verificare entrambi i rami dei router e l’esclusione degli agenti e "
+                                "tool sui rami inattivi.",
+                                "Verify both router branches and ensure agents/tools on inactive "
+                                "branches are skipped.",
+                            )
+                        ]
+                        if (active_types & {"router", "complexity_router", "condition"})
+                        else []
+                    ),
+                    _tr(
+                        locale,
+                        "Verificare limiti di passi, iterazioni, chiamate e token; non sostituire "
+                        "errori con risposte simulate.",
+                        "Enforce step, iteration, call, and token limits; never replace errors with "
+                        "mock answers.",
+                    ),
+                    *(
+                        [
+                            _tr(
+                                locale,
+                                "Conservare provenienza dei chunk e citazioni sul testo canonico, anche "
+                                "con parent/child e sentence window.",
+                                "Preserve chunk provenance and canonical-text citations, including "
+                                "with parent/child and sentence window.",
+                            )
+                        ]
+                        if uses_index
+                        else []
+                    ),
+                    _tr(
+                        locale,
+                        "Registrare input/output, modello effettivo, tool chiamati, consumi "
+                        "disponibili e motivo di arresto.",
+                        "Log input/output, effective model, invoked tools, usage/cost when available, "
+                        "and stop reason.",
+                    ),
+                    _tr(
+                        locale,
+                        "Valutare su un dataset di domande: scegliere parametri sul dev e "
+                        "verificare il vincitore sul test separato.",
+                        "Evaluate on a question dataset: tune parameters on dev and verify the "
+                        "winner on held-out test.",
+                    ),
+                ],
+                start=1,
+            )
+        ],
         "",
         _tr(locale, "## Grafo da ricostruire", "## Graph to rebuild"),
         "",

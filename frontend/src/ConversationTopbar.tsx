@@ -165,7 +165,7 @@ export function ConversationTopbar({
           disabled={locked || busy}
           aria-expanded={popoverOpen}
           aria-label={tr('Memoria', 'Memory')}
-          onClick={() => (session ? setPopoverOpen(!popoverOpen) : create())}
+          onClick={() => setPopoverOpen(!popoverOpen)}
         >
           <Settings2 size={14} />
           <span>{strategyLabel}</span>
@@ -177,6 +177,32 @@ export function ConversationTopbar({
         <span className="topbar-conv-error" role="alert">
           {error}
         </span>
+      )}
+      {popoverOpen && !session && (
+        <div
+          className="topbar-popover panel"
+          role="dialog"
+          aria-label={tr('Configura memoria chat', 'Configure chat memory')}
+        >
+          <p className="chunk-note" style={{ margin: '0 0 10px' }}>
+            {tr(
+              'Nessuna chat attiva: avvia una nuova conversazione per configurare la memoria.',
+              'No active chat: start a new conversation to configure memory.',
+            )}
+          </p>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={locked || busy}
+            onClick={() => {
+              setPopoverOpen(false);
+              void create();
+            }}
+          >
+            <Plus size={14} />
+            {tr('Nuova chat', 'New chat')}
+          </button>
+        </div>
       )}
       {popoverOpen && session && (
         <div

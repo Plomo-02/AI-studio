@@ -69,6 +69,10 @@ def directory(store):
 def validate_items(items, index):
     documents = {d.id: d for d in index.documents}
     names = {d.name: d for d in index.documents}
+    by_basename: dict[str, list] = {}
+    for doc in index.documents:
+        base = doc.name.replace("\\", "/").split("/")[-1]
+        by_basename.setdefault(base, []).append(doc)
     if len({item.id for item in items}) != len(items):
         raise ValueError("Gli ID delle domande devono essere univoci")
     result = []
@@ -78,6 +82,15 @@ def validate_items(items, index):
             ranges = []
             for source in item.sources:
                 document = names.get(source.document_name)
+                if document is None:
+                    base = source.document_name.replace("\\", "/").split("/")[-1]
+                    matches = by_basename.get(base, [])
+                    if len(matches) == 1:
+                        document = matches[0]
+                    elif len(matches) > 1:
+                        raise ValueError(
+                            f"{item.id}: nome documento ambiguo; specifica il percorso completo"
+                        )
                 if document is None:
                     raise ValueError(f"{item.id}: documento non presente nell’indice")
                 start = document.text.find(source.quote)
@@ -155,14 +168,25 @@ def summary(value):
 
 def inspect_dataset(store, identifier, index_id=None):
     value = load(store, identifier)
-    original = store.load_index(value["source_index_id"])
-    documents = {d.id: d for d in original.documents}
-    current = store.load_index(index_id) if index_id else original
-    error = None
     try:
-        validate_items([Item.model_validate(q) for q in value["questions"]], current)
-    except ValueError as problem:
-        error = str(problem)
+        original = store.load_index(value["source_index_id"])
+    except ValueError:
+        original = None
+    documents = {d.id: d for d in original.documents} if original is not None else {}
+    current = store.load_index(index_id) if index_id else original
+    if current is None:
+        try:
+            current = store.load_index()
+        except ValueError:
+            current = None
+    error = None
+    if current is None:
+        error = "Indice di riferimento non disponibile: carica o seleziona un indice attivo."
+    else:
+        try:
+            validate_items([Item.model_validate(q) for q in value["questions"]], current)
+        except ValueError as problem:
+            error = str(problem)
     previews = {}
     for question in value["questions"]:
         groups = []
@@ -181,7 +205,11 @@ def inspect_dataset(store, identifier, index_id=None):
         "dataset": value,
         "summary": summary(value),
         "evidence_previews": previews,
-        "same_corpus": set(value["documents"]) == {d.id for d in current.documents},
+        "same_corpus": (
+            current is not None
+            and original is not None
+            and set(value["documents"]) == {d.id for d in current.documents}
+        ),
         "evidence_valid": error is None,
         "compatibility_error": error,
         "missing_answers": sum(

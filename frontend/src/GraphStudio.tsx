@@ -25,13 +25,16 @@ import {
 } from '@xyflow/react';
 import {
   Activity,
+  AlertTriangle,
   ArrowDownToLine,
+  ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
   Check,
   ChevronDown,
   Code2,
   Copy,
+  FilePlus2,
   FileText,
   FileUp,
   FlaskConical,
@@ -41,9 +44,13 @@ import {
   Maximize2,
   Minimize2,
   PanelLeft,
+  Sparkles,
+  Workflow,
   Pencil,
   Play,
+  Plus,
   Redo2,
+  Rocket,
   Save,
   ScanSearch,
   Settings2,
@@ -92,6 +99,7 @@ import {
   effectiveNodeDefinition,
   incompatibleRevisionEdges,
   insertOptional,
+  insertQuestionNode,
   isGraphDirty,
   isValidNodeId,
   normalizeGraph,
@@ -162,9 +170,11 @@ import { nodeRevisionKey, redactRunConfig, repeatExitSummary, resolveRunGraphNod
 
 const ExperimentPanel = lazy(() => import('./ExperimentPanel').then(m => ({ default: m.ExperimentPanel })));
 const TechnicalExport = lazy(() => import('./TechnicalExport').then(m => ({ default: m.TechnicalExport })));
+const DeployExportModal = lazy(() => import('./DeployExportModal').then(m => ({ default: m.DeployExportModal })));
 
 export type StudioIndex = {
   id: string;
+  name?: string;
   documents: number;
   chunks: number;
   names: string[];
@@ -176,12 +186,12 @@ const draftKey = 'ragstudio.query-graph.v1';
 const emptyGraph: Graph = { schema_version: 1, kind: 'query', nodes: [], edges: [], layout: {} };
 const fmtCost = (value: number | null | undefined, locale: 'it' | 'en' = 'en') =>
   value == null ? (locale === 'it' ? 'non riportato' : 'not reported') : `$${value.toFixed(6)}`;
-const fmtVersionDate = (value?: string) => {
+const fmtVersionDate = (value?: string, locale: 'it' | 'en' = 'en') => {
   if (!value) return '';
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime())
     ? value
-    : parsed.toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+    : parsed.toLocaleString(locale === 'it' ? 'it-IT' : 'en-US', { dateStyle: 'short', timeStyle: 'short' });
 };
 const traceBranchRoute = (event: { diagnostics?: Record<string, unknown> }) =>
   typeof event.diagnostics?.selected_route === 'string' ? event.diagnostics.selected_route : undefined;
@@ -235,6 +245,8 @@ export function GraphStudio({
   loadRevision = 0,
   onDocuments,
   indexUpdate,
+  indexesRevision = 0,
+  onStatusChanged,
   experimentRevision = 0,
   incomingGraph = null,
   onGraphChange,
@@ -244,6 +256,8 @@ export function GraphStudio({
   onGraphChange?: (graph: Graph) => void;
   experimentRevision?: number;
   loadRevision?: number;
+  indexesRevision?: number;
+  onStatusChanged?: () => Promise<void>;
   onDocuments: () => void;
   indexUpdate?: { nodeId: string; indexId: string; revision: number } | null;
   conversation: Conversation | null;
@@ -280,7 +294,7 @@ export function GraphStudio({
   const [paletteOpen, setPaletteOpen] = useState(() => window.innerWidth > 900);
   const [resultNode, setResultNode] = useState('generate');
   const [indexVersions, setIndexVersions] = useState<
-    { id: string; documents: number; chunks: number; config: ChunkConfig }[]
+    { id: string; name?: string; documents: number; chunks: number; config: ChunkConfig }[]
   >([]);
   const [indexDetails, setIndexDetails] = useState<Record<string, StudioIndex>>({});
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
@@ -288,6 +302,10 @@ export function GraphStudio({
   const [name, setName] = useState(() => tr('La mia pipeline', 'My pipeline'));
   const [savedBaseline, setSavedBaseline] = useState<{ graph: Graph; name: string } | null>(null);
   const [versions, setVersions] = useState<GraphVersion[]>([]);
+  const knownVersionIdsRef = useRef<Set<string>>(new Set());
+  const versionsSignatureRef = useRef<string>('');
+  const [externalGraphNotice, setExternalGraphNotice] = useState<GraphVersion | null>(null);
+  const [graphsRevision, setGraphsRevision] = useState(0);
   const [selectedVersionId, setSelectedVersionId] = useState('');
   const [renamingVersion, setRenamingVersion] = useState(false);
   const [renameVersionName, setRenameVersionName] = useState('');
@@ -321,7 +339,11 @@ export function GraphStudio({
   const [artifactExpanded, setArtifactExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [pipelineMenuOpen, setPipelineMenuOpen] = useState(false);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [saveAsName, setSaveAsName] = useState('');
+  const [confirmNewCanvas, setConfirmNewCanvas] = useState(false);
   const [techExportSignal, setTechExportSignal] = useState(0);
+  const [deployModalOpen, setDeployModalOpen] = useState(false);
   const [nodeIdDraft, setNodeIdDraft] = useState('');
   const [renameError, setRenameError] = useState('');
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
@@ -344,6 +366,8 @@ export function GraphStudio({
   const canvasRef = useRef<HTMLDivElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const pipelineMenuRef = useRef<HTMLDivElement>(null);
+  const saveAsRef = useRef<HTMLDivElement>(null);
+  const newCanvasRef = useRef<HTMLDivElement>(null);
   const executionAbortRef = useRef<AbortController | null>(null);
   const reconnectCheckedRef = useRef(false);
   const workspaceIdRef = useRef<string | null>(null);
@@ -792,7 +816,7 @@ export function GraphStudio({
   );
 
   const indexSummaryMap = useMemo(() => {
-    const map = new Map<string, { id: string; documents: number; chunks: number; strategy: string; chunkTokens: number }>();
+    const map = new Map<string, { id: string; name?: string; documents: number; chunks: number; strategy: string; chunkTokens: number }>();
     const entries: StudioIndex[] = [];
     if (index) entries.push(index);
     for (const item of Object.values(indexDetails)) {
@@ -802,15 +826,16 @@ export function GraphStudio({
       if (!map.has(item.id)) {
         map.set(item.id, {
           id: item.id,
+          name: item.name,
           documents: item.documents,
           chunks: item.chunks,
-          strategy: chunkingLabel(item.chunk_config.strategy),
+          strategy: chunkingLabel(item.chunk_config.strategy, locale),
           chunkTokens: item.chunk_config.max_tokens,
         });
       }
     }
     return map;
-  }, [index, indexDetails]);
+  }, [index, indexDetails, locale]);
 
   const renderedNodes: StudioFlowNode[] = useMemo(
     () =>
@@ -823,7 +848,7 @@ export function GraphStudio({
         const configBadges = isAgentNode
           ? summarizeAgentBadges(
               { ...n.data.definition.defaults, ...n.data.parameters },
-              collectConnectedToolNodes(graph, n.id),
+              collectConnectedToolNodes(canvasGraph, n.id),
             )
           : undefined;
         return {
@@ -844,7 +869,9 @@ export function GraphStudio({
             hasError: errorNodeIds.has(n.id) || highlightedErrorNodeId === n.id,
             disabled,
             connectingPort,
-            indexSummary: baseSummary ? { ...baseSummary, pinned } : undefined,
+            indexSummary: baseSummary
+              ? { ...baseSummary, pinned, mismatch: pinned && Boolean(index?.id) && targetIndexId !== index?.id }
+              : undefined,
             configBadges,
             onSettings: openSettings,
           },
@@ -880,22 +907,23 @@ export function GraphStudio({
       })
       .catch(e => setError(e.message));
     const ids = [...new Set(JSON.parse(referencedIndexes) as string[])];
-    Promise.all(ids.map(id => api<StudioIndex>(`/api/indexes/${id}`)))
-      .then(values => {
-        if (!cancelled) {
+    Promise.allSettled(ids.map(id => api<StudioIndex>(`/api/indexes/${id}`)))
+      .then(results => {
+        if (cancelled) return;
+        const fulfilled = results
+          .filter((r): r is PromiseFulfilledResult<StudioIndex> => r.status === 'fulfilled')
+          .map(r => r.value);
+        if (fulfilled.length > 0) {
           setIndexDetails(previous => ({
             ...previous,
-            ...Object.fromEntries(values.map(v => [v.id, v])),
+            ...Object.fromEntries(fulfilled.map(v => [v.id, v])),
           }));
         }
-      })
-      .catch(e => {
-        if (!cancelled) setError(e.message);
       });
     return () => {
       cancelled = true;
     };
-  }, [referencedIndexes, indexUpdate?.revision]);
+  }, [referencedIndexes, indexUpdate?.revision, indexesRevision, active]);
 
   useEffect(() => {
     if (!indexUpdate) return;
@@ -916,9 +944,49 @@ export function GraphStudio({
     load(incomingGraph.graph, definitions, { historyMode: 'push', fitView: true });
     setName(incomingGraph.name);
     api<GraphVersion[]>('/api/graphs')
-      .then(setVersions)
+      .then(list => {
+        list.forEach(v => knownVersionIdsRef.current.add(v.id));
+        versionsSignatureRef.current = list.map(v => `${v.id}:${v.name}`).join('|');
+        setVersions(list);
+      })
       .catch(e => setError(e.message));
   }, [incomingGraph?.revision, definitions.length, load]);
+
+  useEffect(() => {
+    if (!editorLoaded || disabled) return;
+    let active = true;
+    const syncExternalGraphs = () => {
+      if (!active || document.visibilityState !== 'visible' || strategySessionRef.current) return;
+      api<GraphVersion[]>('/api/graphs')
+        .then(latest => {
+          if (!active) return;
+          const signature = latest.map(v => `${v.id}:${v.name}`).join('|');
+          const unseen = latest.filter(v => !knownVersionIdsRef.current.has(v.id));
+          if (unseen.length > 0) {
+            latest.forEach(v => knownVersionIdsRef.current.add(v.id));
+            versionsSignatureRef.current = signature;
+            setVersions(latest);
+            setGraphsRevision(r => r + 1);
+            setExternalGraphNotice(unseen[0]);
+            return;
+          }
+          if (signature !== versionsSignatureRef.current) {
+            latest.forEach(v => knownVersionIdsRef.current.add(v.id));
+            versionsSignatureRef.current = signature;
+            setVersions(latest);
+            setGraphsRevision(r => r + 1);
+          }
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(syncExternalGraphs, 5000);
+    window.addEventListener('focus', syncExternalGraphs);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncExternalGraphs);
+    };
+  }, [editorLoaded, disabled]);
 
   useEffect(() => {
     let cancelled = false;
@@ -942,6 +1010,8 @@ export function GraphStudio({
         rootDefinitionsRef.current = catalog.nodes;
         definitionsRef.current = catalog.nodes;
         setTemplates(catalog.templates);
+        saved.forEach(v => knownVersionIdsRef.current.add(v.id));
+        versionsSignatureRef.current = saved.map(v => `${v.id}:${v.name}`).join('|');
         setVersions(saved);
         workspaceIdRef.current = draftResp.workspace_id ?? null;
         setLibraryWorkspaceId(draftResp.workspace_id ?? '');
@@ -1077,7 +1147,15 @@ export function GraphStudio({
         setNodes(prev =>
           prev.map(node => {
             const nextDef = byType.get(node.data.kind);
-            return nextDef ? { ...node, data: { ...node.data, definition: nextDef } } : node;
+            return nextDef
+              ? {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    definition: effectiveNodeDefinition(nextDef, node.data.parameters),
+                  },
+                }
+              : node;
           }),
         );
       })
@@ -1342,6 +1420,53 @@ export function GraphStudio({
   );
 
   const add = useCallback((kind: string) => addAtPosition(kind, undefined, true), [addAtPosition]);
+
+  const addOrConnectQuestionNode = useCallback(() => {
+    if (disabled || strategySessionRef.current) return;
+    const current = graphRef.current;
+    if (!current.nodes.some(n => n.type === 'query') && current.nodes.length >= 64) {
+      setError(tr('Limite di 64 nodi raggiunto.', 'Limit of 64 nodes reached.'));
+      return;
+    }
+    const { graph: next, created, connectedTargets } = insertQuestionNode(
+      current,
+      definitionsRef.current,
+      getViewportCenterFlowPosition(),
+    );
+    if (!created && connectedTargets.length === 0) {
+      setMessage(
+        tr(
+          'Il nodo Domanda è già sul canvas: collegalo manualmente alla porta query di un nodo.',
+          'A Question node is already on the canvas: connect it manually to a node’s query port.',
+        ),
+      );
+      return;
+    }
+    load(next, definitionsRef.current, { historyMode: 'push', fitView: false });
+    setError('');
+    if (created && connectedTargets.length > 0) {
+      setMessage(
+        tr(
+          'Nodo Domanda aggiunto e collegato automaticamente.',
+          'Question node added and connected automatically.',
+        ),
+      );
+    } else if (created) {
+      setMessage(
+        tr(
+          'Nodo Domanda aggiunto: collegalo alla porta query del nodo di destinazione.',
+          'Question node added: connect it to your target node’s query port.',
+        ),
+      );
+    } else {
+      setMessage(
+        tr(
+          'Nodo Domanda collegato automaticamente alle porte query libere.',
+          'Question node connected automatically to available query ports.',
+        ),
+      );
+    }
+  }, [disabled, getViewportCenterFlowPosition, load, tr]);
 
   function currentCanvasViewport(): GraphViewport {
     return rf.current?.getViewport() ?? strategySessionRef.current?.levels.at(-1)?.viewport ?? { x: 0, y: 0, zoom: 1 };
@@ -1769,7 +1894,8 @@ export function GraphStudio({
     (_: unknown, params: OnConnectStartParams) => {
       if (!params.nodeId || !params.handleId || !params.handleType) return;
       const node = graphRef.current.nodes.find(n => n.id === params.nodeId);
-      const def = node ? definitionsRef.current.find(d => d.type === node.type) : undefined;
+      const baseDef = node ? definitionsRef.current.find(d => d.type === node.type) : undefined;
+      const def = baseDef && node ? effectiveNodeDefinition(baseDef, node.parameters) : baseDef;
       const portType =
         params.handleType === 'source'
           ? def?.outputs[params.handleId]
@@ -1868,13 +1994,28 @@ export function GraphStudio({
   }
 
   async function chooseTemplate(id: string) {
-    if (!id || disabled) return;
+    if (!id || disabled || strategySessionRef.current) return;
+    if (
+      isDirty &&
+      nodes.length > 0 &&
+      !window.confirm(
+        tr(
+          'Scartare le modifiche non salvate e caricare questo template?',
+          'Discard unsaved changes and load this template?',
+        ),
+      )
+    ) {
+      return;
+    }
     try {
       load(arranged(await api<Graph>(`/api/graphs/template/${id}`)), definitions, {
         historyMode: 'push',
         fitView: true,
       });
+      const tplLabel = templates.find(t => t.id === id)?.label;
+      if (tplLabel) setName(tplLabel);
       setSelectedVersionId('');
+      setSavedBaseline(null);
       setRenamingVersion(false);
       setConfirmDeleteVersion(false);
       setMessage(tr('Template caricato. Puoi modificare nodi, collegamenti e parametri.', 'Template loaded. You can edit nodes, connections, and parameters.'));
@@ -1922,24 +2063,32 @@ export function GraphStudio({
     [generate, maxCalls, maxTokens, question, exampleId],
   );
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (overrideName?: string) => {
     if (disabled || !nodes.length) return;
     historyRef.current?.commitPending(false);
+    const targetName = (overrideName ?? name).trim() || tr('Flowgraph senza nome', 'Untitled Flowgraph');
     setSaving(true);
     setError('');
     try {
       const current = graph;
-      const result = await api<{ id: string }>('/api/graphs', { name, graph: current });
-      setVersions(await api<GraphVersion[]>('/api/graphs'));
+      const result = await api<{ id: string }>('/api/graphs', { name: targetName, graph: current });
+      knownVersionIdsRef.current.add(result.id);
+      const updatedVersions = await api<GraphVersion[]>('/api/graphs');
+      updatedVersions.forEach(v => knownVersionIdsRef.current.add(v.id));
+      versionsSignatureRef.current = updatedVersions.map(v => `${v.id}:${v.name}`).join('|');
+      setVersions(updatedVersions);
+      setGraphsRevision(v => v + 1);
+      setName(targetName);
       setSelectedVersionId(result.id);
       setRenamingVersion(false);
       setConfirmDeleteVersion(false);
-      setSavedBaseline({ graph: structuredClone(current), name });
-      persistDraftNow(name, current, result.id);
+      setSaveAsOpen(false);
+      setSavedBaseline({ graph: structuredClone(current), name: targetName });
+      persistDraftNow(targetName, current, result.id);
       setMessage(
         tr(
-          `Versione salvata ${result.id.slice(0, 8)}. La bozza del workspace continua ad aggiornarsi automaticamente.`,
-          `Saved version ${result.id.slice(0, 8)}. The workspace draft keeps auto-saving.`,
+          `Canvas salvato come «${targetName}» (${result.id.slice(0, 8)}).`,
+          `Canvas saved as «${targetName}» (${result.id.slice(0, 8)}).`,
         ),
       );
     } catch (e) {
@@ -1947,9 +2096,39 @@ export function GraphStudio({
     } finally {
       setSaving(false);
     }
-  }, [disabled, nodes.length, name, persistDraftNow, graph]);
+  }, [disabled, nodes.length, name, persistDraftNow, graph, tr]);
+
+  const createNewCanvas = useCallback(() => {
+    if (disabled || strategySessionRef.current) return;
+    const freshName = tr('Nuovo canvas', 'New canvas');
+    load(emptyGraph, definitions, { historyMode: 'push' });
+    setSelectedVersionId('');
+    setSavedBaseline(null);
+    setRenamingVersion(false);
+    setConfirmDeleteVersion(false);
+    setConfirmNewCanvas(false);
+    setSaveAsOpen(false);
+    setName(freshName);
+    persistDraftNow(freshName, emptyGraph, '');
+    setMessage(tr('Nuovo canvas vuoto creato.', 'New empty canvas created.'));
+  }, [disabled, definitions, load, persistDraftNow, tr]);
 
   async function chooseVersion(id: string) {
+    if (strategySessionRef.current) return;
+    if (
+      id &&
+      id !== selectedVersionId &&
+      isDirty &&
+      nodes.length > 0 &&
+      !window.confirm(
+        tr(
+          'Scartare le modifiche non salvate e caricare la versione selezionata?',
+          'Discard unsaved changes and load the selected version?',
+        ),
+      )
+    ) {
+      return;
+    }
     setSelectedVersionId(id);
     setRenamingVersion(false);
     setConfirmDeleteVersion(false);
@@ -1973,7 +2152,12 @@ export function GraphStudio({
     setError('');
     try {
       const updated = await api<GraphVersion>(`/api/graphs/${selectedVersionId}`, { name: clean }, { method: 'PATCH' });
-      setVersions(prev => prev.map(v => (v.id === selectedVersionId ? { ...v, name: updated.name } : v)));
+      setVersions(prev => {
+        const next = prev.map(v => (v.id === selectedVersionId ? { ...v, name: updated.name } : v));
+        versionsSignatureRef.current = next.map(v => `${v.id}:${v.name}`).join('|');
+        return next;
+      });
+      setGraphsRevision(v => v + 1);
       setName(updated.name);
       setSavedBaseline(prev => (prev ? { ...prev, name: updated.name } : prev));
       persistDraftNow(updated.name, graph, selectedVersionId);
@@ -1992,8 +2176,14 @@ export function GraphStudio({
     setError('');
     try {
       await api.delete<{ deleted: boolean }>(`/api/graphs/${selectedVersionId}`);
-      setVersions(prev => prev.filter(v => v.id !== selectedVersionId));
+      setVersions(prev => {
+        const next = prev.filter(v => v.id !== selectedVersionId);
+        versionsSignatureRef.current = next.map(v => `${v.id}:${v.name}`).join('|');
+        return next;
+      });
+      setGraphsRevision(v => v + 1);
       setSelectedVersionId('');
+      setSavedBaseline(null);
       setConfirmDeleteVersion(false);
       setRenamingVersion(false);
       setMessage(tr('Versione Flowgraph eliminata.', 'Flowgraph version deleted.'));
@@ -2040,6 +2230,7 @@ export function GraphStudio({
       ),
     );
   const requiresQuestion = activePlan?.requires_question ?? nodes.some(n => n.data.kind === 'query');
+  const hasQuestionNode = nodes.some(n => n.data.kind === 'query');
 
   const canRunNow =
     (!requiresIndex || Boolean(index)) &&
@@ -2204,8 +2395,8 @@ export function GraphStudio({
     setPanelState(transitionOnRunStart);
     try {
       const started = await api<{ id: string }>('/api/executions', {
-        question: question.trim(),
-        benchmark_id: exampleId || null,
+        question: requiresQuestion ? question.trim() : '',
+        benchmark_id: requiresQuestion ? (exampleId || null) : null,
         graph,
         index_id: index?.id ?? null,
         generate,
@@ -2274,23 +2465,40 @@ export function GraphStudio({
   }, []);
 
   useEffect(() => {
-    if (!pipelineMenuOpen) return;
+    if (!pipelineMenuOpen && !saveAsOpen && !confirmNewCanvas) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (!pipelineMenuRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (pipelineMenuOpen && !pipelineMenuRef.current?.contains(target)) {
         closePipelineMenu();
+      }
+      if (saveAsOpen && !saveAsRef.current?.contains(target)) {
+        setSaveAsOpen(false);
+      }
+      if (confirmNewCanvas && !newCanvasRef.current?.contains(target)) {
+        setConfirmNewCanvas(false);
       }
     };
     window.addEventListener('mousedown', onPointerDown);
     return () => window.removeEventListener('mousedown', onPointerDown);
-  }, [pipelineMenuOpen, closePipelineMenu]);
+  }, [pipelineMenuOpen, saveAsOpen, confirmNewCanvas, closePipelineMenu]);
 
   // Scoped keyboard shortcuts: ONLY active when Flowgraph is active view and focus is not in editable fields or open dialog
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
 
       if (event.key === 'Escape') {
+        if (saveAsOpen) {
+          event.preventDefault();
+          setSaveAsOpen(false);
+          return;
+        }
+        if (confirmNewCanvas) {
+          event.preventDefault();
+          setConfirmNewCanvas(false);
+          return;
+        }
         if (pipelineMenuOpen && !(event.target instanceof HTMLSelectElement)) {
           event.preventDefault();
           closePipelineMenu();
@@ -2330,7 +2538,14 @@ export function GraphStudio({
         }
         if (key === 's') {
           event.preventDefault();
-          void save();
+          if (saveAsOpen) {
+            void save(saveAsName);
+          } else if (selectedVersionId) {
+            void save();
+          } else if (nodes.length) {
+            setSaveAsName(name);
+            setSaveAsOpen(true);
+          }
           return;
         }
         if (event.key === 'Enter') {
@@ -2357,6 +2572,12 @@ export function GraphStudio({
   }, [
     active,
     pipelineMenuOpen,
+    saveAsOpen,
+    saveAsName,
+    selectedVersionId,
+    name,
+    nodes.length,
+    confirmNewCanvas,
     closePipelineMenu,
     drawerTab,
     inspectorOpen,
@@ -2397,7 +2618,15 @@ export function GraphStudio({
         step={step}
         value={value(key) == null ? '' : Number(value(key))}
         placeholder={optional ? tr('Nessun limite', 'No limit') : ''}
-        onChange={e => changeParam(key, e.target.value === '' && optional ? null : Number(e.target.value), true)}
+        onChange={e => {
+          const raw = e.target.value;
+          if (raw === '') {
+            if (optional) changeParam(key, null, true);
+            return;
+          }
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed)) changeParam(key, parsed, true);
+        }}
       />
     </label>
   );
@@ -2628,6 +2857,18 @@ export function GraphStudio({
                   disabled={disabled || !nodes.length}
                   onClick={() => {
                     closePipelineMenu();
+                    setDeployModalOpen(true);
+                  }}
+                >
+                  <Rocket size={14} />
+                  {tr('Esporta / Deploy (Docker & Python)', 'Export / Deploy (Docker & Python)')}
+                </button>
+                <button
+                  type="button"
+                  className="studio-pipeline-menu-item"
+                  disabled={disabled || !nodes.length}
+                  onClick={() => {
+                    closePipelineMenu();
                     setTechExportSignal(n => n + 1);
                   }}
                 >
@@ -2707,17 +2948,118 @@ export function GraphStudio({
             </button>
           </div>
 
-          <button
-            type="button"
-            className={`secondary-button studio-compact-btn studio-save-btn ${isDirty ? 'is-dirty' : ''}`}
-            disabled={disabled || !nodes.length}
-            aria-label={tr('Salva versione', 'Save version')}
-            title={tr('Salva versione (Cmd/Ctrl+S)', 'Save version (Cmd/Ctrl+S)')}
-            onClick={() => void save()}
-          >
-            {saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
-            <span className="studio-btn-label-md">{tr('Salva', 'Save')}</span>
-          </button>
+          <div className="studio-new-canvas-wrap" ref={newCanvasRef}>
+            <button
+              type="button"
+              className="secondary-button studio-compact-btn"
+              disabled={disabled || Boolean(strategySession)}
+              aria-label={tr('Nuovo canvas', 'New canvas')}
+              title={tr('Crea un nuovo canvas vuoto', 'Create a new empty canvas')}
+              onClick={() => {
+                if (isDirty && nodes.length > 0) {
+                  setConfirmNewCanvas(prev => !prev);
+                  setSaveAsOpen(false);
+                } else {
+                  createNewCanvas();
+                }
+              }}
+            >
+              <FilePlus2 size={14} />
+              <span className="studio-btn-label-md">{tr('Nuovo canvas', 'New canvas')}</span>
+            </button>
+
+            {confirmNewCanvas && (
+              <div
+                className="panel studio-save-as-popover"
+                role="dialog"
+                aria-label={tr('Conferma nuovo canvas', 'Confirm new canvas')}
+              >
+                <p className="studio-save-as-hint">
+                  {tr(
+                    'Scartare le modifiche non salvate e creare un nuovo canvas vuoto?',
+                    'Discard unsaved changes and create a new empty canvas?',
+                  )}
+                </p>
+                <div className="studio-save-as-actions">
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={disabled}
+                    onClick={createNewCanvas}
+                  >
+                    {tr('Conferma', 'Confirm')}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setConfirmNewCanvas(false)}
+                  >
+                    {tr('Annulla', 'Cancel')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="studio-save-as-wrap" ref={saveAsRef}>
+            <button
+              type="button"
+              className={`secondary-button studio-compact-btn studio-save-btn ${isDirty ? 'is-dirty' : ''}`}
+              disabled={disabled || !nodes.length}
+              aria-expanded={saveAsOpen}
+              aria-label={tr('Salva con nome', 'Save as')}
+              title={tr('Salva canvas con nome (Cmd/Ctrl+S)', 'Save canvas as (Cmd/Ctrl+S)')}
+              onClick={() => {
+                setSaveAsName(name);
+                setSaveAsOpen(prev => !prev);
+                setConfirmNewCanvas(false);
+              }}
+            >
+              {saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
+              <span className="studio-btn-label-md">{tr('Salva con nome', 'Save as')}</span>
+            </button>
+
+            {saveAsOpen && (
+              <form
+                className="panel studio-save-as-popover"
+                onSubmit={e => {
+                  e.preventDefault();
+                  void save(saveAsName);
+                }}
+              >
+                <label className="studio-pipeline-menu-field">
+                  <span>{tr('Nome canvas', 'Canvas name')}</span>
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={80}
+                    disabled={saving}
+                    placeholder={tr('es. RAG Contratti v1', 'e.g. Contracts RAG v1')}
+                    value={saveAsName}
+                    onChange={e => setSaveAsName(e.target.value)}
+                  />
+                </label>
+                <div className="studio-save-as-actions">
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={saving || !saveAsName.trim()}
+                  >
+                    <Save size={13} />
+                    {tr('Salva', 'Save')}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={saving}
+                    onClick={() => setSaveAsOpen(false)}
+                  >
+                    {tr('Annulla', 'Cancel')}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
 
           <span className="studio-toolbar-divider" aria-hidden="true" />
 
@@ -2772,14 +3114,27 @@ export function GraphStudio({
 
           <button
             type="button"
-            className={`primary-button studio-compact-btn studio-run-trigger ${drawerTab === 'run' ? 'active' : ''}`}
+            className="secondary-button studio-compact-btn studio-trigger-btn"
+            data-testid="flowgraph-deploy-btn"
+            aria-label={tr('Esporta o Deploy Flowgraph', 'Export or Deploy Flowgraph')}
+            title={tr('Esporta Snapshot Docker Compose o Codice Python Standalone', 'Export Docker Compose Snapshot or Standalone Python Code')}
+            disabled={disabled || !nodes.length}
+            onClick={() => setDeployModalOpen(true)}
+          >
+            <Rocket size={14} />
+            <span className="studio-btn-label-md">{tr('Esporta / Deploy', 'Export / Deploy')}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`secondary-button studio-compact-btn studio-run-trigger ${drawerTab === 'run' ? 'active' : ''}`}
             aria-pressed={drawerTab === 'run'}
-            aria-label={tr('Apri Esegui & Risultato', 'Toggle Run & Result')}
-            title={tr('Esegui e testa la pipeline', 'Run & test pipeline')}
+            aria-label={tr('Apri Risultati & Opzioni', 'Toggle Results & Options')}
+            title={tr('Apri risultati e opzioni di esecuzione', 'Open run results and options')}
             onClick={() => setPanelState(s => toggleStudioDrawer(s, 'run'))}
           >
-            {running ? <LoaderCircle size={14} className="spin" /> : <Play size={14} />}
-            <span>{running ? tr('In corso…', 'Running…') : tr('Esegui', 'Run')}</span>
+            {running ? <LoaderCircle size={14} className="spin" /> : <Layers3 size={14} />}
+            <span>{running ? tr('In corso…', 'Running…') : tr('Risultati', 'Results')}</span>
           </button>
 
           <button
@@ -2828,12 +3183,35 @@ export function GraphStudio({
             }}
           />
         ) : (
-          <span className="studio-quickrun-pill">
-            {tr(
-              'Esecuzione diretta dal prompt del nodo · domanda non richiesta',
-              'Prompt-driven execution · no question required',
+          <div className="studio-quickrun-prompt-mode">
+            <span className="studio-quickrun-pill">
+              {hasQuestionNode
+                ? tr(
+                    'Nodo Domanda non collegato · esecuzione solo da prompt',
+                    'Question node disconnected · prompt-only execution',
+                  )
+                : tr(
+                    'Esecuzione da prompt · nessuna domanda in ingresso',
+                    'Prompt-driven execution · no question input',
+                  )}
+            </span>
+            {!strategySession && nodes.length > 0 && (
+              <button
+                type="button"
+                className="secondary-button studio-compact-btn"
+                data-testid="flowgraph-quickrun-add-question"
+                disabled={disabled}
+                onClick={addOrConnectQuestionNode}
+              >
+                <Plus size={13} />
+                <span>
+                  {hasQuestionNode
+                    ? tr('Collega nodo Domanda', 'Connect Question node')
+                    : tr('Aggiungi nodo Domanda', 'Add Question node')}
+                </span>
+              </button>
             )}
-          </span>
+          </div>
         )}
         <div className="studio-quickrun-actions">
           {!canRunNow && !running && runBlockedReason && (
@@ -2881,6 +3259,18 @@ export function GraphStudio({
         />
       </Suspense>
 
+      <Suspense fallback={null}>
+        {deployModalOpen && (
+          <DeployExportModal
+            graph={graph}
+            indexId={index?.id ?? null}
+            hasIndex={Boolean(index)}
+            name={name}
+            onClose={() => setDeployModalOpen(false)}
+          />
+        )}
+      </Suspense>
+
       {(error || message) && (
         <div role={error ? 'alert' : 'status'} className={error ? 'studio-alert error' : 'studio-alert'}>
           {error ? <Activity size={15} /> : <Check size={15} />}
@@ -2911,11 +3301,94 @@ export function GraphStudio({
         )}
 
         <div
-          ref={canvasRef}
-          className={`studio-canvas ${connectingPort ? 'is-connecting' : ''}`}
-          onDragOver={handleCanvasDragOver}
-          onDrop={handleCanvasDrop}
+          className={`studio-canvas ${connectingPort ? 'is-connecting' : ''} ${strategySession ? 'studio-canvas-strategy' : ''}`}
         >
+          {strategySession && (
+            <div
+              className="studio-strategy-banner"
+              role="region"
+              aria-label={tr('Modalità strategia interna', 'Internal strategy mode')}
+            >
+              <div className="studio-strategy-banner-top">
+                <button
+                  type="button"
+                  className="primary-button studio-compact-btn"
+                  data-testid="strategy-back-to-root"
+                  onClick={() => void returnToStrategyLevel(0)}
+                >
+                  <ArrowLeft size={14} />
+                  <span>{tr('Torna al Flowgraph principale', 'Back to main Flowgraph')}</span>
+                </button>
+                <nav className="studio-strategy-breadcrumbs" aria-label={tr('Percorso della strategia', 'Strategy path')}>
+                  {strategyCrumbs.map((crumb, index) => (
+                    <span key={`${crumb.level}-${crumb.ownerNodeId ?? 'root'}`}>
+                      {index > 0 && <span aria-hidden="true"> / </span>}
+                      {index === strategyCrumbs.length - 1 ? (
+                        <strong aria-current="page">{crumb.label}</strong>
+                      ) : (
+                        <button type="button" onClick={() => void returnToStrategyLevel(crumb.level)}>
+                          {crumb.label}
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                  {traceIteration && (
+                    <span className="strategy-iteration-indicator">
+                      · {tr('iterazione', 'iteration')} {traceIteration.slice('iteration-'.length)}
+                    </span>
+                  )}
+                </nav>
+              </div>
+              <p className="studio-strategy-banner-note">
+                {tr(
+                  'Stai modificando il sottografo interno del nodo: il tuo Flowgraph principale è salvo e intatto.',
+                  'You are editing this node’s inner sub-graph: your main Flowgraph is safe and untouched.',
+                )}
+              </p>
+            </div>
+          )}
+          {externalGraphNotice && !strategySession && (
+            <div
+              className="studio-external-graph-banner"
+              role="status"
+              data-testid="external-flowgraph-banner"
+            >
+              <span className="studio-external-graph-banner-text">
+                {tr(
+                  `Nuovo Flowgraph creato nel workspace: «${externalGraphNotice.name}»`,
+                  `New Flowgraph created in workspace: "${externalGraphNotice.name}"`,
+                )}
+              </span>
+              <div className="studio-external-graph-banner-actions">
+                <button
+                  type="button"
+                  className="primary-button studio-compact-btn"
+                  data-testid="external-flowgraph-open"
+                  onClick={() => {
+                    const target = externalGraphNotice;
+                    setExternalGraphNotice(null);
+                    void chooseVersion(target.id);
+                  }}
+                >
+                  {tr('Apri nel canvas', 'Open in canvas')}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button studio-compact-btn"
+                  data-testid="external-flowgraph-dismiss"
+                  onClick={() => setExternalGraphNotice(null)}
+                >
+                  {tr('Ignora', 'Dismiss')}
+                </button>
+              </div>
+            </div>
+          )}
+          <div
+            ref={canvasRef}
+            className="studio-canvas-stage"
+            onDragOver={handleCanvasDragOver}
+            onDrop={handleCanvasDrop}
+          >
           <div className="canvas-caption">
             <span className="eyebrow">CANVAS</span>
             <span>
@@ -2945,27 +3418,6 @@ export function GraphStudio({
               </div>
             )}
           </div>
-          {strategySession && (
-            <nav className="studio-strategy-breadcrumbs" aria-label={tr('Percorso della strategia', 'Strategy path')}>
-              {strategyCrumbs.map((crumb, index) => (
-                <span key={`${crumb.level}-${crumb.ownerNodeId ?? 'root'}`}>
-                  {index > 0 && <span aria-hidden="true"> / </span>}
-                  {index === strategyCrumbs.length - 1 ? (
-                    <strong aria-current="page">{crumb.label}</strong>
-                  ) : (
-                    <button type="button" onClick={() => returnToStrategyLevel(crumb.level)}>
-                      {crumb.label}
-                    </button>
-                  )}
-                </span>
-              ))}
-              {traceIteration && (
-                <span className="strategy-iteration-indicator">
-                  · {tr('iterazione', 'iteration')} {traceIteration.slice('iteration-'.length)}
-                </span>
-              )}
-            </nav>
-          )}
           <ReactFlow<StudioFlowNode, Edge>
             nodes={renderedNodes}
             edges={renderedEdges}
@@ -3078,14 +3530,53 @@ export function GraphStudio({
             </div>
           ) : (
             !nodes.length && (
-              <div className="studio-loading">
-                {tr(
-                  'Canvas vuoto. Trascina o aggiungi i moduli dalla Libreria nodi.',
-                  'Empty canvas. Drag or add modules from the Node Library.',
-                )}
-              </div>
+              strategySession ? (
+                <div className="studio-loading studio-strategy-empty">
+                  <GitBranch size={22} />
+                  <strong>
+                    {tr(
+                      'Canvas vuoto della strategia interna',
+                      'Empty internal strategy canvas',
+                    )}
+                  </strong>
+                  <p>
+                    {tr(
+                      'Il tuo Flowgraph principale non è stato cancellato. Aggiungi qui i nodi interni dell’agente oppure torna indietro.',
+                      'Your main Flowgraph was not deleted. Add inner agent steps here or go back at any time.',
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => void returnToStrategyLevel(0)}
+                  >
+                    <ArrowLeft size={14} />
+                    <span>{tr('Torna al Flowgraph principale', 'Back to main Flowgraph')}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="studio-empty-launchpad" role="region" aria-label={tr('Avvia un nuovo Flowgraph', 'Start a new Flowgraph')}>
+                  <Workflow size={28} />
+                  <h3>{tr('Inizia da un modello o trascina un nodo', 'Start from a template or drag a node')}</h3>
+                  <div className="studio-starter-cards">
+                    {templates.slice(0, 3).map(tpl => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        className="studio-starter-card"
+                        disabled={disabled}
+                        onClick={() => void chooseTemplate(tpl.id)}
+                      >
+                        <Sparkles size={15} />
+                        <strong>{tpl.label}</strong>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
             )
           )}
+          </div>
         </div>
 
         <aside
@@ -3100,7 +3591,11 @@ export function GraphStudio({
                 ? (historicalNode.node?.parameters.name as string | undefined) ?? historicalNode.node?.id ?? tr('Nodo della run', 'Run node')
                 : selectedEdge
                 ? tr('Collegamento', 'Connection')
-                : (kind === 'index_ref' ? tr('Indice attivo', 'Active index') : selected?.data.definition.label) ??
+                : (kind === 'index_ref'
+                    ? value('index_id')
+                      ? tr('Indice · versione fissata', 'Index · pinned version')
+                      : tr('Indice attivo', 'Active index')
+                    : selected?.data.definition.label) ??
                   tr('Seleziona un nodo', 'Select a node')}
             </h2>
             <button
@@ -3207,39 +3702,79 @@ export function GraphStudio({
                   disabled={disabled}
                 />
               )}
-              {selected && (
+              {selected && (() => {
+                const innerGraphKey = selected.data.kind === 'repeat' ? 'body_graph' : 'strategy_graph';
+                const innerGraph = selected.data.parameters[innerGraphKey] as { nodes?: unknown[] } | undefined;
+                const innerNodeCount = Array.isArray(innerGraph?.nodes) ? innerGraph.nodes.length : 0;
+                const showMeta =
+                  [...agentKinds, 'python', 'http'].includes(selected.data.kind) ||
+                  agentKinds.includes(selected.data.kind) ||
+                  (selected.data.kind === 'repeat' && Boolean(strategySession)) ||
+                  Boolean((selected.data.libraryDefinitionId && selected.data.libraryRevisionId) || selected.data.librarySourceRevisionId);
+                return (
               <>
                 <p className="studio-node-description">{selected.data.definition.description}</p>
-                {[...agentKinds, 'python', 'http'].includes(selected.data.kind) && (
-                  <SaveNodeToLibrary
-                    nodeType={selected.data.kind}
-                    parameters={selected.data.parameters}
-                    sourceRevisionId={selected.data.libraryRevisionId ?? selected.data.librarySourceRevisionId}
-                    disabled={disabled}
-                    onSaved={saved => void pinSelectedDefinition(selected.id, saved)}
-                  />
-                )}
-                {(agentKinds.includes(selected.data.kind) || (selected.data.kind === 'repeat' && Boolean(strategySession))) && (
-                  <button
-                    type="button"
-                    className="secondary-button strategy-open-button"
-                    disabled={disabled}
-                    onClick={() => enterStrategyEditor(selected.id)}
-                  >
-                    {selected.data.kind === 'repeat' ? tr('Apri corpo Ripeti', 'Open Repeat body') : tr('Apri strategia', 'Open strategy')}
-                    <ArrowRight size={14} />
-                  </button>
-                )}
-                {((selected.data.libraryDefinitionId && selected.data.libraryRevisionId)
-                  || selected.data.librarySourceRevisionId) && (
-                  <NodeRevisionFields
-                    definitionId={selected.data.libraryDefinitionId}
-                    sourceRevisionId={selected.data.librarySourceRevisionId}
-                    currentRevisionId={selected.data.libraryRevisionId ?? selected.data.librarySourceRevisionId!}
-                    detached={!selected.data.libraryRevisionId}
-                    disabled={disabled}
-                    onAdopt={revisionId => adoptNodeRevision(selected.id, revisionId)}
-                  />
+                {showMeta && (
+                  <div className="studio-inspector-meta">
+                    {[...agentKinds, 'python', 'http'].includes(selected.data.kind) && (
+                      <SaveNodeToLibrary
+                        key={`save-${selected.id}`}
+                        nodeType={selected.data.kind}
+                        parameters={selected.data.parameters}
+                        sourceRevisionId={selected.data.libraryRevisionId ?? selected.data.librarySourceRevisionId}
+                        disabled={disabled}
+                        onSaved={saved => void pinSelectedDefinition(selected.id, saved)}
+                      />
+                    )}
+                    {(agentKinds.includes(selected.data.kind) || (selected.data.kind === 'repeat' && Boolean(strategySession))) && (
+                      <div className="strategy-entry-card">
+                        <div className="strategy-entry-header">
+                          <GitBranch size={14} />
+                          <strong>
+                            {selected.data.kind === 'repeat'
+                              ? tr('Corpo del ciclo Ripeti', 'Repeat loop body')
+                              : tr('Strategia interna (sub-grafo)', 'Internal strategy (sub-graph)')}
+                          </strong>
+                          <span className="tag">
+                            {innerNodeCount > 0
+                              ? tr(`${innerNodeCount} nodi`, `${innerNodeCount} nodes`)
+                              : tr('Vuota', 'Empty')}
+                          </span>
+                        </div>
+                        <small>
+                          {tr(
+                            'Apre un canvas separato dentro questo nodo. Il Flowgraph principale resta intatto e puoi tornare indietro in qualsiasi momento.',
+                            'Opens a separate canvas inside this node. Your main Flowgraph stays intact and you can return at any time.',
+                          )}
+                        </small>
+                        <button
+                          type="button"
+                          className="secondary-button strategy-open-button"
+                          disabled={disabled}
+                          onClick={() => enterStrategyEditor(selected.id)}
+                        >
+                          {selected.data.kind === 'repeat'
+                            ? tr('Apri corpo Ripeti', 'Open Repeat body')
+                            : innerNodeCount > 0
+                              ? tr('Modifica strategia interna', 'Edit internal strategy')
+                              : tr('Apri canvas strategia', 'Open strategy canvas')}
+                          <ArrowRight size={14} />
+                        </button>
+                      </div>
+                    )}
+                    {((selected.data.libraryDefinitionId && selected.data.libraryRevisionId)
+                      || selected.data.librarySourceRevisionId) && (
+                      <NodeRevisionFields
+                        key={`rev-${selected.id}`}
+                        definitionId={selected.data.libraryDefinitionId}
+                        sourceRevisionId={selected.data.librarySourceRevisionId}
+                        currentRevisionId={selected.data.libraryRevisionId ?? selected.data.librarySourceRevisionId!}
+                        detached={!selected.data.libraryRevisionId}
+                        disabled={disabled}
+                        onAdopt={revisionId => adoptNodeRevision(selected.id, revisionId)}
+                      />
+                    )}
+                  </div>
                 )}
                 <div className="studio-parameter-fields">
                   <div className="studio-id-field">
@@ -3342,15 +3877,41 @@ export function GraphStudio({
                           <option value="">{tr('Segui l’indice attivo del laboratorio', 'Follow active workspace index')}</option>
                           {indexVersions.map(v => (
                             <option key={v.id} value={v.id}>
-                              {chunkingLabel(v.config.strategy)} · {v.config.max_tokens} token · {v.chunks}{' '}
+                              {v.name ? `${v.name} · ` : ''}
+                              {chunkingLabel(v.config.strategy, locale)} · {v.config.max_tokens} token · {v.chunks}{' '}
                               chunk · {v.id.slice(0, 8)}
                             </option>
                           ))}
                         </select>
                       </label>
+                      {Boolean(value('index_id')) && index && value('index_id') !== index.id && (
+                        <div className="index-mismatch-alert" role="alert">
+                          <AlertTriangle size={14} />
+                          <span>
+                            {tr(
+                              `Questo nodo punta a ${String(value('index_id')).slice(0, 8)}, diverso dall’indice attivo (${index.name || index.id.slice(0, 8)}).`,
+                              `This node is pinned to ${String(value('index_id')).slice(0, 8)}, different from the active index (${index.name || index.id.slice(0, 8)}).`,
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            className="secondary-button studio-compact-btn"
+                            disabled={disabled}
+                            onClick={() => changeParam('index_id', null, false)}
+                          >
+                            {tr('Segui indice attivo', 'Follow active index')}
+                          </button>
+                        </div>
+                      )}
                       {selectedIndex && (
                         <>
                           <dl className="index-snapshot">
+                            {selectedIndex.name && (
+                              <div>
+                                <dt>{tr('Nome', 'Name')}</dt>
+                                <dd>{selectedIndex.name}</dd>
+                              </div>
+                            )}
                             <div>
                               <dt>{tr('Documenti', 'Documents')}</dt>
                               <dd>{selectedIndex.documents}</dd>
@@ -3362,7 +3923,7 @@ export function GraphStudio({
                             <div>
                               <dt>Chunking</dt>
                               <dd>
-                                {chunkingLabel(selectedIndex.chunk_config.strategy)} ·{' '}
+                                {chunkingLabel(selectedIndex.chunk_config.strategy, locale)} ·{' '}
                                 {selectedIndex.chunk_config.max_tokens} token
                               </dd>
                             </div>
@@ -3399,8 +3960,11 @@ export function GraphStudio({
                       onChange={(k, v) => changeParam(k, v)}
                       disabled={disabled}
                       model={status.model}
+                      graph={canvasGraph}
+                      nodeId={selected.id}
                       catalogs={resourceCatalogs}
-                      connectedExternalTools={collectConnectedToolNodes(graph, selected.id)}
+                      connectedExternalTools={collectConnectedToolNodes(canvasGraph, selected.id)}
+                      allowLocalExecution={status.allow_local_execution}
                       onRefreshCatalogs={() => {
                         void refreshResourceCatalogs();
                       }}
@@ -3457,7 +4021,7 @@ export function GraphStudio({
                       <small>
                         {tr('Indice collegato:', 'Connected index:')}{' '}
                         {sourceIndex
-                          ? `${sourceIndex.id.slice(0, 8)} · ${sourceIndex.chunks} chunk`
+                          ? `${sourceIndex.name || sourceIndex.id.slice(0, 8)} · ${sourceIndex.chunks} chunk`
                           : tr('collega un nodo Indice', 'connect an Index node')}
                       </small>
                       {choice('mode', tr('Metodo di retrieval', 'Retrieval mode'), [
@@ -3467,7 +4031,8 @@ export function GraphStudio({
                       ])}
                       {numeric('top_k', tr('Top-k retrieval', 'Retrieval top-k'), 1, 100)}
                       {numeric('candidate_k', tr('Candidati per ricerca', 'Search candidates'), 1, 200)}
-                      {numeric('rrf_k', tr('Costante RRF', 'RRF constant'), 1, 1000)}
+                      {String(value('mode') ?? 'bm25') === 'hybrid' &&
+                        numeric('rrf_k', tr('Costante RRF', 'RRF constant'), 1, 1000)}
                       {numeric('min_score', tr('Score minimo', 'Min score'), -1, undefined, 0.01, true)}
                       <small>
                         {tr(
@@ -3503,6 +4068,12 @@ export function GraphStudio({
                           <option value="">{tr('Tutti', 'All')}</option>
                           <option value="markdown">Markdown</option>
                           <option value="pdf">PDF</option>
+                          <option value="docx">DOCX</option>
+                          <option value="xlsx">XLSX</option>
+                          <option value="csv">CSV</option>
+                          <option value="pptx">PPTX</option>
+                          <option value="html">HTML</option>
+                          <option value="image">{tr('Immagini', 'Images')}</option>
                         </select>
                       </label>
                       <label>
@@ -3650,6 +4221,7 @@ export function GraphStudio({
                       onChange={(k, v) => changeParam(k, v)}
                       disabled={disabled}
                       model={status.model}
+                      localMlAvailable={Boolean(status.semantic?.local_ml_available)}
                     />
                   )}
 
@@ -3721,10 +4293,9 @@ export function GraphStudio({
                       {numeric('max_output_tokens', tr('Token massimi risposta', 'Max output tokens'), 128, 4096, 128)}
                       {numeric('temperature', tr('Temperatura (opzionale)', 'Temperature (optional)'), 0, 2, 0.05, true)}
                       <small>
-                        {tr(
-                          'Accetta domande, output precedenti di agenti/tool/MCP (`previous`), contesto o solo prompt. Modello vuoto = default workspace.',
-                          'Accepts questions, upstream agent/tool/MCP output (`previous`), context, or prompt only. Empty model = workspace default.',
-                        )}
+                        {tr('Accetta domande, output precedenti di agenti/tool/MCP (', 'Accepts questions, upstream agent/tool/MCP output (')}
+                        <code>previous</code>
+                        {tr('), contesto o solo prompt. Modello vuoto = default workspace.', '), context, or prompt only. Empty model = workspace default.')}
                       </small>
                     </>
                   )}
@@ -3814,7 +4385,8 @@ export function GraphStudio({
                   </details>
                 )}
               </>
-              )}
+                );
+              })()}
             </>
           )}
         </aside>
@@ -3871,6 +4443,7 @@ export function GraphStudio({
                   role="tab"
                   aria-selected={drawerTab === 'experiments'}
                   className={drawerTab === 'experiments' ? 'selected' : ''}
+                  disabled={!nodes.length}
                   onClick={() => setPanelState(s => openStudioDrawer(s, 'experiments'))}
                 >
                   <FlaskConical size={13} />
@@ -3910,41 +4483,68 @@ export function GraphStudio({
                         <span className="eyebrow">{tr('ESEGUI LA PIPELINE', 'RUN PIPELINE')}</span>
                         <h2>{tr('Metti alla prova il tuo Flowgraph', 'Test your Flowgraph')}</h2>
                       </div>
-                      <select
-                        aria-label={tr('Domanda Flowgraph di esempio', 'Sample Flowgraph question')}
-                        value={exampleId}
-                        disabled={disabled || !examples.length}
-                        onChange={e => {
-                          setExampleId(e.target.value);
-                          setQuestion(examples.find(q => q.id === e.target.value)?.question ?? question);
-                        }}
-                      >
-                        <option value="">{tr('Scegli una domanda annotata', 'Choose a sample question')}</option>
-                        {examples.map(q => (
-                          <option value={q.id} key={q.id}>
-                            {q.id} · {q.question}
-                          </option>
-                        ))}
-                      </select>
+                      {requiresQuestion && (
+                        <select
+                          aria-label={tr('Domanda Flowgraph di esempio', 'Sample Flowgraph question')}
+                          value={exampleId}
+                          disabled={disabled || !examples.length}
+                          onChange={e => {
+                            setExampleId(e.target.value);
+                            setQuestion(examples.find(q => q.id === e.target.value)?.question ?? question);
+                          }}
+                        >
+                          <option value="">{tr('Scegli una domanda annotata', 'Choose a sample question')}</option>
+                          {examples.map(q => (
+                            <option value={q.id} key={q.id}>
+                              {q.id} · {q.question}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
-                    <textarea
-                      aria-label={tr('Domanda del Flowgraph', 'Flowgraph question')}
-                      placeholder={
-                        requiresQuestion
-                          ? tr('Scrivi la tua domanda per questo Flowgraph…', 'Ask a question for this Flowgraph…')
-                          : tr(
-                              'Domanda opzionale (questo Flowgraph parte dal prompt del nodo)…',
-                              'Optional question (this Flowgraph runs from the node prompt)…',
-                            )
-                      }
-                      value={question}
-                      disabled={disabled}
-                      maxLength={4000}
-                      onChange={e => {
-                        setQuestion(e.target.value);
-                        setExampleId('');
-                      }}
-                    />
+                    {requiresQuestion ? (
+                      <textarea
+                        aria-label={tr('Domanda del Flowgraph', 'Flowgraph question')}
+                        placeholder={tr('Scrivi la tua domanda per questo Flowgraph…', 'Ask a question for this Flowgraph…')}
+                        value={question}
+                        disabled={disabled}
+                        maxLength={4000}
+                        onChange={e => {
+                          setQuestion(e.target.value);
+                          setExampleId('');
+                        }}
+                      />
+                    ) : (
+                      <div className="studio-question-notice" role="status">
+                        <p>
+                          {hasQuestionNode
+                            ? tr(
+                                'Il nodo Domanda è sul canvas ma non è collegato al flusso attivo: questo Flowgraph viene eseguito solo dai prompt dei nodi.',
+                                'A Question node is on the canvas but not connected to the active flow: this Flowgraph runs from node prompts only.',
+                              )
+                            : tr(
+                                'Questo Flowgraph non ha un nodo Domanda collegato: viene eseguito solo dai prompt dei nodi e non riceve domande in ingresso.',
+                                'This Flowgraph has no connected Question node: it runs from node prompts only and does not receive a user question.',
+                              )}
+                        </p>
+                        {!strategySession && (
+                          <button
+                            type="button"
+                            className="secondary-button studio-compact-btn"
+                            data-testid="flowgraph-drawer-add-question"
+                            disabled={disabled}
+                            onClick={addOrConnectQuestionNode}
+                          >
+                            <Plus size={13} />
+                            <span>
+                              {hasQuestionNode
+                                ? tr('Collega nodo Domanda', 'Connect Question node')
+                                : tr('Aggiungi nodo Domanda', 'Add Question node')}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <div className="studio-run-settings">
                       <label className="studio-checkbox">
                         <input
@@ -4264,6 +4864,8 @@ export function GraphStudio({
                       definitions={definitions}
                       disabled={disabled}
                       configured={status.llm_configured}
+                      graphsRevision={graphsRevision}
+                      onStatusChanged={onStatusChanged}
                       onBusy={onBusy}
                       onOpenGoldenDatasets={onGoldenDatasets}
                       onApply={next => {
@@ -4286,7 +4888,7 @@ export function GraphStudio({
                 ) : (
                   <div className="studio-dock-empty">
                     <FlaskConical size={20} />
-                    <p>{tr('Indicizza almeno un documento per configurare ed eseguire esperimenti grid-search.', 'Index at least one document to configure and run grid-search experiments.')}</p>
+                    <p>{tr('Indicizza almeno un documento per configurare ed eseguire la ricerca automatica delle configurazioni.', 'Index at least one document to configure and run Smart Auto-Search experiments.')}</p>
                   </div>
                 )}
               </div>

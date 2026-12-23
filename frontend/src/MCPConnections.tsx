@@ -56,13 +56,15 @@ export function MCPConnections({
   onChange,
   disabled,
   onRegistryChange,
-  allowLocalExecution = false,
+  allowLocalExecution,
+  mode = 'node',
 }: {
   value: Record<string, unknown>;
   onChange: (key: string, value: unknown) => void;
   disabled: boolean;
   onRegistryChange?: () => void;
   allowLocalExecution?: boolean;
+  mode?: 'node' | 'registry';
 }) {
   const { tr } = useUIPreferences();
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -403,7 +405,7 @@ export function MCPConnections({
                 (selected.cwd ? ` (cwd: ${selected.cwd})` : '')
               : selected.url}
           </small>
-          {selected.transport === 'stdio' && allowLocalExecution !== true && (
+          {selected.transport === 'stdio' && allowLocalExecution === false && (
             <small role="note">
               {tr(
                 'Sottoprocessi MCP stdio disabilitati di default: avvia il server con RAG_ALLOW_LOCAL_EXECUTION=1 per eseguire o ispezionare questa connessione.',
@@ -414,7 +416,12 @@ export function MCPConnections({
           <button
             type="button"
             className="secondary-button"
-            disabled={disabled || busy || (selected.transport !== 'stdio' && selected.auth === 'oauth' && !selected.authorized)}
+            disabled={
+              disabled ||
+              busy ||
+              (selected.transport === 'stdio' && allowLocalExecution === false) ||
+              (selected.transport !== 'stdio' && selected.auth === 'oauth' && !selected.authorized)
+            }
             onClick={() =>
               perform(async () => {
                 const result = await integrationApi<{ tools: Tool[] }>(
@@ -431,7 +438,7 @@ export function MCPConnections({
           </button>
         </div>
       )}
-      {tools.map(t => {
+      {mode !== 'registry' && tools.map(t => {
         const allowed = (value.allowed_tools ?? []) as string[];
         const available = value.allow_writes === true || t.annotations?.readOnlyHint === true;
         return (
@@ -470,47 +477,66 @@ export function MCPConnections({
           </label>
         );
       })}
-      <label className="studio-checkbox">
-        <input
-          type="checkbox"
-          aria-label={tr('Usa tutti gli strumenti permessi', 'Use all allowed tools')}
-          disabled={disabled}
-          checked={
-            value.tools_selection !== 'selected' && !((value.allowed_tools ?? []) as string[]).length
-          }
-          onChange={e => {
-            onChange('tools_selection', e.target.checked ? 'all' : 'selected');
-            onChange('allowed_tools', []);
-          }}
-        />
-        {tr('Usa tutti gli strumenti permessi', 'Use all allowed tools')}
-      </label>
-      <label>
-        {tr('Strumenti consentiti', 'Allowed tools')}
-        <StringListInput
-          label={tr('Strumenti MCP consentiti', 'Allowed MCP tools')}
-          disabled={disabled}
-          placeholder={tr('Nomi separati da virgola', 'Comma-separated names')}
-          value={(value.allowed_tools ?? []) as string[]}
-          onChange={values => {
-            onChange('tools_selection', 'selected');
-            onChange('allowed_tools', values);
-          }}
-        />
-      </label>
-      {value.tools_selection === 'selected' && !((value.allowed_tools ?? []) as string[]).length && (
-        <small>{tr('Nessuno strumento selezionato: l’agente non riceverà tool da questa connessione.', 'No tools selected: the agent will receive no tools from this connection.')}</small>
+      {mode === 'registry' && tools.length > 0 && (
+        <div className="mcp-tool-list-readonly" role="list">
+          {tools.map(t => (
+            <div className="mcp-tool" key={t.name} role="listitem">
+              <strong>{t.name}</strong>
+              <small>
+                {t.annotations?.readOnlyHint
+                  ? tr('Sola lettura', 'Read-only')
+                  : tr('Può modificare dati / permessi non dichiarati', 'May modify data / undeclared permissions')}{' '}
+                · {t.description}
+              </small>
+            </div>
+          ))}
+        </div>
       )}
-      <label className="studio-checkbox">
-        <input
-          type="checkbox"
-          disabled={disabled}
-          checked={value.allow_writes === true}
-          onChange={e => onChange('allow_writes', e.target.checked)}
-        />
-        {tr('Consenti anche strumenti che modificano dati', 'Allow tools that modify data')}
-      </label>
-      <small>{tr('All’inizio l’agente vede soltanto gli strumenti dichiarati di sola lettura dal server.', 'By default the agent sees only tools declared read-only by the server.')}</small>
+      {mode !== 'registry' && (
+        <>
+          <label className="studio-checkbox">
+            <input
+              type="checkbox"
+              aria-label={tr('Usa tutti gli strumenti permessi', 'Use all allowed tools')}
+              disabled={disabled}
+              checked={
+                value.tools_selection !== 'selected' && !((value.allowed_tools ?? []) as string[]).length
+              }
+              onChange={e => {
+                onChange('tools_selection', e.target.checked ? 'all' : 'selected');
+                onChange('allowed_tools', []);
+              }}
+            />
+            {tr('Usa tutti gli strumenti permessi', 'Use all allowed tools')}
+          </label>
+          <label>
+            {tr('Strumenti consentiti', 'Allowed tools')}
+            <StringListInput
+              label={tr('Strumenti MCP consentiti', 'Allowed MCP tools')}
+              disabled={disabled}
+              placeholder={tr('Nomi separati da virgola', 'Comma-separated names')}
+              value={(value.allowed_tools ?? []) as string[]}
+              onChange={values => {
+                onChange('tools_selection', 'selected');
+                onChange('allowed_tools', values);
+              }}
+            />
+          </label>
+          {value.tools_selection === 'selected' && !((value.allowed_tools ?? []) as string[]).length && (
+            <small>{tr('Nessuno strumento selezionato: l’agente non riceverà tool da questa connessione.', 'No tools selected: the agent will receive no tools from this connection.')}</small>
+          )}
+          <label className="studio-checkbox">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={value.allow_writes === true}
+              onChange={e => onChange('allow_writes', e.target.checked)}
+            />
+            {tr('Consenti anche strumenti che modificano dati', 'Allow tools that modify data')}
+          </label>
+          <small>{tr('All’inizio l’agente vede soltanto gli strumenti dichiarati di sola lettura dal server.', 'By default the agent sees only tools declared read-only by the server.')}</small>
+        </>
+      )}
       <h3 className="tool-section-heading">{tr('Aggiungi un servizio', 'Add a service')}</h3>
       <div className="mcp-provider-grid">
         {catalog.map(provider => (
@@ -567,7 +593,7 @@ export function MCPConnections({
       </div>
       {formOpen && (
         <div className="mcp-connection-form">
-          <div className="mcp-transport-toggle" role="radiogroup" aria-label="Trasporto MCP">
+          <div className="mcp-transport-toggle" role="radiogroup" aria-label={tr('Trasporto MCP', 'MCP transport')}>
             <button
               type="button"
               role="radio"
@@ -612,7 +638,10 @@ export function MCPConnections({
                   disabled={disabled || busy}
                   placeholder={
                     editingId && selected?.has_env
-                      ? '{"NEW_VAR": "..."} (leave {} unchanged to keep)'
+                      ? tr(
+                          '{"NUOVA_VAR": "..."} (lascia {} per mantenere)',
+                          '{"NEW_VAR": "..."} (leave {} unchanged to keep)',
+                        )
                       : '{"API_KEY": "..."}'
                   }
                   value={form.envText}
@@ -704,7 +733,11 @@ export function MCPConnections({
               onClick={() => perform(saveConnectionForm)}
             >
               <Plus size={14} />
-              {editingId ? tr('Salva modifiche', 'Save changes') : tr('Salva e seleziona connessione', 'Save & select connection')}
+              {editingId
+                ? tr('Salva modifiche', 'Save changes')
+                : mode === 'registry'
+                  ? tr('Salva connessione', 'Save connection')
+                  : tr('Salva e seleziona connessione', 'Save & select connection')}
             </button>
             <button
               type="button"

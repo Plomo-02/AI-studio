@@ -79,9 +79,10 @@ type RerankFieldsProps = {
   onChange: (key: string, value: unknown) => void;
   disabled: boolean;
   model: string;
+  localMlAvailable?: boolean;
 };
 
-export function RerankFields({ value, onChange, disabled, model }: RerankFieldsProps) {
+export function RerankFields({ value, onChange, disabled, model, localMlAvailable = false }: RerankFieldsProps) {
   const { locale, tr } = useUIPreferences();
   const [profiles, setProfiles] = useState<AIProviderProfile[]>([]);
   const [roles, setRoles] = useState<RoleDefaults | null>(null);
@@ -104,7 +105,7 @@ export function RerankFields({ value, onChange, disabled, model }: RerankFieldsP
   const mode = (String(value.mode ?? 'api_rerank') as RerankMode);
   const providerId = (value.provider_id as string | null | undefined) ?? null;
   const activeProfile = resolveEffectiveProvider(providerId, roles?.rerank_provider_id, profiles);
-  const capabilityCheck = checkRerankProviderCapability(mode, activeProfile, false, locale);
+  const capabilityCheck = checkRerankProviderCapability(mode, activeProfile, localMlAvailable, locale);
   const scoreThreshold = value.score_threshold;
   const blendAlpha = typeof value.blend_alpha === 'number' ? value.blend_alpha : 1;
 

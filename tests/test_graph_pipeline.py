@@ -310,7 +310,7 @@ def test_graph_api_saves_validates_executes_and_inspects_node_snapshots(web_lab)
     assert catalog_en["templates"][0]["label"] == "Baseline RAG"
     catalog_it = client.get("/api/graphs/catalog?locale=it").json()
     assert catalog_it["templates"][0]["label"] == "RAG di base"
-    assert any(n["label"] == "Risposta" for n in catalog_it["nodes"])
+    assert any(n["label"] == "Genera risposta (LLM)" for n in catalog_it["nodes"])
     graph = client.get("/api/graphs/template/baseline").json()
     plan = client.post("/api/graphs/validate", json={"graph": graph, "generate": False}).json()
     assert plan["can_run"] and plan["max_api_calls_estimate"] == 0
@@ -438,6 +438,47 @@ def test_python_graph_node_is_catalogued_and_preflighted(web_lab, monkeypatch):
         "/api/query", json={"question": "take branch b", "generate": False, "graph": skipped_graph}
     ).json()
     assert next(event for event in skipped["trace"] if event["node_id"] == "python")["status"] == "skipped"
+
+
+def test_python_graph_node_runs_without_query_or_input_bindings(web_lab, monkeypatch):
+    _, store, counter, questions, _ = web_lab
+    monkeypatch.setenv("RAG_ALLOW_LOCAL_EXECUTION", "1")
+    client = TestClient(create_app(store.root, counter=counter, questions_path=questions))
+    client.app.state.local_execution_override = True
+
+    for python_params in (
+        {
+            "code": "def run(args, context):\n    return {'today': '2026-12-14', 'args': args}",
+            "bindings": {},
+        },
+        {
+            "code": "def run(args, context):\n    return {'today': '2026-12-14', 'args': args}",
+        },
+    ):
+        graph = {
+            "kind": "query",
+            "result_node": "answer",
+            "nodes": [
+                {"id": "python", "type": "python", "parameters": python_params},
+                {"id": "answer", "type": "generate", "parameters": {"prompt": "Report today's date."}},
+            ],
+            "edges": [
+                {"source": "python", "source_port": "data", "target": "answer", "target_port": "data"},
+            ],
+            "layout": {},
+        }
+        plan = client.post("/api/graphs/validate", json={"graph": graph, "generate": False}).json()
+        assert plan["valid"] is True, plan["errors"]
+        assert plan["requires_question"] is False
+        assert plan["order"] == ["python", "answer"]
+
+        res = client.post("/api/query", json={"question": "", "generate": False, "graph": graph})
+        assert res.status_code == 200, res.text
+        run_id = res.json()["run_id"]
+        python_run = client.get(f"/api/runs/{run_id}/nodes/python").json()
+        assert python_run["output"]["data"] == {"today": "2026-12-14", "args": {}}
+        answer_run = client.get(f"/api/runs/{run_id}/nodes/answer").json()
+        assert answer_run["input"]["data"] == {"today": "2026-12-14", "args": {}}
 
 
 def test_http_graph_node_posts_bound_json_and_transfers_validated_data(web_lab, monkeypatch):

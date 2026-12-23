@@ -1,5 +1,13 @@
 # RAG & Agent Lab
 
+> [!NOTE]
+> **Archivio storico:** questa cartella conserva note di progettazione, audit e valutazioni intermedie datate (incluse scelte poi superate come il supporto esclusivo a OpenRouter).
+> Per la documentazione aggiornata del progetto consulta:
+> - [README principale](../README.md)
+> - [User Guide](../docs/USER_GUIDE.md)
+> - [Technical & Contributor Guide](../docs/TECHNICAL_GUIDE.md)
+> - [Roadmap](../ROADMAP.md)
+
 Laboratorio visuale per progettare, eseguire, osservare e confrontare architetture RAG e sistemi agentici.
 
 Stato aggiornato al 29 ottobre 2026: CLI, API e frontend funzionanti, corpus pilota, BM25/densa/RRF e generazione reale OpenRouter verificati. Editor e agenti da implementare; valutazione sistematica ancora da completare. Vedi [STATO.md](STATO.md) e il [README operativo](../README.md). Questo documento conserva il brief completo di sviluppo e i requisiti delle fasi successive.

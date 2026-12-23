@@ -1,18 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
+  BookmarkPlus,
   Check,
   Database,
   FileText,
   FileUp,
+  FolderUp,
   Globe,
   LoaderCircle,
+  Pencil,
+  Save,
   Search,
+  SlidersHorizontal,
   Square,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import { api } from './api';
+import {
+  BUILT_IN_DEFAULT_PIPELINE_ID,
+  deleteIngestionPipeline,
+  listIngestionPipelines,
+  saveIngestionPipeline,
+  summarizeIngestionPipeline,
+  type IngestionPipeline,
+} from './ingestionPipelines';
 import {
   documentFormatBadge,
   matchesDocumentFilter,
@@ -34,6 +49,7 @@ import {
 import { ProviderOverrideField } from './ProviderOverrideField';
 import type { Status } from './types';
 import { useUIPreferences } from './uiPreferences';
+import { prepareFolderUpload } from './uploadHelpers';
 
 type Config = Record<string, unknown>;
 type Unit = {
@@ -118,18 +134,20 @@ const chunkDefaults: Config = {
   contextual_max_calls: 50,
 };
 
-const strategies: Record<string, string> = {
-  tokens: 'Token',
-  characters: 'Caratteri',
-  sentences: 'Frasi',
-  paragraphs: 'Paragrafi',
-  recursive: 'Ricorsivo',
-  structure: 'Structure-aware',
-  code: 'Code-aware',
-  semantic: 'Semantico · Provider AI',
-  parent_child: 'Parent–child',
-  sentence_window: 'Sentence window',
-};
+function getStrategies(locale: 'en' | 'it'): Record<string, string> {
+  return {
+    tokens: 'Token',
+    characters: locale === 'it' ? 'Caratteri' : 'Characters',
+    sentences: locale === 'it' ? 'Frasi' : 'Sentences',
+    paragraphs: locale === 'it' ? 'Paragrafi' : 'Paragraphs',
+    recursive: locale === 'it' ? 'Ricorsivo' : 'Recursive',
+    structure: 'Structure-aware',
+    code: 'Code-aware',
+    semantic: locale === 'it' ? 'Semantico · Provider AI' : 'Semantic · AI Provider',
+    parent_child: 'Parent–child',
+    sentence_window: 'Sentence window',
+  };
+}
 
 const money = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed(6)}`);
 
@@ -185,7 +203,30 @@ export function DocumentsIngestionPanel({
   const [docSearch, setDocSearch] = useState('');
   const [docFormat, setDocFormat] = useState<DocumentFormatFilter>('all');
   const [importUrl, setImportUrl] = useState('');
+  const [ingestionMode, setIngestionMode] = useState<'default' | 'custom'>(() => (chunkingTarget ? 'custom' : 'default'));
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 'all'>(() => (chunkingTarget ? 3 : 1));
+  const [pipelines, setPipelines] = useState<IngestionPipeline[]>([]);
+  const [selectedPipelineId, setSelectedPipelineId] = useState<string>(BUILT_IN_DEFAULT_PIPELINE_ID);
+  const [pipelineName, setPipelineName] = useState('');
+  const [pipelineDesc, setPipelineDesc] = useState('');
+  const [showSavePipelineForm, setShowSavePipelineForm] = useState(false);
+  const [savingPipeline, setSavingPipeline] = useState(false);
+  const [indexNameDraft, setIndexNameDraft] = useState('');
+  const [indexVersions, setIndexVersions] = useState<
+    {
+      id: string;
+      name?: string;
+      created_at: number;
+      documents: number;
+      chunks: number;
+      config: { strategy: string; max_tokens: number };
+    }[]
+  >([]);
+  const [renamingIndex, setRenamingIndex] = useState(false);
+  const [renameIndexValue, setRenameIndexValue] = useState('');
+  const [confirmDeletePipelineId, setConfirmDeletePipelineId] = useState<string | null>(null);
+  const [confirmDeleteIndex, setConfirmDeleteIndex] = useState(false);
+  const [indexDeleteError, setIndexDeleteError] = useState('');
   const [providerProfiles, setProviderProfiles] = useState<AIProviderProfile[]>([]);
   const [roleDefaults, setRoleDefaults] = useState<RoleDefaults | null>(null);
   const [embedProviderId, setEmbedProviderId] = useState<string | null>(null);
@@ -194,11 +235,14 @@ export function DocumentsIngestionPanel({
     () => status?.semantic?.late_chunking_mode ?? 'off',
   );
   const [autoQuickIndex, setAutoQuickIndex] = useState(true);
-  const [quickPrepareEmbeddings, setQuickPrepareEmbeddings] = useState(false);
+  const [quickPrepareEmbeddings, setQuickPrepareEmbeddings] = useState(true);
   const [quickEmbeddingsTouched, setQuickEmbeddingsTouched] = useState(false);
   const importSectionRef = useRef<HTMLElement>(null);
+  const sourcesSectionRef = useRef<HTMLElement>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  const showStep = (target: 1 | 2 | 3 | 4) => step === 'all' || step === target;
+  const showStep = (target: 1 | 2 | 3 | 4) =>
+    ingestionMode === 'custom' ? step === 'all' || step === target : target === 1 || target === 4;
 
   const index = status?.index ?? null;
   const visionModel = roleDefaults?.vision_model || status?.vision_model || 'google/gemini-2.5-flash-lite';
@@ -259,17 +303,46 @@ export function DocumentsIngestionPanel({
           )
         : embedBudgetExceeded
           ? tr(
-              'Le chiamate o i token stimati per gli embedding superano il budget del workspace.',
-              'Estimated embedding calls or tokens exceed the workspace budget.',
+              `Le chiamate o i token stimati (${status?.semantic?.calls ?? '—'}/${status?.semantic?.max_index_calls ?? 500}) superano il budget del workspace. Aumenta il limite in Impostazioni → Opzioni avanzate.`,
+              `Estimated embedding calls or tokens (${status?.semantic?.calls ?? '—'}/${status?.semantic?.max_index_calls ?? 500}) exceed the workspace budget. Increase the cap in Settings → Advanced options.`,
             )
           : status?.semantic?.error || '';
   const hasPdf = !!job?.files.some(f => f.name.toLowerCase().endsWith('.pdf'));
   const hasMarkdown = !!job?.files.some(f => f.name.toLowerCase().endsWith('.md'));
 
+  const refreshIndexes = () =>
+    api<{
+      active_id: string | null;
+      versions: {
+        id: string;
+        name?: string;
+        created_at: number;
+        documents: number;
+        chunks: number;
+        config: { strategy: string; max_tokens: number };
+      }[];
+    }>('/api/indexes')
+      .then(res => setIndexVersions(res.versions ?? []))
+      .catch(() => {});
+
   useEffect(() => {
     api<ImportJob[]>('/api/imports')
       .then(setJobs)
       .catch(e => setError(e instanceof Error ? e.message : tr('Errore caricamento importazioni', 'Failed to load imports')));
+    listIngestionPipelines()
+      .then(setPipelines)
+      .catch(() => {});
+    refreshIndexes();
+    api<{ config?: Config; max_calls?: number; max_tokens?: number }>('/api/parsing-defaults')
+      .then(defaults => {
+        if (defaults?.config) setParse(defaults.config);
+        if (typeof defaults?.max_calls === 'number') setMaxCalls(defaults.max_calls);
+        if (typeof defaults?.max_tokens === 'number') setMaxTokens(defaults.max_tokens);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     Promise.all([
       api<AIProviderProfile[]>('/api/providers'),
       api<RoleDefaults>('/api/providers/roles'),
@@ -279,25 +352,20 @@ export function DocumentsIngestionPanel({
         setRoleDefaults(roles);
         setEmbedProviderId(roles.embedding_provider_id ?? null);
         setEmbedModel(roles.embedding_model ?? '');
-        if (!quickEmbeddingsTouched) {
-          const eff = resolveEffectiveProvider(
-            status?.semantic?.provider_id,
-            roles.embedding_provider_id,
-            profiles,
-          );
-          setQuickPrepareEmbeddings(Boolean(eff && eff.kind !== 'openrouter'));
-        }
       })
       .catch(() => {});
-  }, []);
+  }, [status?.llm_configured, status?.semantic?.provider_id, status?.semantic?.model]);
 
   useEffect(() => {
-    if (quickEmbeddingsTouched) return;
-    setQuickPrepareEmbeddings(Boolean(effectiveEmbedProfile && effectiveEmbedProfile.kind !== 'openrouter'));
-  }, [effectiveEmbedProfile?.id, effectiveEmbedProfile?.kind, quickEmbeddingsTouched]);
+    refreshIndexes();
+    if (!status?.index) {
+      setCollection('replace');
+    }
+  }, [status?.index?.id]);
 
   useEffect(() => {
     if (!initialImportId) return;
+    setIngestionMode('custom');
     chooseJob(initialImportId).finally(() => {
       onClearInitialImport();
     });
@@ -305,6 +373,7 @@ export function DocumentsIngestionPanel({
 
   useEffect(() => {
     if (chunkingTarget) {
+      setIngestionMode('custom');
       setStep(prev => (prev === 'all' ? 'all' : 3));
     }
   }, [chunkingTarget]);
@@ -343,9 +412,15 @@ export function DocumentsIngestionPanel({
       setUnitIndex(0);
       setPlan(null);
       setDirtyParse(!['parsed', 'indexed'].includes(next.status));
-      if ('source_index_id' in next) setCollection('append');
-      if ('chunking_config' in next) setChunks(next.chunking_config as Config);
-      if ('parsing_config' in next) setParse(next.parsing_config as Config);
+      if ('source_index_id' in next && next.source_index_id) {
+        setCollection('append');
+      } else {
+        setCollection('replace');
+      }
+      if (selectedPipelineId === BUILT_IN_DEFAULT_PIPELINE_ID) {
+        if ('chunking_config' in next) setChunks(next.chunking_config as Config);
+        if ('parsing_config' in next) setParse(next.parsing_config as Config);
+      }
       if ('parsing_budget' in next) {
         const budget = next.parsing_budget as { max_calls: number; max_tokens: number };
         setMaxCalls(budget.max_calls);
@@ -367,13 +442,22 @@ export function DocumentsIngestionPanel({
       setUnitIndex(0);
       setPlan(null);
       setDirtyParse(!['parsed', 'indexed'].includes(next.status));
-      if ('source_index_id' in next) setCollection('append');
-      if ('chunking_config' in next) setChunks(next.chunking_config as Config);
-      if ('parsing_config' in next) setParse(next.parsing_config as Config);
+      if ('source_index_id' in next && next.source_index_id) {
+        setCollection('append');
+      } else {
+        setCollection('replace');
+      }
+      if (selectedPipelineId === BUILT_IN_DEFAULT_PIPELINE_ID) {
+        if ('chunking_config' in next) setChunks(next.chunking_config as Config);
+        if ('parsing_config' in next) setParse(next.parsing_config as Config);
+      }
       setJobs(await api<ImportJob[]>('/api/imports'));
       onClearInitialImport();
+      setIngestionMode('custom');
       setStep(prev => (prev === 'all' ? 'all' : 2));
-      importSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      window.requestAnimationFrame(() => {
+        importSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     });
   }
 
@@ -413,7 +497,9 @@ export function DocumentsIngestionPanel({
   async function runImportIndexJob() {
     if (!job) return;
     await action('indexing', async () => {
-      type IndexResult = { index_id: string; documents: number; chunks: number };
+      type IndexResult = { index_id: string; name?: string; documents: number; chunks: number };
+      const requestedName =
+        indexNameDraft.trim() || (collection === 'append' ? (index?.name ?? '').trim() : '');
       const terminal = await startAndPollJob<IndexResult>(
         `/api/imports/${job.id}/index`,
         {
@@ -421,6 +507,7 @@ export function DocumentsIngestionPanel({
           collection_mode: collection,
           max_embedding_calls: chunkCalls,
           max_embedding_tokens: chunkTokens,
+          ...(requestedName ? { index_name: requestedName } : {}),
         },
         { onUpdate: setActiveBgJob },
       );
@@ -433,11 +520,140 @@ export function DocumentsIngestionPanel({
       setJobs(await api<ImportJob[]>('/api/imports'));
       onClearInitialImport();
       await onChanged();
+      await refreshIndexes();
+      if (requestedName) setIndexNameDraft('');
       setStep(prev => (prev === 'all' ? 'all' : 4));
       setMessage(
         tr(
-          `Indice attivo: ${result.documents} documenti, ${result.chunks} chunk. Puoi aprire Risultati o Flowgraph.`,
-          `Active index: ${result.documents} documents, ${result.chunks} chunks. You can open Results or Flowgraph.`,
+          `Indice attivo${result.name ? ` «${result.name}»` : ''}: ${result.documents} documenti, ${result.chunks} chunk. Puoi aprire Risultati o Flowgraph.`,
+          `Active index${result.name ? ` «${result.name}»` : ''}: ${result.documents} documents, ${result.chunks} chunks. You can open Results or Flowgraph.`,
+        ),
+      );
+    });
+  }
+
+  async function handleActivateIndex(targetId: string) {
+    if (!targetId || targetId === index?.id) return;
+    await action('activate-index', async () => {
+      await api(`/api/indexes/${targetId}/activate`, {});
+      setRenamingIndex(false);
+      setConfirmDeleteIndex(false);
+      setIndexDeleteError('');
+      await onChanged();
+      await refreshIndexes();
+      setMessage(tr('Indice attivo aggiornato.', 'Active index switched.'));
+    });
+  }
+
+  async function handleRenameActiveIndex() {
+    if (!index) return;
+    const cleaned = renameIndexValue.trim();
+    await action('rename-index', async () => {
+      await api.patch(`/api/indexes/${index.id}`, { name: cleaned });
+      setRenamingIndex(false);
+      setIndexDeleteError('');
+      await onChanged();
+      await refreshIndexes();
+      setMessage(
+        cleaned
+          ? tr(`Indice rinominato in «${cleaned}».`, `Index renamed to «${cleaned}».`)
+          : tr('Nome indice rimosso.', 'Index name cleared.'),
+      );
+    });
+  }
+
+  async function handleDeleteActiveIndex(force = false) {
+    if (!index) return;
+    const targetId = index.id;
+    const targetLabel = index.name || `v.${targetId.slice(0, 8)}`;
+    const fallback = indexVersions.find(v => v.id !== targetId);
+    setBusy('delete-index');
+    onBusy(true);
+    setError('');
+    setMessage('');
+    setIndexDeleteError('');
+    try {
+      if (fallback) {
+        await api(`/api/indexes/${fallback.id}/activate`, {});
+      }
+      const useForce = force || !fallback;
+      await api.delete(`/api/indexes/${targetId}${useForce ? '?force=true' : ''}`);
+      setConfirmDeleteIndex(false);
+      setRenamingIndex(false);
+      setIndexDeleteError('');
+      await onChanged();
+      await refreshIndexes();
+      setMessage(tr(`Indice «${targetLabel}» eliminato.`, `Index «${targetLabel}» deleted.`));
+    } catch (e) {
+      if (fallback) {
+        await api(`/api/indexes/${targetId}/activate`, {}).catch(() => {});
+      }
+      const msg = e instanceof Error ? e.message : tr('Impossibile eliminare l’indice.', 'Unable to delete index.');
+      setIndexDeleteError(msg);
+      setConfirmDeleteIndex(true);
+    } finally {
+      setBusy('');
+      onBusy(false);
+    }
+  }
+
+  async function runQuickIndexExistingImport(targetJob: ImportJob) {
+    const activeParse = parse;
+    const activeChunks = chunks;
+    const requestedName =
+      indexNameDraft.trim() || (collection === 'append' ? (index?.name ?? '').trim() : '');
+    await action('Quick Index', async () => {
+      if (embedDirty && quickPrepareEmbeddings) {
+        await persistEmbeddingRole();
+      }
+      type QuickIndexResult = {
+        index_id: string;
+        name?: string;
+        documents: number;
+        chunks: number;
+        embeddings_prepared?: boolean;
+        embedding_warning?: string | null;
+      };
+      const terminal = await startAndPollJob<QuickIndexResult>(
+        `/api/imports/${targetJob.id}/quick-index`,
+        {
+          collection_mode: collection,
+          prepare_embeddings: quickPrepareEmbeddings,
+          late_chunking_mode: lateChunkingMode,
+          parsing: activeParse,
+          chunking: activeChunks,
+          ...(requestedName ? { index_name: requestedName } : {}),
+        },
+        { onUpdate: setActiveBgJob },
+      );
+      if (terminal.status === 'cancelled') {
+        setMessage(tr('Indicizzazione rapida annullata.', 'Quick indexing cancelled.'));
+        return;
+      }
+      const result = assertJobCompleted(
+        terminal,
+        tr('Indicizzazione rapida non completata.', 'Quick indexing failed.'),
+      );
+      const refreshed = await api<ImportJob>(`/api/imports/${targetJob.id}`);
+      setJob(refreshed);
+      setDocId(refreshed.documents?.[0]?.id ?? '');
+      setDirtyParse(false);
+      setJobs(await api<ImportJob[]>('/api/imports'));
+      await onChanged();
+      await refreshIndexes();
+      if (requestedName) setIndexNameDraft('');
+      const embedNote = result.embeddings_prepared
+        ? tr(' + embedding pronti', ' + embeddings ready')
+        : result.embedding_warning
+          ? tr(
+              ` (embedding saltati: ${result.embedding_warning})`,
+              ` (embeddings skipped: ${result.embedding_warning})`,
+            )
+          : '';
+      setMessage(
+        tr(
+          `Pronto${result.name ? ` «${result.name}»` : ''}: ${result.documents} documenti, ${result.chunks} chunk indicizzati e attivi${embedNote}.`,
+          `Ready${result.name ? ` «${result.name}»` : ''}: ${result.documents} documents, ${result.chunks} chunks indexed and active${embedNote}.`,
         ),
       );
     });
@@ -470,11 +686,110 @@ export function DocumentsIngestionPanel({
     });
   }
 
-  async function handleImportedJob(next: ImportJob, sourceType: 'upload' | 'url') {
+  function applyPipelineById(id: string) {
+    setSelectedPipelineId(id);
+    if (id === BUILT_IN_DEFAULT_PIPELINE_ID) {
+      setParse(parseDefaults);
+      setChunks(chunkDefaults);
+      setCollection('replace');
+      setQuickPrepareEmbeddings(true);
+      setQuickEmbeddingsTouched(false);
+      setLateChunkingMode('off');
+      setPipelineName('');
+      setPipelineDesc('');
+      setMessage(
+        tr(
+          'Ripristinata la pipeline predefinita (RAG Ricerca Semantica).',
+          'Restored default pipeline (Semantic Search RAG).',
+        ),
+      );
+      return;
+    }
+    const found = pipelines.find(p => p.id === id);
+    if (!found) return;
+    setParse({ ...parseDefaults, ...found.parsing });
+    setChunks({ ...chunkDefaults, ...found.chunking });
+    setCollection(found.collection_mode);
+    setQuickPrepareEmbeddings(found.prepare_embeddings);
+    setQuickEmbeddingsTouched(true);
+    setLateChunkingMode(found.late_chunking_mode);
+    setPipelineName(found.name);
+    setPipelineDesc(found.description);
+    setMessage(
+      tr(
+        `Pipeline "${found.name}" caricata.`,
+        `Loaded pipeline "${found.name}".`,
+      ),
+    );
+  }
+
+  async function handleSavePipeline(asNew: boolean) {
+    const trimmed = pipelineName.trim();
+    if (!trimmed) {
+      setError(tr('Inserisci un nome per la pipeline.', 'Please enter a pipeline name.'));
+      return;
+    }
+    setSavingPipeline(true);
+    setError('');
+    try {
+      const saved = await saveIngestionPipeline({
+        ...(asNew || selectedPipelineId === BUILT_IN_DEFAULT_PIPELINE_ID ? {} : { id: selectedPipelineId }),
+        name: trimmed,
+        description: pipelineDesc.trim(),
+        parsing: parse,
+        chunking: chunks,
+        collection_mode: collection === 'append' ? 'append' : 'replace',
+        prepare_embeddings: quickPrepareEmbeddings,
+        late_chunking_mode: lateChunkingMode,
+      });
+      setPipelines(prev => [saved, ...prev.filter(p => p.id !== saved.id)]);
+      setSelectedPipelineId(saved.id);
+      setPipelineName(saved.name);
+      setPipelineDesc(saved.description);
+      setShowSavePipelineForm(false);
+      setMessage(
+        tr(
+          `Pipeline "${saved.name}" salvata e pronta per il riutilizzo.`,
+          `Pipeline "${saved.name}" saved and ready for reuse.`,
+        ),
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('Errore salvataggio pipeline.', 'Failed to save pipeline.'));
+    } finally {
+      setSavingPipeline(false);
+    }
+  }
+
+  async function handleDeletePipeline(id: string) {
+    if (id === BUILT_IN_DEFAULT_PIPELINE_ID) return;
+    setSavingPipeline(true);
+    setError('');
+    try {
+      await deleteIngestionPipeline(id);
+      setPipelines(prev => prev.filter(p => p.id !== id));
+      setConfirmDeletePipelineId(null);
+      applyPipelineById(BUILT_IN_DEFAULT_PIPELINE_ID);
+      setShowSavePipelineForm(false);
+      setMessage(tr('Pipeline eliminata.', 'Pipeline deleted.'));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('Errore eliminazione pipeline.', 'Failed to delete pipeline.'));
+    } finally {
+      setSavingPipeline(false);
+    }
+  }
+
+  async function handleImportedJob(next: ImportJob, sourceType: 'upload' | 'url', effectiveIndexName?: string) {
+    const activeParse = parse;
+    const activeChunks = chunks;
+    const requestedName =
+      (effectiveIndexName ?? indexNameDraft).trim() ||
+      (collection === 'append' ? (index?.name ?? '').trim() : '');
     setJob(next);
     setDocId('');
     setUnitIndex(0);
-    if ('parsing_config' in next) setParse(next.parsing_config as Config);
+    if (!autoQuickIndex && selectedPipelineId === BUILT_IN_DEFAULT_PIPELINE_ID && 'parsing_config' in next) {
+      setParse(next.parsing_config as Config);
+    }
     if ('parsing_budget' in next) {
       const budget = next.parsing_budget as { max_calls: number; max_tokens: number };
       setMaxCalls(budget.max_calls);
@@ -488,6 +803,7 @@ export function DocumentsIngestionPanel({
     }
     onClearInitialImport();
     if (!autoQuickIndex) {
+      setIngestionMode('custom');
       setStep(prev => (prev === 'all' ? 'all' : 2));
       setMessage(
         sourceType === 'url'
@@ -502,9 +818,13 @@ export function DocumentsIngestionPanel({
       );
       return;
     }
+    if (embedDirty && quickPrepareEmbeddings) {
+      await persistEmbeddingRole();
+    }
 
     type QuickIndexResult = {
       index_id: string;
+      name?: string;
       documents: number;
       chunks: number;
       embeddings_prepared?: boolean;
@@ -516,6 +836,9 @@ export function DocumentsIngestionPanel({
         collection_mode: collection,
         prepare_embeddings: quickPrepareEmbeddings,
         late_chunking_mode: lateChunkingMode,
+        parsing: activeParse,
+        chunking: activeChunks,
+        ...(requestedName ? { index_name: requestedName } : {}),
       },
       { onUpdate: setActiveBgJob },
     );
@@ -533,6 +856,8 @@ export function DocumentsIngestionPanel({
     setDirtyParse(false);
     setJobs(await api<ImportJob[]>('/api/imports'));
     await onChanged();
+    await refreshIndexes();
+    if (requestedName) setIndexNameDraft('');
     const embedNote = result.embeddings_prepared
       ? tr(' + embedding pronti', ' + embeddings ready')
       : result.embedding_warning
@@ -543,8 +868,8 @@ export function DocumentsIngestionPanel({
         : '';
     setMessage(
       tr(
-        `Pronto: ${result.documents} documenti, ${result.chunks} chunk indicizzati e attivi${embedNote}.`,
-        `Ready: ${result.documents} documents, ${result.chunks} chunks indexed and active${embedNote}.`,
+        `Pronto${result.name ? ` «${result.name}»` : ''}: ${result.documents} documenti, ${result.chunks} chunk indicizzati e attivi${embedNote}.`,
+        `Ready${result.name ? ` «${result.name}»` : ''}: ${result.documents} documents, ${result.chunks} chunks indexed and active${embedNote}.`,
       ),
     );
   }
@@ -636,9 +961,12 @@ export function DocumentsIngestionPanel({
     setChunks(c => {
       const next = { ...c, [key]: value };
       if (key === 'max_tokens') {
-        next.overlap = Math.min(Number(next.overlap), Number(value) - 1);
-        next.parent_tokens = Math.max(Number(next.parent_tokens), Number(value));
-        next.semantic_min_tokens = Math.min(Number(next.semantic_min_tokens), Number(value));
+        const numericVal = Number(value);
+        if (Number.isFinite(numericVal) && numericVal >= 8) {
+          next.overlap = Math.max(0, Math.min(Number(next.overlap ?? 0), numericVal - 1));
+          next.parent_tokens = Math.max(Number(next.parent_tokens ?? 1536), numericVal);
+          next.semantic_min_tokens = Math.max(8, Math.min(Number(next.semantic_min_tokens ?? 64), numericVal));
+        }
       }
       return next;
     });
@@ -648,6 +976,18 @@ export function DocumentsIngestionPanel({
   const chunkingIndex = chunkingTarget?.source ?? index;
   const filteredIndexNames = (index?.names ?? []).filter(name =>
     matchesDocumentFilter(name, docFormat, docSearch),
+  );
+
+  const selectedPipeline = pipelines.find(p => p.id === selectedPipelineId) ?? null;
+  const activePipelineSummary = summarizeIngestionPipeline(
+    {
+      parsing: parse,
+      chunking: chunks,
+      collection_mode: collection,
+      prepare_embeddings: quickPrepareEmbeddings,
+      late_chunking_mode: lateChunkingMode,
+    },
+    locale,
   );
 
   const stepMeta: { id: 1 | 2 | 3 | 4; label: string; done: boolean }[] = [
@@ -691,6 +1031,351 @@ export function DocumentsIngestionPanel({
         </div>
       )}
 
+      <div className="ingestion-mode-bar panel" role="tablist" aria-label={tr('Modalità ingestione RAG', 'RAG ingestion mode')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={ingestionMode === 'default'}
+          className={`ingestion-mode-btn ${ingestionMode === 'default' ? 'active' : ''}`}
+          onClick={() => {
+            setIngestionMode('default');
+            setAutoQuickIndex(true);
+            if (selectedPipelineId === BUILT_IN_DEFAULT_PIPELINE_ID) {
+              setQuickPrepareEmbeddings(true);
+            }
+          }}
+        >
+          <Zap size={15} />
+          {tr('Default · RAG Ricerca Semantica', 'Default · Semantic Search RAG')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={ingestionMode === 'custom'}
+          className={`ingestion-mode-btn ${ingestionMode === 'custom' ? 'active' : ''}`}
+          onClick={() => setIngestionMode('custom')}
+        >
+          <SlidersHorizontal size={15} />
+          {tr('Personalizza impostazioni', 'Customize settings')}
+        </button>
+      </div>
+
+      {ingestionMode === 'default' && index && status?.semantic && !status.semantic.ready && (
+        <div className="embeddings-missing-banner" role="status">
+          <div className="embeddings-missing-copy">
+            <AlertTriangle size={18} />
+            <div>
+              <strong>
+                {tr(
+                  'Mancano ancora gli embeddings per questo indice',
+                  'Embeddings are still missing for this index',
+                )}
+              </strong>
+              <p>
+                {tr(
+                  `L'indice «${index.name || `v.${index.id.slice(0, 8)}`}» (${index.chunks} chunk) non ha ancora gli embedding pronti: la ricerca semantica (dense / hybrid) non è attiva finché non li crei.`,
+                  `Index «${index.name || `v.${index.id.slice(0, 8)}`}» (${index.chunks} chunks) does not have embeddings yet: semantic search (dense / hybrid) stays inactive until you create them.`,
+                )}
+              </p>
+              {embedDisabledReason && (
+                <small style={{ color: 'var(--warning-ink)' }}>{embedDisabledReason}</small>
+              )}
+            </div>
+          </div>
+          <div className="setup-actions" style={{ margin: 0 }}>
+            {embedBudgetExceeded && (
+              <button type="button" className="secondary-button" onClick={onGoToSettings}>
+                {tr('Apri Impostazioni → Budget', 'Open Settings → Budget')}
+              </button>
+            )}
+            <button
+              type="button"
+              className="primary-button"
+              disabled={disabled || Boolean(embedDisabledReason)}
+              title={embedDisabledReason || undefined}
+              onClick={runSemanticIndexJob}
+            >
+              <Zap size={15} />
+              {tr('Crea embeddings ora', 'Create embeddings now')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {ingestionMode === 'default' && (
+        <section className="corpus-panel panel ingestion-default-summary">
+          <div className="panel-title">
+            <div>
+              <Zap size={17} />
+              <h2>
+                {selectedPipeline
+                  ? selectedPipeline.name
+                  : tr('Ingestione rapida · RAG Ricerca Semantica', 'Quick Ingestion · Semantic Search RAG')}
+              </h2>
+              <span className="tag">
+                {selectedPipeline ? tr('Pipeline salvata', 'Saved pipeline') : tr('Predefinito', 'Default')}
+              </span>
+            </div>
+            <div className="ingestion-default-controls">
+              <label className="ingestion-pipeline-select-wrap">
+                <span className="sr-only">{tr('Pipeline attiva', 'Active pipeline')}</span>
+                <select
+                  aria-label={tr('Pipeline di ingestione salvata', 'Saved ingestion pipeline')}
+                  disabled={disabled || savingPipeline}
+                  value={selectedPipelineId}
+                  onChange={e => applyPipelineById(e.target.value)}
+                >
+                  <option value={BUILT_IN_DEFAULT_PIPELINE_ID}>
+                    {tr('Default · RAG Ricerca Semantica', 'Default · Semantic Search RAG')}
+                  </option>
+                  {pipelines.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setIngestionMode('custom');
+                  setStep(2);
+                }}
+              >
+                <SlidersHorizontal size={14} />
+                {tr('Personalizza', 'Customize')}
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={disabled || savingPipeline}
+                onClick={() => setShowSavePipelineForm(prev => !prev)}
+              >
+                <BookmarkPlus size={14} />
+                {tr('Salva come pipeline', 'Save as pipeline')}
+              </button>
+              {selectedPipeline && (
+                confirmDeletePipelineId === selectedPipeline.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="studio-remove"
+                      disabled={disabled || savingPipeline}
+                      onClick={() => handleDeletePipeline(selectedPipeline.id)}
+                    >
+                      <Trash2 size={14} />
+                      {tr('Conferma', 'Confirm')}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={savingPipeline}
+                      onClick={() => setConfirmDeletePipelineId(null)}
+                    >
+                      {tr('Annulla', 'Cancel')}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={disabled || savingPipeline}
+                    aria-label={tr('Elimina pipeline selezionata', 'Delete selected pipeline')}
+                    onClick={() => setConfirmDeletePipelineId(selectedPipeline.id)}
+                  >
+                    <Trash2 size={14} />
+                    {tr('Elimina', 'Delete')}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+          {selectedPipeline?.description && (
+            <p className="chunk-note" style={{ margin: '0 22px 4px' }}>
+              {selectedPipeline.description}
+            </p>
+          )}
+          {showSavePipelineForm && (
+            <div className="ingestion-pipeline-save-form" style={{ margin: '12px 22px 0' }}>
+              <label>
+                {tr('Nome pipeline', 'Pipeline name')}
+                <input
+                  type="text"
+                  maxLength={120}
+                  placeholder={tr('es. Contratti PDF + Recursive 512', 'e.g. PDF Contracts + Recursive 512')}
+                  value={pipelineName}
+                  disabled={savingPipeline}
+                  onChange={e => setPipelineName(e.target.value)}
+                />
+              </label>
+              <label>
+                {tr('Descrizione (opzionale)', 'Description (optional)')}
+                <input
+                  type="text"
+                  maxLength={500}
+                  placeholder={tr('Note su parsing o chunking…', 'Notes on parsing or chunking…')}
+                  value={pipelineDesc}
+                  disabled={savingPipeline}
+                  onChange={e => setPipelineDesc(e.target.value)}
+                />
+              </label>
+              <div className="setup-actions" style={{ margin: 0 }}>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={savingPipeline || !pipelineName.trim()}
+                  onClick={() => handleSavePipeline(true)}
+                >
+                  <Save size={14} />
+                  {tr('Salva nuova', 'Save new')}
+                </button>
+                {selectedPipeline && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={savingPipeline || !pipelineName.trim()}
+                    onClick={() => handleSavePipeline(false)}
+                  >
+                    {tr('Aggiorna selezionata', 'Update selected')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={savingPipeline}
+                  onClick={() => setShowSavePipelineForm(false)}
+                >
+                  {tr('Annulla', 'Cancel')}
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="ingestion-default-grid">
+            <div className="ingestion-default-item">
+              <span className="tiny-label">{tr('Strategia RAG', 'RAG Strategy')}</span>
+              <strong>{activePipelineSummary.ragStrategy}</strong>
+            </div>
+            <div className="ingestion-default-item">
+              <span className="tiny-label">{tr('Chunking', 'Chunking')}</span>
+              <strong>{activePipelineSummary.chunking}</strong>
+            </div>
+            <div className="ingestion-default-item">
+              <span className="tiny-label">{tr('Parsing documenti', 'Document Parsing')}</span>
+              <strong>{activePipelineSummary.parsing}</strong>
+            </div>
+            <div className="ingestion-default-item">
+              <span className="tiny-label">{tr('Indicizzazione', 'Indexing')}</span>
+              <strong>{activePipelineSummary.indexing}</strong>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {ingestionMode === 'custom' && (
+      <section className="panel ingestion-pipeline-bar">
+        <div className="ingestion-pipeline-row">
+          <label className="ingestion-pipeline-select-wrap">
+            <span className="tiny-label">{tr('Pipeline riutilizzabili', 'Reusable pipelines')}</span>
+            <select
+              aria-label={tr('Pipeline di ingestione salvata', 'Saved ingestion pipeline')}
+              disabled={disabled || savingPipeline}
+              value={selectedPipelineId}
+              onChange={e => applyPipelineById(e.target.value)}
+            >
+              <option value={BUILT_IN_DEFAULT_PIPELINE_ID}>
+                {tr('Default · RAG Ricerca Semantica', 'Default · Semantic Search RAG')}
+              </option>
+              {pipelines.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="setup-actions" style={{ margin: 0 }}>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={disabled || savingPipeline}
+              onClick={() => setShowSavePipelineForm(prev => !prev)}
+            >
+              <BookmarkPlus size={14} />
+              {tr('Salva pipeline', 'Save pipeline')}
+            </button>
+            {selectedPipeline && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={disabled || savingPipeline}
+                aria-label={tr('Elimina pipeline selezionata', 'Delete selected pipeline')}
+                onClick={() => handleDeletePipeline(selectedPipeline.id)}
+              >
+                <Trash2 size={14} />
+                {tr('Elimina', 'Delete')}
+              </button>
+            )}
+          </div>
+        </div>
+        {showSavePipelineForm && (
+          <div className="ingestion-pipeline-save-form">
+            <label>
+              {tr('Nome pipeline', 'Pipeline name')}
+              <input
+                type="text"
+                maxLength={120}
+                placeholder={tr('es. Contratti PDF + Recursive 512', 'e.g. PDF Contracts + Recursive 512')}
+                value={pipelineName}
+                disabled={savingPipeline}
+                onChange={e => setPipelineName(e.target.value)}
+              />
+            </label>
+            <label>
+              {tr('Descrizione (opzionale)', 'Description (optional)')}
+              <input
+                type="text"
+                maxLength={500}
+                placeholder={tr('Note su parsing o chunking…', 'Notes on parsing or chunking…')}
+                value={pipelineDesc}
+                disabled={savingPipeline}
+                onChange={e => setPipelineDesc(e.target.value)}
+              />
+            </label>
+            <div className="setup-actions" style={{ margin: 0 }}>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={savingPipeline || !pipelineName.trim()}
+                onClick={() => handleSavePipeline(true)}
+              >
+                <Save size={14} />
+                {tr('Salva nuova', 'Save new')}
+              </button>
+              {selectedPipeline && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={savingPipeline || !pipelineName.trim()}
+                  onClick={() => handleSavePipeline(false)}
+                >
+                  {tr('Aggiorna selezionata', 'Update selected')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="text-button"
+                disabled={savingPipeline}
+                onClick={() => setShowSavePipelineForm(false)}
+              >
+                {tr('Annulla', 'Cancel')}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+      )}
+
+      {ingestionMode === 'custom' && (
       <nav className="ingestion-stepper" aria-label={tr('Fasi preparazione corpus', 'Corpus setup steps')}>
         <div className="ingestion-stepper-list" role="tablist" aria-label={tr('Step ingestion', 'Ingestion steps')}>
           {stepMeta.map(item => (
@@ -716,13 +1401,18 @@ export function DocumentsIngestionPanel({
           {step === 'all' ? tr('Vista a step', 'Stepper view') : tr('Mostra tutte le fasi', 'Show all steps')}
         </button>
       </nav>
+      )}
 
       {showStep(4) && (
-      <section className="corpus-panel panel">
+      <section className="corpus-panel panel" style={ingestionMode === 'default' ? { order: 2 } : undefined}>
         <div className="panel-title">
           <div>
             <Database size={17} />
-            <h2>{tr('Indice attivo & Embedding', 'Active Index & Embeddings')}</h2>
+            <h2>
+              {index?.name
+                ? `${index.name} · ${tr('Indice attivo & Embedding', 'Active Index & Embeddings')}`
+                : tr('Indice attivo & Embedding', 'Active Index & Embeddings')}
+            </h2>
             <span className="tag">
               {index?.documents ?? 0} {tr('documenti', 'documents')} · {index?.chunks ?? 0} {tr('chunk', 'chunks')}
             </span>
@@ -734,6 +1424,146 @@ export function DocumentsIngestionPanel({
           )}
         </div>
 
+        {indexVersions.length > 0 && (
+          <div className="ingestion-index-switcher">
+            <label>
+              <span className="tiny-label">{tr('Indici / Dataset Multi-RAG nel workspace', 'Multi-RAG Indexes / Datasets in workspace')}</span>
+              <select
+                aria-label={tr('Indice attivo del workspace', 'Active workspace index')}
+                disabled={disabled}
+                value={index?.id ?? ''}
+                onChange={e => void handleActivateIndex(e.target.value)}
+              >
+                {indexVersions.map(v => (
+                  <option key={v.id} value={v.id}>
+                    {v.name ? `${v.name} · ` : ''}
+                    {chunkingLabel(v.config.strategy)} · {v.documents} doc · {v.chunks} chunk · v.{v.id.slice(0, 8)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {index && !renamingIndex && !confirmDeleteIndex && (
+              <>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled}
+                  onClick={() => {
+                    setCollection('append');
+                    if (ingestionMode === 'custom') setStep(1);
+                    setMessage(
+                      tr(
+                        `Modalità «Aggiungi a ${index.name || `v.${index.id.slice(0, 8)}`}» attivata: carica i nuovi file o la cartella qui sopra.`,
+                        `«Append to ${index.name || `v.${index.id.slice(0, 8)}`}» mode enabled: upload new files or a folder above.`,
+                      ),
+                    );
+                    sourcesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                >
+                  <FileUp size={14} />
+                  {tr('Aggiungi file a questo indice', 'Add files to this index')}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled}
+                  onClick={() => {
+                    setRenameIndexValue(index.name ?? '');
+                    setRenamingIndex(true);
+                    setConfirmDeleteIndex(false);
+                    setIndexDeleteError('');
+                  }}
+                >
+                  <Pencil size={14} />
+                  {index.name ? tr('Rinomina indice', 'Rename index') : tr('Dai un nome', 'Name index')}
+                </button>
+                <button
+                  type="button"
+                  className="studio-remove"
+                  disabled={disabled}
+                  aria-label={tr('Elimina indice attivo', 'Delete active index')}
+                  onClick={() => {
+                    setConfirmDeleteIndex(true);
+                    setRenamingIndex(false);
+                    setIndexDeleteError('');
+                  }}
+                >
+                  <Trash2 size={14} />
+                  {tr('Elimina indice', 'Delete index')}
+                </button>
+              </>
+            )}
+            {index && confirmDeleteIndex && (
+              <div className="ingestion-index-rename-inline" role="group" aria-label={tr('Conferma eliminazione indice', 'Confirm delete index')}>
+                <small>{tr(`Eliminare «${index.name || `v.${index.id.slice(0, 8)}`}»?`, `Delete «${index.name || `v.${index.id.slice(0, 8)}`}»?`)}</small>
+                <button
+                  type="button"
+                  className="studio-remove"
+                  disabled={disabled}
+                  onClick={() => void handleDeleteActiveIndex(false)}
+                >
+                  <Trash2 size={13} />
+                  {tr('Conferma', 'Confirm')}
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={disabled}
+                  onClick={() => {
+                    setConfirmDeleteIndex(false);
+                    setIndexDeleteError('');
+                  }}
+                >
+                  {tr('Annulla', 'Cancel')}
+                </button>
+              </div>
+            )}
+            {index && indexDeleteError && (
+              <div className="ingestion-index-delete-error" role="alert">
+                <span>{indexDeleteError}</span>
+                <button
+                  type="button"
+                  className="studio-remove"
+                  disabled={disabled}
+                  onClick={() => void handleDeleteActiveIndex(true)}
+                >
+                  <Trash2 size={13} />
+                  {tr('Elimina comunque', 'Force delete')}
+                </button>
+              </div>
+            )}
+            {index && renamingIndex && (
+              <div className="ingestion-index-rename-inline">
+                <input
+                  type="text"
+                  maxLength={120}
+                  disabled={disabled}
+                  placeholder={tr('es. Contratti PDF, Docs FastAPI…', 'e.g. PDF Contracts, FastAPI Docs…')}
+                  value={renameIndexValue}
+                  onChange={e => setRenameIndexValue(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={disabled}
+                  onClick={() => void handleRenameActiveIndex()}
+                >
+                  <Save size={13} />
+                  {tr('Salva nome', 'Save name')}
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={disabled}
+                  onClick={() => setRenamingIndex(false)}
+                >
+                  {tr('Annulla', 'Cancel')}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {index ? (
           <>
           <div className="semantic-notice-row">
@@ -744,7 +1574,7 @@ export function DocumentsIngestionPanel({
                   <strong>
                     {status?.semantic?.ready
                       ? tr('Indice semantico pronto', 'Semantic index ready')
-                      : tr('Indice semantico da preparare', 'Semantic index pending')}
+                      : tr('Mancano ancora gli embeddings · Clicca per embeddare', 'Embeddings missing · Click to embed')}
                   </strong>
                   <small>
                     {status?.semantic?.ready
@@ -757,14 +1587,16 @@ export function DocumentsIngestionPanel({
                 lateChunkingMode !== (status?.semantic?.late_chunking_mode ?? 'off') ||
                 embedDirty) && (
                 <button
-                  className="secondary-button"
+                  className={status?.semantic?.ready ? 'secondary-button' : 'primary-button'}
                   type="button"
                   disabled={disabled || Boolean(embedDisabledReason)}
                   title={embedDisabledReason || undefined}
                   onClick={runSemanticIndexJob}
                 >
                   <Zap size={14} />
-                  {tr('Prepara embedding', 'Prepare embeddings')}
+                  {status?.semantic?.ready
+                    ? tr('Aggiorna embedding', 'Update embeddings')
+                    : tr('Crea embeddings ora', 'Create embeddings now')}
                 </button>
               )}
             </div>
@@ -792,11 +1624,13 @@ export function DocumentsIngestionPanel({
                 }}
               >
                 <option value="">{tr('OpenRouter (predefinito)', 'OpenRouter (default)')}</option>
-                {providerProfiles.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.kind})
-                  </option>
-                ))}
+                {providerProfiles
+                  .filter(p => p.id !== 'openrouter')
+                  .map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.kind})
+                    </option>
+                  ))}
               </select>
             </label>
             <label>
@@ -819,21 +1653,30 @@ export function DocumentsIngestionPanel({
                   .map(m => (
                     <option key={m.id} value={m.id} />
                   ))}
+                {effectiveEmbedProfile?.kind !== 'openrouter' && (
+                  <>
+                    <option value="nomic-embed-text" />
+                    <option value="bge-m3" />
+                    <option value="mxbai-embed-large" />
+                  </>
+                )}
               </datalist>
             </label>
-            <label>
-              Late Chunking (Step 4)
-              <select
-                aria-label="Late Chunking Step 4"
-                disabled={disabled}
-                value={lateChunkingMode}
-                onChange={e => setLateChunkingMode(e.target.value as LateChunkingMode)}
-              >
-                <option value="off">{tr('Disattivato (embedding standard per chunk)', 'Disabled (standard chunk embeddings)')}</option>
-                <option value="http">{tr('HTTP compatibile (late_chunking=true · Jina/TEI)', 'HTTP compatible (late_chunking=true · Jina/TEI)')}</option>
-                <option value="local">{tr('Locale opzionale (.[local-ml] MPS/CPU)', 'Local optional (.[local-ml] MPS/CPU)')}</option>
-              </select>
-            </label>
+            {ingestionMode === 'custom' && (
+              <label>
+                Late Chunking
+                <select
+                  aria-label="Late Chunking Step 4"
+                  disabled={disabled}
+                  value={lateChunkingMode}
+                  onChange={e => setLateChunkingMode(e.target.value as LateChunkingMode)}
+                >
+                  <option value="off">{tr('Disattivato (embedding standard per chunk)', 'Disabled (standard chunk embeddings)')}</option>
+                  <option value="http">{tr('HTTP compatibile (late_chunking=true · Jina/TEI)', 'HTTP compatible (late_chunking=true · Jina/TEI)')}</option>
+                  <option value="local">{tr('Locale opzionale (.[local-ml] MPS/CPU)', 'Local optional (.[local-ml] MPS/CPU)')}</option>
+                </select>
+              </label>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '6px' }}>
               <span className="tiny-label">{tr('DIAGNOSTICA PROFILO EMBEDDING', 'EMBEDDING PROFILE DIAGNOSTICS')}</span>
               <small>
@@ -866,15 +1709,22 @@ export function DocumentsIngestionPanel({
         ) : (
           <div className="documents-empty-banner">
             <p>
-              {tr(
-                'Nessun indice attivo nel workspace. Carica le tue fonti nello Step 1 per eseguire parsing, chunking e creare il primo indice, oppure configura i provider nelle Impostazioni.',
-                'No active index in this workspace. Upload your sources in Step 1 to parse, chunk, and build your first index, or configure AI Providers in Settings.',
-              )}
+              {ingestionMode === 'default'
+                ? tr(
+                    'Nessun indice attivo nel workspace. Carica i tuoi file o importa un URL qui sopra per creare il primo indice semantico, oppure configura i provider nelle Impostazioni.',
+                    'No active index in this workspace. Upload your files or import a URL above to build your first semantic index, or configure AI Providers in Settings.',
+                  )
+                : tr(
+                    'Nessun indice attivo nel workspace. Carica le tue fonti nello Step 1 per eseguire parsing, chunking e creare il primo indice, oppure configura i provider nelle Impostazioni.',
+                    'No active index in this workspace. Upload your sources in Step 1 to parse, chunk, and build your first index, or configure AI Providers in Settings.',
+                  )}
             </p>
             <div className="setup-actions">
-              <button type="button" className="primary-button" onClick={() => setStep(1)}>
-                {tr('Vai allo Step 1 · Sorgenti', 'Go to Step 1 · Sources')}
-              </button>
+              {ingestionMode === 'custom' && (
+                <button type="button" className="primary-button" onClick={() => setStep(1)}>
+                  {tr('Vai allo Step 1 · Sorgenti', 'Go to Step 1 · Sources')}
+                </button>
+              )}
               <button type="button" className="secondary-button" onClick={onGoToSettings}>
                 {tr('Apri Impostazioni', 'Open Settings')}
               </button>
@@ -885,21 +1735,63 @@ export function DocumentsIngestionPanel({
       )}
 
       {showStep(1) && (
-      <section className="corpus-panel panel">
+      <section className="corpus-panel panel" ref={sourcesSectionRef} style={ingestionMode === 'default' ? { order: 1 } : undefined}>
         <div className="panel-title">
           <div>
             <FileUp size={17} />
-            <h2>{tr('1 / Sorgenti File/URL & Corpus', '1 / File/URL Sources & Corpus')}</h2>
+            <h2>
+              {ingestionMode === 'custom'
+                ? tr('1 / Sorgenti File/URL & Corpus', '1 / File/URL Sources & Corpus')
+                : tr('Sorgenti File/URL & Corpus', 'File/URL Sources & Corpus')}
+            </h2>
             <span className="tag">{index?.documents ?? 0} {tr('indicizzati', 'indexed')}</span>
           </div>
         </div>
         <div style={{ padding: '16px 22px' }}>
           <p className="chunk-note" style={{ marginTop: 0 }}>
             {tr(
-              'PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML e immagini PNG/JPEG/WebP allegate · 20 MiB per file · fino a 30 file. Il caricamento conserva gli originali e non chiama modelli.',
-              'PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML, and attached PNG/JPEG/WebP images · 20 MiB/file · up to 30 files. Uploads preserve originals without LLM calls.',
+              'PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML e immagini PNG/JPEG/WebP allegate · 20 MiB per file · fino a 100 file (anche caricando un’intera cartella). Il caricamento conserva gli originali e non chiama modelli.',
+              'PDF, Markdown, Office (DOCX, XLSX, CSV, PPTX), HTML, and attached PNG/JPEG/WebP images · 20 MiB/file · up to 100 files (single files or an entire folder). Uploads preserve originals without LLM calls.',
             )}
           </p>
+          <div className="setup-actions" style={{ marginTop: '10px', flexWrap: 'wrap', gap: '12px' }}>
+            <label style={{ flex: '1 1 240px' }}>
+              {tr('Destinazione caricamento', 'Upload target')}
+              <select
+                aria-label={tr('Destinazione caricamento', 'Upload target')}
+                disabled={disabled}
+                value={index ? collection : 'replace'}
+                onChange={e => setCollection(e.target.value)}
+              >
+                <option value="replace">
+                  {tr('Crea nuovo indice / dataset', 'Create new index / dataset')}
+                </option>
+                <option value="append" disabled={!index}>
+                  {index
+                    ? tr(
+                        `Aggiungi a indice attivo${index.name ? ` («${index.name}»)` : ` (v.${index.id.slice(0, 8)})`}`,
+                        `Append to active index${index.name ? ` («${index.name}»)` : ` (v.${index.id.slice(0, 8)})`}`,
+                      )
+                    : tr('Aggiungi a indice attivo (nessun indice presente)', 'Append to active index (no index yet)')}
+                </option>
+              </select>
+            </label>
+            <label style={{ flex: '1 1 240px' }}>
+              {tr('Nome indice / dataset (opzionale)', 'Index / dataset name (optional)')}
+              <input
+                type="text"
+                maxLength={120}
+                disabled={disabled}
+                placeholder={
+                  collection === 'append' && index?.name
+                    ? index.name
+                    : tr('es. Contratti PDF, Docs FastAPI…', 'e.g. PDF Contracts, FastAPI Docs…')
+                }
+                value={indexNameDraft}
+                onChange={e => setIndexNameDraft(e.target.value)}
+              />
+            </label>
+          </div>
           <div className="setup-actions" style={{ marginTop: '10px', flexWrap: 'wrap', gap: '12px' }}>
             <label className="studio-checkbox">
               <input
@@ -959,6 +1851,66 @@ export function DocumentsIngestionPanel({
                 }}
               />
             </label>
+            <label className="secondary-button setup-upload">
+              <FolderUp size={15} />
+              {tr('Carica cartella', 'Upload folder')}
+              <input
+                ref={el => {
+                  folderInputRef.current = el;
+                  if (el) el.setAttribute('webkitdirectory', '');
+                }}
+                aria-label={tr('Carica cartella documenti', 'Upload document folder')}
+                type="file"
+                multiple
+                disabled={disabled}
+                onChange={e => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  if (!files.length) return;
+                  const { entries, skippedCount, folderName } = prepareFolderUpload(files);
+                  if (!entries.length) {
+                    setError(
+                      tr(
+                        'Nessun file supportato trovato nella cartella selezionata.',
+                        'No supported document files found in the selected folder.',
+                      ),
+                    );
+                    return;
+                  }
+                  if (entries.length > 100) {
+                    setError(
+                      tr(
+                        `La cartella contiene ${entries.length} file supportati (massimo 100 per caricamento).`,
+                        `Folder contains ${entries.length} supported files (max 100 per upload).`,
+                      ),
+                    );
+                    return;
+                  }
+                  const trimmedFolder = folderName.slice(0, 120);
+                  const effectiveName =
+                    collection === 'append'
+                      ? indexNameDraft.trim()
+                      : indexNameDraft.trim() || trimmedFolder;
+                  if (collection !== 'append' && !indexNameDraft.trim() && trimmedFolder) {
+                    setIndexNameDraft(trimmedFolder);
+                  }
+                  const form = new FormData();
+                  entries.forEach(entry => form.append('files', entry.file, entry.relativePath));
+                  action(autoQuickIndex ? 'Quick Index' : 'Upload', async () => {
+                    const next = await api<ImportJob>('/api/documents/upload', form);
+                    await handleImportedJob(next, 'upload', effectiveName);
+                    if (skippedCount > 0) {
+                      setMessage(prev =>
+                        `${prev} ${tr(
+                          `(${skippedCount} file non supportati ignorati dalla cartella.)`,
+                          `(${skippedCount} unsupported files skipped from folder.)`,
+                        )}`.trim(),
+                      );
+                    }
+                  });
+                }}
+              />
+            </label>
             <label>
               {tr('Importazioni', 'Imports')}
               <select
@@ -967,17 +1919,38 @@ export function DocumentsIngestionPanel({
                 disabled={disabled}
                 onChange={e => {
                   chooseJob(e.target.value);
-                  if (e.target.value) setStep(prev => (prev === 'all' ? 'all' : 2));
+                  if (e.target.value && ingestionMode === 'custom') {
+                    setStep(prev => (prev === 'all' ? 'all' : 2));
+                  }
                 }}
               >
                 <option value="">{tr('Scegli un caricamento', 'Choose an upload')}</option>
-                {jobs.map(j => (
-                  <option key={j.id} value={j.id}>
-                    {j.files.map(f => f.name).join(', ')} · {j.status}
-                  </option>
-                ))}
+                {jobs.map(j => {
+                  const summaryNames =
+                    j.files.length > 2
+                      ? `${j.files[0].name} +${j.files.length - 1} ${tr('file', 'files')}`
+                      : j.files.map(f => f.name).join(', ');
+                  return (
+                    <option key={j.id} value={j.id}>
+                      {summaryNames} · {j.status}
+                    </option>
+                  );
+                })}
               </select>
             </label>
+            {job && (
+              <button
+                type="button"
+                className="primary-button"
+                disabled={disabled}
+                onClick={() => void runQuickIndexExistingImport(job)}
+              >
+                <Zap size={14} />
+                {collection === 'append' && index
+                  ? tr('Aggiungi all’indice attivo', 'Append to active index')
+                  : tr('Indicizza selezione', 'Index selected')}
+              </button>
+            )}
           </div>
           <div className="setup-actions" style={{ marginTop: '10px' }}>
             <label style={{ flex: '1 1 260px' }}>
@@ -1009,8 +1982,14 @@ export function DocumentsIngestionPanel({
             </button>
           </div>
           {index ? (
-            <>
-              <div className="compact-filter-bar" style={{ marginTop: '18px' }}>
+            <details className="setup-details" style={{ marginTop: '16px' }}>
+              <summary>
+                {tr(
+                  `Documenti indicizzati (${index.documents}) · Cerca e ispeziona`,
+                  `Indexed documents (${index.documents}) · Search & inspect`,
+                )}
+              </summary>
+              <div className="compact-filter-bar" style={{ marginTop: '14px' }}>
                 <label className="searchable-picker-search">
                   <Search size={15} />
                   <input
@@ -1067,8 +2046,8 @@ export function DocumentsIngestionPanel({
                   </div>
                 ))}
               </div>
-            </>
-          ) : (
+            </details>
+          ) : ingestionMode === 'custom' ? (
             <div className="documents-empty-banner" style={{ marginTop: '14px' }}>
               <p>
                 {tr(
@@ -1080,8 +2059,8 @@ export function DocumentsIngestionPanel({
                 {tr('Apri Impostazioni Provider AI', 'Open AI Provider Settings')}
               </button>
             </div>
-          )}
-          {step !== 'all' && (
+          ) : null}
+          {ingestionMode === 'custom' && step !== 'all' && (
             <div className="ingestion-step-footer">
               <button type="button" className="primary-button" onClick={() => setStep(2)}>
                 {tr('Continua a Parsing & Anteprima →', 'Continue to Parsing & Preview →')}
@@ -1380,7 +2359,7 @@ export function DocumentsIngestionPanel({
                 setChunk,
                 'strategy',
                 tr('Chunking dei documenti caricati', 'Uploaded document chunking'),
-                strategies,
+                getStrategies(locale),
               )}
               {numberField(
                 chunks,
@@ -1670,10 +2649,13 @@ export function DocumentsIngestionPanel({
             activateResult={!chunkingTarget}
             onApplied={chunkingTarget ? onAppliedNodeChunking : undefined}
             initialConfig={chunkDraft ?? undefined}
-            onConfigChange={onChunkDraftChange}
+            onConfigChange={cfg => {
+              onChunkDraftChange(cfg);
+              setChunks(cfg as unknown as Config);
+            }}
             index={chunkingIndex}
             locked={disabled}
-            configured={status?.llm_configured ?? false}
+            configured={Boolean(status?.semantic?.embedding_configured ?? status?.llm_configured)}
             onBusy={onBusy}
             onChange={onChanged}
           />

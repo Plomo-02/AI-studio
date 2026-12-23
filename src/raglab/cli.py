@@ -86,6 +86,19 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("doctor", help="Controlla ambiente e configurazione senza chiamare API")
     serve = commands.add_parser("serve", help="Avvia frontend e API locali")
     serve.add_argument("--port", type=int, default=8000)
+    mcp_cli = commands.add_parser("mcp", help="Avvia il server MCP su stdio per coding agent")
+    mcp_cli.add_argument(
+        "--allow-path",
+        action="append",
+        default=[],
+        type=Path,
+        help="Directory aggiuntiva consentita per ingest_sources (ripetibile)",
+    )
+    mcp_cli.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Disabilita i tool di scrittura (ingest_sources, save_flowgraph)",
+    )
     return cli
 
 
@@ -249,6 +262,29 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = parser().parse_args(argv)
+    if args.command == "mcp":
+        from raglab.locks import ResourceLockRegistry
+        from raglab.mcp_server import AIStudioMCPServer, resolve_allowed_paths, run_stdio_server
+
+        store = Store(args.workspace)
+        locks = ResourceLockRegistry(lock_dir=store.root / ".locks")
+        allowed_paths = resolve_allowed_paths(
+            args.workspace,
+            cli_paths=args.allow_path,
+            include_defaults=True,
+        )
+        server = AIStudioMCPServer(
+            store=store,
+            locks=locks,
+            tokenizer_dir=args.tokenizer_dir,
+            allowed_paths=allowed_paths,
+            read_only=args.read_only,
+        )
+        try:
+            return run_stdio_server(server)
+        except (ValueError, OSError) as error:
+            print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
+            return 2
     try:
         result = run(args)
         print(json.dumps(result, ensure_ascii=False, indent=2))
