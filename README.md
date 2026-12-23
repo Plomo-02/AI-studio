@@ -1,8 +1,10 @@
 # AI Studio
 
-**An extensible, local-first workbench for building, inspecting, and benchmarking RAG pipelines and agentic workflows.**
+[![Discord](https://img.shields.io/badge/Discord-Join%20Community-5865F2?logo=discord&logoColor=white)](https://discord.gg/DD2WBcuGGW)
 
-AI Studio combines a visual **Flowgraph Studio** (25+ composable query/agent nodes) with reproducible indexing, document parsing, experiments, and live trace observability — running **100% locally** (Ollama, vLLM, LM Studio, or any OpenAI-compatible server) or via **OpenRouter**, with strict citation provenance and cost/token accounting.
+**A deeply customizable, local-first workbench for building, inspecting, and benchmarking RAG pipelines and agentic workflows.**
+
+From document parsing and **10+ chunking strategies** to **customizable reranking**, **25+ composable Flowgraph nodes**, **per-node AI provider overrides**, **reusable ingestion pipelines**, **`SKILL.md` skills**, **isolated custom Python tools**, and **MCP servers**, AI Studio lets you swap and tune every single layer — running **100% locally** (Ollama, vLLM, LM Studio, or any OpenAI-compatible server) or via **OpenRouter**, with reproducible experiments, live trace observability, strict citation provenance, and cost/token accounting.
 
 > **Documentation:** Jump to [Quick Start](#quick-start), read the [**User Guide (`docs/USER_GUIDE.md`)**](docs/USER_GUIDE.md) to use AI Studio end-to-end, or check the [**Technical & Contributor Guide (`docs/TECHNICAL_GUIDE.md`)**](docs/TECHNICAL_GUIDE.md) for architecture and extension playbooks.
 
@@ -151,6 +153,8 @@ Browser E2E suites (Playwright + headless Chrome, zero paid API calls):
 Honestly, I'm building AI Studio mostly solo in my spare time, and there's way more on the list than one person can knock out quickly — from the [Roadmap](ROADMAP.md) (Unified Project CLI, assisted Golden Dataset generation, Agent Orchestrator, deeper auto-search sweeps) to UI polish, bug fixes, docs, and new nodes, parsers, or provider adapters.
 
 If you find this useful and have a bit of time to jump in, **any help is genuinely appreciated**: trying it out on messy real-world documents, opening an issue when something feels clunky, suggesting UX improvements, or picking up a PR. No contribution is too small!
+
+Join our [**Discord community**](https://discord.gg/DD2WBcuGGW) to ask questions, share FlowGraphs and Auto-Search benchmarks, get help with local setups, or chat with contributors.
 
 Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before submitting a Pull Request.
 

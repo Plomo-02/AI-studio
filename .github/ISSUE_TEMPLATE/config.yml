@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discord Community & Support
+    url: https://discord.gg/DD2WBcuGGW
+    about: Ask questions, share customizable FlowGraphs & benchmarks, and troubleshoot local setups.
+  - name: User Guide
+    url: https://github.com/Plomo-02/AI-studio/blob/main/docs/USER_GUIDE.md
+    about: Installation, env flags, Ollama/vLLM setup, Multi-RAG, Smart Auto-Search, Export & MCP docs.

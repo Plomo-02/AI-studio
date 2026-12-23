@@ -2,6 +2,8 @@
 
 Thank you for helping test, improve, and grow AI Studio!
 
+> **Community:** Join our [Discord server](https://discord.gg/DD2WBcuGGW) to ask questions, discuss ideas, or get help with your first PR.
+>
 > **Architecture & Extension Playbooks:** See [`docs/TECHNICAL_GUIDE.md`](docs/TECHNICAL_GUIDE.md) for the full architecture diagram, module map, and step-by-step guides to adding FlowGraph nodes, parsers, chunkers, providers, or Auto-Tune features.
 
 ## Development Setup
